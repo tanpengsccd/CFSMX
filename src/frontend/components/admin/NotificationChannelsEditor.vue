@@ -20,6 +20,7 @@ const icons = {
   onebot: 'tabler:robot', webhook: 'tabler:webhook'
 }
 const choosing = ref(false)
+const picker = ref(null)
 const expanded = reactive(new Set())
 const receipts = reactive(new Map())
 const confirm = ref(null)
@@ -38,7 +39,7 @@ function toggle(id) {
 }
 async function add(type) {
   if (full.value) return
-  const id = 'ch_' + crypto.randomUUID()
+  const id = 'ch_' + Array.from(crypto.getRandomValues(new Uint32Array(3)), n => n.toString(36)).join('_')
   const channel = normalizeNotificationChannel({ id, type, enabled: false, name: t('channel_' + type) })
   channels.value = [channel, ...channels.value]
   choosing.value = false
@@ -47,6 +48,9 @@ async function add(type) {
   const name = document.getElementById('name-' + id)
   name?.focus({ preventScroll: true })
   name?.select()
+  const motions = picker.value?.getAnimations?.() || []
+  await Promise.allSettled(motions.map(animation => animation.finished))
+  if (document.activeElement === name) name.scrollIntoView({ block: 'nearest' })
 }
 async function remove(channel) {
   if (!await confirm.value.confirm(t('removeChannel'), channel.name || t('channel_' + channel.type), t('removeImpact'))) return
@@ -54,6 +58,11 @@ async function remove(channel) {
   expanded.delete(channel.id)
   receipts.delete(channel.id)
 }
+watch(channels, (next, before) => {
+  for (const channel of before) {
+    if (!next.includes(channel)) receipts.delete(channel.id)
+  }
+})
 watch(() => [props.context?.notification_language, props.context?.notification_timezone, props.context?.notification_template],
   (now, before) => { if (now.some((value, index) => value !== before[index])) receipts.clear() })
 
@@ -102,7 +111,7 @@ async function testChannels(single) {
         </button>
       </LockedControlGuard>
     </div>
-    <div id="channel-picker" class="cf-collapse-grid" :data-open="choosing" :inert="!choosing">
+    <div id="channel-picker" ref="picker" class="cf-collapse-grid" :data-open="choosing" :inert="!choosing">
       <div class="cf-collapse-inner">
         <div class="grid grid-cols-1 gap-2 pt-4 sm:grid-cols-2 xl:grid-cols-3">
           <button v-for="type in NOTIFICATION_CHANNEL_TYPES" :key="type" type="button" @click="add(type)"
@@ -126,8 +135,8 @@ async function testChannels(single) {
           <span class="rounded-md bg-muted px-2 py-1 text-muted-foreground">{{ t('channel_' + ch.type) }}</span>
         </div>
         <div class="ml-auto flex max-w-full flex-wrap items-center gap-2">
-          <label class="flex min-h-9 cursor-pointer items-center gap-2">
-            <input type="checkbox" :checked="ch.enabled" @change="update(ch, { enabled: $event.target.checked })">
+          <label class="flex min-h-9 cursor-pointer items-center gap-1.5">
+            <input type="checkbox" class="channel-toggle" :aria-label="t('channelSwitch') + ch.name" :checked="ch.enabled" @change="update(ch, { enabled: $event.target.checked })">
             {{ t(ch.enabled ? 'channelOn' : 'channelDraft') }}
           </label>
           <button type="button" class="action" :disabled="pending" @click="testChannels(ch)">{{ t('testChannel') }}</button>
@@ -136,14 +145,14 @@ async function testChannels(single) {
           </button>
           <button type="button" class="action !px-2" :aria-expanded="expanded.has(ch.id)" :aria-controls="'fields-' + ch.id"
             :aria-label="t('channel_' + ch.type)" @click="toggle(ch.id)">
-            <Icon icon="tabler:chevron-down" width="16" class="cf-chevron" :class="{ 'rotate-180': expanded.has(ch.id) }" />
+            <Icon icon="tabler:chevron-down" width="16" class="cf-chevron" />
           </button>
         </div>
       </div>
       <div aria-live="polite">
         <p v-if="receipts.has(ch.id)" class="mx-3 mb-3 rounded-lg px-3 py-2"
           :class="receipts.get(ch.id).busy ? 'bg-muted' : receipts.get(ch.id).ok ? 'signal' : 'bg-rose-500/10 text-rose-800 dark:text-rose-300'">
-          {{ receipts.get(ch.id).busy ? t('checking') : receipts.get(ch.id).ok ? t('channelSent') : receipts.get(ch.id).error || t('channelFailed') }}
+          {{ receipts.get(ch.id).busy ? t('channelSending') : receipts.get(ch.id).ok ? t('channelSent') : receipts.get(ch.id).error || t('channelFailed') }}
         </p>
         <p v-else-if="ch.enabled && !checkChannelDraft(ch).valid" class="notice mx-3 mb-3">{{ checkChannelDraft(ch).error }}</p>
       </div>
@@ -156,3 +165,27 @@ async function testChannels(single) {
     <DangerConfirmModal ref="confirm" />
   </div>
 </template>
+
+<style scoped>
+.settings-page .channel-toggle[type="checkbox"] {
+  appearance: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--input);
+  padding: 2px;
+}
+.channel-toggle::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+}
+.settings-page .channel-toggle[type="checkbox"]:checked { background: var(--cf-ok-border); }
+.channel-toggle:checked::before { transform: translateX(14px); }
+@media (prefers-reduced-motion: no-preference) {
+  .channel-toggle::before { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
+</style>

@@ -56,7 +56,7 @@ defineExpose({ expand: () => setOpen(true) })
             <DependencyChips v-if="depChips?.length" class="basis-full" :items="depChips" />
             <span v-if="locked" class="basis-full font-medium text-amber-900 dark:text-amber-200">{{ lockReason }}</span>
           </span>
-          <Icon :icon="locked ? 'tabler:lock' : 'tabler:chevron-down'" width="17" class="cf-chevron shrink-0 text-muted-foreground" :class="{ 'rotate-180': expanded }" />
+          <Icon :icon="locked ? 'tabler:lock' : 'tabler:chevron-down'" width="17" class="cf-chevron shrink-0 text-muted-foreground" />
         </button>
       </h2>
       <div v-if="locked && (lockActionLabel || $slots.unlock)" class="flex max-w-full flex-wrap gap-2 px-4 pb-3 sm:py-3">

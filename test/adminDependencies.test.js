@@ -3,6 +3,7 @@ import test from 'node:test'
 import { hasEnabledNotificationChannel, checkChannelDraft, hasExternalResource, validThrottle } from '../src/frontend/components/admin/dependencies.js'
 
 import { NOTIFICATION_SECRET_MASK, resolveNotificationChannels } from '../src/shared/notificationChannels.js'
+import { setupSteps } from '../src/frontend/utils/onboarding.js'
 import { changedSettings } from '../src/frontend/components/admin/securitySettings.js'
 
 test('并行渠道只需一个有效目标，独立校验 SMTP 端口和 Telegram 收件人', () => {
@@ -25,7 +26,10 @@ test('旧配置合成、掩码回填与局部保存不丢失草稿', () => {
   const after = structuredClone(before)
   assert.equal(hasEnabledNotificationChannel(after), true)
   assert.deepEqual(changedSettings(before, after), {})
+  const onboarding = () => setupSteps({ ...after, cloudflare_account_id: true, cloudflare_token: true }, [], false)
+  assert.equal(onboarding().at(-1), true)
   after.notification_channels[0].config.headers = '{'
+  assert.equal(onboarding().at(-1), false)
   assert.equal(hasEnabledNotificationChannel(after), false)
   after.notification_channels[0].enabled = false
   const patch = changedSettings(before, after)

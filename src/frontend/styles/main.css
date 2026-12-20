@@ -519,6 +519,5 @@ body:not(.light) [data-tone="swap"] { --t-line: var(--color-indigo-400); }
 button[aria-expanded="true"] > .cf-chevron { transform: rotate(180deg); }
 .cf-chevron { transition: transform 220ms cubic-bezier(0.23, 1, 0.32, 1); }
 @media (prefers-reduced-motion: reduce) {
-  .cf-collapse-grid, .cf-collapse-grid[data-open="true"], button[aria-expanded="true"] > .cf-chevron { transform: rotate(180deg); }
-.cf-chevron { transition: none; }
+  .cf-collapse-grid, .cf-collapse-grid[data-open="true"], .cf-chevron { transition: none; }
 }

@@ -31,13 +31,13 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ tokenType: tokenTyp
         <strong class="block text-sm">{{ t('cfCreateTokenBtn') }}</strong>
         <span class="mt-1 block text-muted-foreground">{{ t('wizardHint') }}</span>
       </span>
-      <Icon icon="tabler:chevron-down" width="18" class="cf-chevron shrink-0" :class="{ 'rotate-180': open }" />
+      <Icon icon="tabler:chevron-down" width="18" class="cf-chevron shrink-0" />
     </button>
     <div id="token-options" class="cf-collapse-grid" :data-open="open" :inert="!open">
       <div class="cf-collapse-inner">
         <div class="space-y-3 border-t border-border p-3 sm:p-4">
           <div class="flex flex-wrap items-center gap-2">
-            <SegmentedControl v-model="tokenType" :aria-label="t('tokenType')" class="mr-auto"
+            <SegmentedControl v-model="tokenType" :aria-label="t('tokenType')" class="mr-auto max-sm:[&>button]:px-1"
               :options="[{ value: 'account', label: t('accountToken') }, { value: 'user', label: t('userToken') }]" />
             <button type="button" class="action" @click="selected = [...features]">{{ t('allFeatures') }}</button>
             <button v-if="report" type="button" class="action" @click="selected = upgradeFeatures(report)">{{ t('upgradeFeatures') }}</button>

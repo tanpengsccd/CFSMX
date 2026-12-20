@@ -66,7 +66,7 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
     token: hasCfToken.value, accountId: form.cloudflare_account_id, host: security.agent_report_host.trim(),
     keys: hasKeys.value, manual: manualKeys.value
   }, t))
-  const openWizard = async (target = '') => {
+  const openWizard = async (target = 'upgrade') => {
     wizard.value = null
     await nextTick()
     wizard.value = target

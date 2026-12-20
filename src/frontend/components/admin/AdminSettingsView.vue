@@ -561,7 +561,7 @@ const saveAllSettings = async () => {
         !hasConfiguredNotificationChannel.value && (Number(form.tg_notify) > 0 ||
           Number(form.expire_reminder) > 0 || form.resource_alert_rules.length)) {
       jumpToSetting('notif_channels', 'notifications')
-      showAdminToast(t('notifLockNeedChannel'), 'error')
+      showAdminToast(t('notifActiveRules'), 'error')
       return
     }
     if (settings.resource_alert_rules?.some(rule => {

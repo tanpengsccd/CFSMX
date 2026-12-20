@@ -34,6 +34,19 @@ const choices = computed(() => ({
   format: NOTIFICATION_WEBHOOK_FORMATS.map(value => ({ value, label: value.toUpperCase() }))
 }))
 const labels = { method: 'settingsWebhookMethod', format: 'settingsWebhookFormat', headers: 'settingsWebhookHeaders', body: 'settingsWebhookBody' }
+// 密码输入框会吞掉换行。保留整段请求头，隐藏时只允许替换，展开后可逐行编辑。
+function pasteHeaders(event, key) {
+  if (key !== 'headers') return
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text || !/[\r\n]/.test(text)) return
+  event.preventDefault()
+  const { value, selectionStart, selectionEnd } = event.target
+  set(key, (value.slice(0, selectionStart) + text + value.slice(selectionEnd)).slice(0, 4000))
+}
+function concealed(key) {
+  return config.value[key] === NOTIFICATION_SECRET_MASK ||
+    (key === 'headers' && !visible.value[key] && /[\r\n]/.test(config.value[key]))
+}
 function commitRecipients(event) {
   const input = event.target
   const values = input.value.split(/[\s,;，；]+/).filter(Boolean)
@@ -68,15 +81,16 @@ function recipientKey(event) {
       </div>
       <div v-else class="relative">
         <textarea v-if="key === 'body' || key === 'headers' && visible[key]" :id="channel.id + '-' + key"
-          :value="config[key]" :rows="key === 'body' ? 5 : 3" :maxlength="key === 'body' ? 8000 : 4000"
-          :placeholder="examples[key]" class="w-full rounded-lg border border-input bg-background py-2 pr-12 pl-3 font-mono"
+          :value="concealed(key) ? '' : config[key]" :rows="key === 'body' ? 5 : 3" :maxlength="key === 'body' ? 8000 : 4000"
+          :placeholder="concealed(key) ? t('replaceToken') : examples[key]" class="w-full rounded-lg border border-input bg-background py-2 pr-12 pl-3 font-mono"
           @input="set(key, $event.target.value)" />
-        <input v-else :id="channel.id + '-' + key" :value="config[key] === NOTIFICATION_SECRET_MASK ? '' : config[key]"
+        <input v-else :id="channel.id + '-' + key" :value="concealed(key) ? '' : config[key]"
+          @paste="pasteHeaders($event, key)" :maxlength="key === 'headers' ? 4000 : undefined"
           :type="key === 'port' ? 'number' : secret(key) && !visible[key] ? 'password' : 'text'" autocomplete="off"
-          :placeholder="config[key] === NOTIFICATION_SECRET_MASK ? t('replaceToken') : key === 'webhook_url' ? prefix : examples[key] || t('hint_' + key)"
+          :placeholder="concealed(key) ? t('replaceToken') : key === 'webhook_url' ? prefix : examples[key] || t('hint_' + key)"
           class="setting-input" :class="{ 'pr-12!': secret(key) }"
           @input="set(key, key === 'port' && $event.target.value ? Number($event.target.value) : $event.target.value)" />
-        <button v-if="secret(key) && config[key] !== NOTIFICATION_SECRET_MASK" type="button" class="absolute top-0 right-0 grid size-9 place-items-center text-muted-foreground"
+        <button v-if="key === 'headers' || secret(key) && config[key] !== NOTIFICATION_SECRET_MASK" type="button" class="absolute top-0 right-0 grid size-9 place-items-center text-muted-foreground"
           :aria-label="t('showSecret')" :aria-pressed="!!visible[key]" @click="visible[key] = !visible[key]">
           <Icon :icon="visible[key] ? 'tabler:eye-off' : 'tabler:eye'" width="16" />
         </button>
