@@ -1,5 +1,5 @@
 ﻿# CFSMX 通用多面板（N 面板）智能引导脚本（Windows PowerShell 5.1+ / 7+）
-# 底层探针下载、SHA-256 校验与系统服务安装 100% 委托官方 huilang-me/cfsm-agent。
+# Tier 3B 严格冻结：底层探针下载、SHA-256 校验与系统服务安装 100% 委托官方 huilang-me/cfsm-agent。
 # 源码明文可审计，零外部依赖。
 
 $ErrorActionPreference = 'Stop'
@@ -381,9 +381,15 @@ while ($i -lt $rawArgs.Count) {
   $i++
 }
 
-if ($Action -eq 'install' -and !$TargetUrl -and $env:CFSM_REPORT_URL) {
-  $TargetUrl = $env:CFSM_REPORT_URL
-  $PassArgs.Add("-url=$TargetUrl")
+# 优先读取 CFSMX_REPORT_URL，回退兼容旧变量 CFSM_REPORT_URL。
+if ($Action -eq 'install' -and !$TargetUrl) {
+  if ($env:CFSMX_REPORT_URL) {
+    $TargetUrl = $env:CFSMX_REPORT_URL
+    $PassArgs.Add("-url=$TargetUrl")
+  } elseif ($env:CFSM_REPORT_URL) {
+    $TargetUrl = $env:CFSM_REPORT_URL
+    $PassArgs.Add("-url=$TargetUrl")
+  }
 }
 
 if (-not [string]::IsNullOrEmpty($OnConflict) -and ($OnConflict -notin @('overwrite', 'coexist', 'abort'))) {

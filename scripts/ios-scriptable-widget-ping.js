@@ -1,4 +1,4 @@
-// CF Server Monitor - iOS Scriptable widget (三网 Ping 版)
+// CFSMX - iOS Scriptable widget (三网 Ping 版)
 // 显示：在线状态 + 内存占用 + 电信 / 联通 / 移动 / BGP 延迟（带迷你趋势柱）
 // 用法：粘贴进 Scriptable，改 CONFIG.baseURL；小组件 Parameter 填服务器 id（也支持 id:xxx）
 

@@ -30,12 +30,32 @@ import {
   storeOAuthAuthorizationCode
 } from '../services/harnessStorage.js';
 
-export const OAUTH_ACCESS_TOKEN_PREFIX = 'cfsm_oat.';
-export const OAUTH_REFRESH_TOKEN_PREFIX = 'cfsm_ort.';
-const OAUTH_CLIENT_ID_PREFIX = 'cfsm_cid.';
-const OAUTH_CODE_PREFIX = 'cfsm_code.';
-const OAUTH_CSRF_PREFIX = 'cfsm_ocsrf.';
-const OAUTH_CSRF_COOKIE = 'cfsm_oauth_csrf';
+export const OAUTH_ACCESS_TOKEN_PREFIX = 'cfsmx_oat.';
+export const LEGACY_OAUTH_ACCESS_TOKEN_PREFIX = 'cfsm_oat.';
+export const OAUTH_REFRESH_TOKEN_PREFIX = 'cfsmx_ort.';
+export const LEGACY_OAUTH_REFRESH_TOKEN_PREFIX = 'cfsm_ort.';
+const OAUTH_CLIENT_ID_PREFIX = 'cfsmx_cid.';
+const LEGACY_OAUTH_CLIENT_ID_PREFIX = 'cfsm_cid.';
+const OAUTH_CODE_PREFIX = 'cfsmx_code.';
+const LEGACY_OAUTH_CODE_PREFIX = 'cfsm_code.';
+const OAUTH_CSRF_PREFIX = 'cfsmx_ocsrf.';
+const LEGACY_OAUTH_CSRF_PREFIX = 'cfsm_ocsrf.';
+const OAUTH_CLIENT_SECRET_PREFIX = 'cfsmx_cs_';
+const LEGACY_OAUTH_CLIENT_SECRET_PREFIX = 'cfsm_cs_';
+const OAUTH_CSRF_COOKIE = 'cfsmx_oauth_csrf';
+const LEGACY_OAUTH_CSRF_COOKIE = 'cfsm_oauth_csrf';
+const OAUTH_SALT_SUFFIX = ':cfsmx_oauth_v1';
+const LEGACY_OAUTH_SALT_SUFFIX = ':cfsm_oauth_v1';
+
+export function isOAuthAccessToken(rawToken) {
+  const raw = String(rawToken || '');
+  return raw.startsWith(OAUTH_ACCESS_TOKEN_PREFIX) || raw.startsWith(LEGACY_OAUTH_ACCESS_TOKEN_PREFIX);
+}
+
+export function isOAuthRefreshToken(rawToken) {
+  const raw = String(rawToken || '');
+  return raw.startsWith(OAUTH_REFRESH_TOKEN_PREFIX) || raw.startsWith(LEGACY_OAUTH_REFRESH_TOKEN_PREFIX);
+}
 
 const ACCESS_TOKEN_TTL_SECONDS = 3600; // 1 hour
 const REFRESH_TOKEN_TTL_DAYS = 90;
@@ -79,7 +99,7 @@ export function buildMcpWwwAuthenticateHeader(request, errorCode = '', errorDesc
   const resourcePath = url.pathname === '/api/mcp' ? '/api/mcp' : '/mcp';
   const metadataUrl = `${url.origin}/.well-known/oauth-protected-resource${resourcePath}`;
   const parts = [
-    'realm="CF-Server-Monitor MCP"',
+    'realm="CFSMX MCP"',
     `resource_metadata="${metadataUrl}"`,
     'scope="mcp:read mcp:full"'
   ];
@@ -124,12 +144,14 @@ export function applyMcpOAuthCors(response) {
   });
 }
 
-function getOAuthSigningSecret(env, sys) {
-  if (isValidJwtSecret(sys?.jwt_secret)) {
-    return `${sys.jwt_secret}:cfsm_oauth_v1`;
-  }
-  const fallback = env?.API_SECRET || 'default_jwt_secret_for_server_monitor';
-  return `${fallback.padEnd(32, 'x').substring(0, 64)}:cfsm_oauth_v1`;
+function getOAuthSigningSecrets(env, sys) {
+  const base = isValidJwtSecret(sys?.jwt_secret)
+    ? sys.jwt_secret
+    : (env?.API_SECRET || 'default_jwt_secret_for_server_monitor').padEnd(32, 'x').substring(0, 64);
+  return {
+    primary: `${base}${OAUTH_SALT_SUFFIX}`,
+    legacy: `${base}${LEGACY_OAUTH_SALT_SUFFIX}`
+  };
 }
 
 function encodeBase64UrlBytes(bytes) {
@@ -206,14 +228,27 @@ async function verifyTaggedToken(prefix, token, secret) {
   }
 }
 
-async function deriveDeterministicClientSecret(clientId, secret) {
+async function verifyTaggedTokenDual(primaryPrefix, legacyPrefix, token, secrets) {
+  const raw = String(token || '').trim();
+  if (raw.startsWith(primaryPrefix)) {
+    const payload = await verifyTaggedToken(primaryPrefix, raw, secrets.primary);
+    return payload ? { payload, legacy: false } : null;
+  }
+  if (legacyPrefix && raw.startsWith(legacyPrefix)) {
+    const payload = await verifyTaggedToken(legacyPrefix, raw, secrets.legacy);
+    return payload ? { payload, legacy: true } : null;
+  }
+  return null;
+}
+
+async function deriveDeterministicClientSecret(clientId, secret, prefix = OAUTH_CLIENT_SECRET_PREFIX) {
   const key = await importHmacKey(secret, ['sign']);
   const sigBuf = await crypto.subtle.sign(
     HMAC_ALGO,
     key,
     new TextEncoder().encode(`client_secret:${clientId}`)
   );
-  return `cfsm_cs_${encodeBase64UrlBytes(new Uint8Array(sigBuf))}`;
+  return `${prefix}${encodeBase64UrlBytes(new Uint8Array(sigBuf))}`;
 }
 
 async function computePkceS256(codeVerifier) {
@@ -337,9 +372,14 @@ function getCookieValue(request, name) {
   return '';
 }
 
-function buildCsrfCookie(request, value, maxAge = 900) {
+function buildCsrfCookie(request, value, maxAge = 900, cookieName = OAUTH_CSRF_COOKIE) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return `${OAUTH_CSRF_COOKIE}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Path=/oauth; HttpOnly; SameSite=Lax${secure}`;
+  return `${cookieName}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Path=/oauth; HttpOnly; SameSite=Lax${secure}`;
+}
+
+function appendClearCsrfCookies(headers, request) {
+  headers.append('Set-Cookie', buildCsrfCookie(request, '', 0, OAUTH_CSRF_COOKIE));
+  headers.append('Set-Cookie', buildCsrfCookie(request, '', 0, LEGACY_OAUTH_CSRF_COOKIE));
 }
 
 function resolveAdminUsername(env, sys) {
@@ -518,11 +558,17 @@ function renderConsentHtml({
 // ============================================================================
 
 export async function verifyOAuthAccessToken(rawToken, request, env, sys) {
-  if (!String(rawToken || '').startsWith(OAUTH_ACCESS_TOKEN_PREFIX)) {
+  if (!isOAuthAccessToken(rawToken)) {
     return null;
   }
-  const secret = getOAuthSigningSecret(env, sys);
-  const payload = await verifyTaggedToken(OAUTH_ACCESS_TOKEN_PREFIX, rawToken, secret);
+  const secrets = getOAuthSigningSecrets(env, sys);
+  const verified = await verifyTaggedTokenDual(
+    OAUTH_ACCESS_TOKEN_PREFIX,
+    LEGACY_OAUTH_ACCESS_TOKEN_PREFIX,
+    rawToken,
+    secrets
+  );
+  const payload = verified?.payload;
   if (!payload || payload.v !== 1 || !payload.tid) return null;
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -567,7 +613,7 @@ function handleProtectedResourceMetadata(request) {
     authorization_servers: [origin],
     bearer_methods_supported: ['header'],
     scopes_supported: ['mcp:full', 'mcp:read'],
-    resource_name: 'CF-Server-Monitor MCP',
+    resource_name: 'CFSMX MCP',
     resource_documentation: origin
   }, 200, { 'Cache-Control': 'public, max-age=300' });
 }
@@ -628,7 +674,7 @@ async function handleDynamicClientRegister(request, env, sys) {
     : 'none';
   const clientName = sanitizeClientName(body.client_name);
   const nowSec = Math.floor(Date.now() / 1000);
-  const secret = getOAuthSigningSecret(env, sys);
+  const secrets = getOAuthSigningSecrets(env, sys);
 
   const clientId = await signTaggedToken(OAUTH_CLIENT_ID_PREFIX, {
     v: 1,
@@ -636,7 +682,7 @@ async function handleDynamicClientRegister(request, env, sys) {
     u: redirectUris,
     m: authMethod,
     iat: nowSec
-  }, secret);
+  }, secrets.primary);
 
   const responsePayload = {
     client_id: clientId,
@@ -649,7 +695,7 @@ async function handleDynamicClientRegister(request, env, sys) {
   };
 
   if (authMethod !== 'none') {
-    responsePayload.client_secret = await deriveDeterministicClientSecret(clientId, secret);
+    responsePayload.client_secret = await deriveDeterministicClientSecret(clientId, secrets.primary, OAUTH_CLIENT_SECRET_PREFIX);
     responsePayload.client_secret_expires_at = 0;
   }
 
@@ -696,13 +742,21 @@ function extractClientCredentials(request, body) {
   return { clientId, clientSecret };
 }
 
-async function verifyRegisteredClient(clientId, clientSecret, secret, requireSecretIfConfidential = true) {
-  const client = await verifyTaggedToken(OAUTH_CLIENT_ID_PREFIX, clientId, secret);
+async function verifyRegisteredClient(clientId, clientSecret, secrets, requireSecretIfConfidential = true) {
+  const verified = await verifyTaggedTokenDual(
+    OAUTH_CLIENT_ID_PREFIX,
+    LEGACY_OAUTH_CLIENT_ID_PREFIX,
+    clientId,
+    secrets
+  );
+  const client = verified?.payload;
   if (!client || client.v !== 1 || !Array.isArray(client.u) || client.u.length === 0) {
     return null;
   }
   if (requireSecretIfConfidential && client.m && client.m !== 'none') {
-    const expectedSecret = await deriveDeterministicClientSecret(clientId, secret);
+    const signingSecret = verified.legacy ? secrets.legacy : secrets.primary;
+    const csPrefix = verified.legacy ? LEGACY_OAUTH_CLIENT_SECRET_PREFIX : OAUTH_CLIENT_SECRET_PREFIX;
+    const expectedSecret = await deriveDeterministicClientSecret(clientId, signingSecret, csPrefix);
     if (!await constantTimeSecretMatch(clientSecret, expectedSecret)) {
       return null;
     }
@@ -717,8 +771,8 @@ async function handleAuthorizeEndpoint(request, env, sys) {
   }
 
   const origin = getCanonicalOrigin(request);
-  const secret = getOAuthSigningSecret(env, sys);
-  const siteTitle = (sys?.site_title && String(sys.site_title).trim()) || 'CF Server Monitor';
+  const secrets = getOAuthSigningSecrets(env, sys);
+  const siteTitle = (sys?.site_title && String(sys.site_title).trim()) || 'CFSMX';
   const requireTurnstile = [sys?.turnstile_enabled, sys?.turnstile_login_enabled].some(v => v === 'true' || v === true);
   const turnstileKey = requireTurnstile ? sys.turnstile_site_key : '';
 
@@ -748,7 +802,7 @@ async function handleAuthorizeEndpoint(request, env, sys) {
   const state = String(rawParams.state || '').trim();
 
   // Security critical: verify client_id and exact redirect_uri BEFORE ever redirecting
-  const client = await verifyRegisteredClient(clientId, '', secret, false);
+  const client = await verifyRegisteredClient(clientId, '', secrets, false);
   if (!client) {
     return renderErrorHtml('无效客户端 (invalid_client)', 'client_id 未注册或签名无效，已拒绝跳转。', 400);
   }
@@ -815,7 +869,7 @@ async function handleAuthorizeEndpoint(request, env, sys) {
     const csrfToken = await signTaggedToken(OAUTH_CSRF_PREFIX, {
       n: crypto.randomUUID(),
       exp: Math.floor((Date.now() + CSRF_TTL_MS) / 1000)
-    }, secret);
+    }, secrets.primary);
     return renderHtmlPage(renderConsentHtml({
       siteTitle,
       clientName: client.n,
@@ -831,16 +885,17 @@ async function handleAuthorizeEndpoint(request, env, sys) {
 
   // POST /oauth/authorize
   const formCsrf = String(rawParams.csrf_token || '').trim();
-  const cookieCsrf = getCookieValue(request, OAUTH_CSRF_COOKIE);
-  const csrfPayload = (formCsrf && cookieCsrf && await constantTimeSecretMatch(formCsrf, cookieCsrf))
-    ? await verifyTaggedToken(OAUTH_CSRF_PREFIX, formCsrf, secret)
+  const cookieCsrf = getCookieValue(request, OAUTH_CSRF_COOKIE) || getCookieValue(request, LEGACY_OAUTH_CSRF_COOKIE);
+  const csrfVerified = (formCsrf && cookieCsrf && await constantTimeSecretMatch(formCsrf, cookieCsrf))
+    ? await verifyTaggedTokenDual(OAUTH_CSRF_PREFIX, LEGACY_OAUTH_CSRF_PREFIX, formCsrf, secrets)
     : null;
+  const csrfPayload = csrfVerified?.payload || null;
 
   if (!csrfPayload || !csrfPayload.exp || Math.floor(Date.now() / 1000) >= Number(csrfPayload.exp)) {
     const freshCsrf = await signTaggedToken(OAUTH_CSRF_PREFIX, {
       n: crypto.randomUUID(),
       exp: Math.floor((Date.now() + CSRF_TTL_MS) / 1000)
-    }, secret);
+    }, secrets.primary);
     return renderHtmlPage(renderConsentHtml({
       siteTitle,
       clientName: client.n,
@@ -861,7 +916,7 @@ async function handleAuthorizeEndpoint(request, env, sys) {
       error_description: 'The administrator denied the authorization request',
       state
     });
-    resp.headers.set('Set-Cookie', buildCsrfCookie(request, '', 0));
+    appendClearCsrfCookies(resp.headers, request);
     return resp;
   }
 
@@ -884,7 +939,7 @@ async function handleAuthorizeEndpoint(request, env, sys) {
     const freshCsrf = await signTaggedToken(OAUTH_CSRF_PREFIX, {
       n: crypto.randomUUID(),
       exp: Math.floor((Date.now() + CSRF_TTL_MS) / 1000)
-    }, secret);
+    }, secrets.primary);
     return renderHtmlPage(renderConsentHtml({
       siteTitle,
       clientName: client.n,
@@ -914,7 +969,7 @@ async function handleAuthorizeEndpoint(request, env, sys) {
     res: normalizedResource,
     cn: client.n,
     exp: Math.floor(codeExpiresAt / 1000)
-  }, secret);
+  }, secrets.primary);
 
   const codeHash = await sha256Hex(authCode);
   await storeOAuthAuthorizationCode(env.DB, codeHash, codeExpiresAt, nowMs);
@@ -923,7 +978,7 @@ async function handleAuthorizeEndpoint(request, env, sys) {
     code: authCode,
     state
   });
-  resp.headers.set('Set-Cookie', buildCsrfCookie(request, '', 0));
+  appendClearCsrfCookies(resp.headers, request);
   return resp;
 }
 
@@ -938,7 +993,7 @@ async function handleTokenEndpoint(request, env, sys) {
   }
 
   const origin = getCanonicalOrigin(request);
-  const secret = getOAuthSigningSecret(env, sys);
+  const secrets = getOAuthSigningSecrets(env, sys);
   const grantType = String(body.grant_type || '').trim();
   const { clientId, clientSecret } = extractClientCredentials(request, body);
 
@@ -951,7 +1006,8 @@ async function handleTokenEndpoint(request, env, sys) {
       return oauthErrorJson('invalid_request', 'Missing required parameters: code, redirect_uri, or code_verifier', 400);
     }
 
-    const codePayload = await verifyTaggedToken(OAUTH_CODE_PREFIX, code, secret);
+    const codeVerified = await verifyTaggedTokenDual(OAUTH_CODE_PREFIX, LEGACY_OAUTH_CODE_PREFIX, code, secrets);
+    const codePayload = codeVerified?.payload || null;
     if (!codePayload || codePayload.v !== 1 || !codePayload.exp || Math.floor(Date.now() / 1000) >= Number(codePayload.exp)) {
       return oauthErrorJson('invalid_grant', 'Invalid or expired authorization code', 400);
     }
@@ -961,7 +1017,7 @@ async function handleTokenEndpoint(request, env, sys) {
       return oauthErrorJson('invalid_grant', 'client_id does not match authorization code', 400);
     }
 
-    const client = await verifyRegisteredClient(effectiveClientId, clientSecret, secret, true);
+    const client = await verifyRegisteredClient(effectiveClientId, clientSecret, secrets, true);
     if (!client) {
       return oauthErrorJson('invalid_client', 'Client authentication failed', 401);
     }
@@ -1024,7 +1080,7 @@ async function handleTokenEndpoint(request, env, sys) {
       cid: effectiveClientId,
       iat: nowSec,
       exp: nowSec + ACCESS_TOKEN_TTL_SECONDS
-    }, secret);
+    }, secrets.primary);
 
     const refreshToken = await signTaggedToken(OAUTH_REFRESH_TOKEN_PREFIX, {
       v: 1,
@@ -1033,7 +1089,7 @@ async function handleTokenEndpoint(request, env, sys) {
       cid: effectiveClientId,
       res: codePayload.res,
       iat: nowSec
-    }, secret);
+    }, secrets.primary);
 
     return jsonResponse({
       access_token: accessToken,
@@ -1050,7 +1106,8 @@ async function handleTokenEndpoint(request, env, sys) {
       return oauthErrorJson('invalid_request', 'Missing refresh_token', 400);
     }
 
-    const rtPayload = await verifyTaggedToken(OAUTH_REFRESH_TOKEN_PREFIX, refreshToken, secret);
+    const rtVerified = await verifyTaggedTokenDual(OAUTH_REFRESH_TOKEN_PREFIX, LEGACY_OAUTH_REFRESH_TOKEN_PREFIX, refreshToken, secrets);
+    const rtPayload = rtVerified?.payload || null;
     if (!rtPayload || rtPayload.v !== 1 || !rtPayload.rt || !rtPayload.cid) {
       return oauthErrorJson('invalid_grant', 'Invalid refresh_token', 400);
     }
@@ -1060,7 +1117,7 @@ async function handleTokenEndpoint(request, env, sys) {
       return oauthErrorJson('invalid_grant', 'client_id does not match refresh_token', 400);
     }
 
-    const client = await verifyRegisteredClient(effectiveClientId, clientSecret, secret, true);
+    const client = await verifyRegisteredClient(effectiveClientId, clientSecret, secrets, true);
     if (!client) {
       return oauthErrorJson('invalid_client', 'Client authentication failed', 401);
     }
@@ -1086,7 +1143,7 @@ async function handleTokenEndpoint(request, env, sys) {
       cid: effectiveClientId,
       iat: nowSec,
       exp: nowSec + ACCESS_TOKEN_TTL_SECONDS
-    }, secret);
+    }, secrets.primary);
 
     return jsonResponse({
       access_token: accessToken,
@@ -1115,18 +1172,20 @@ async function handleRevokeEndpoint(request, env, sys) {
     return oauthErrorJson('invalid_request', 'Missing token parameter', 400);
   }
 
-  const secret = getOAuthSigningSecret(env, sys);
+  const secrets = getOAuthSigningSecrets(env, sys);
   let tokenId = '';
   let expectedClientId = '';
 
-  if (token.startsWith(OAUTH_ACCESS_TOKEN_PREFIX)) {
-    const payload = await verifyTaggedToken(OAUTH_ACCESS_TOKEN_PREFIX, token, secret);
+  if (isOAuthAccessToken(token)) {
+    const verified = await verifyTaggedTokenDual(OAUTH_ACCESS_TOKEN_PREFIX, LEGACY_OAUTH_ACCESS_TOKEN_PREFIX, token, secrets);
+    const payload = verified?.payload;
     if (payload?.tid) {
       tokenId = String(payload.tid);
       expectedClientId = String(payload.cid || '');
     }
-  } else if (token.startsWith(OAUTH_REFRESH_TOKEN_PREFIX)) {
-    const payload = await verifyTaggedToken(OAUTH_REFRESH_TOKEN_PREFIX, token, secret);
+  } else if (isOAuthRefreshToken(token)) {
+    const verified = await verifyTaggedTokenDual(OAUTH_REFRESH_TOKEN_PREFIX, LEGACY_OAUTH_REFRESH_TOKEN_PREFIX, token, secrets);
+    const payload = verified?.payload;
     if (payload?.tid) {
       tokenId = String(payload.tid);
       expectedClientId = String(payload.cid || '');
@@ -1137,7 +1196,7 @@ async function handleRevokeEndpoint(request, env, sys) {
     const { clientId, clientSecret } = extractClientCredentials(request, body);
     const effectiveClientId = clientId || expectedClientId;
     if (effectiveClientId && expectedClientId && effectiveClientId === expectedClientId) {
-      const client = await verifyRegisteredClient(effectiveClientId, clientSecret, secret, true);
+      const client = await verifyRegisteredClient(effectiveClientId, clientSecret, secrets, true);
       if (client) {
         const res = await deleteApiToken(env.DB, tokenId);
         if (res.ok) {

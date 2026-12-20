@@ -19,7 +19,8 @@ export function isOriginAllowed(origin, allowedOrigins) {
   return allowedOrigins.includes(origin);
 }
 
-const DEFAULT_EXPOSED_HEADERS = ['X-CFSM-Token-Scope', 'ETag'];
+// 双轨暴露新旧作用域响应头，确保新集成（X-CFSMX-Token-Scope）与现网 uTools 等旧客户端（X-CFSM-Token-Scope）同步兼容
+const DEFAULT_EXPOSED_HEADERS = ['X-CFSMX-Token-Scope', 'X-CFSM-Token-Scope', 'ETag'];
 
 function mergeHeaderTokens(existingValue, tokensToAdd) {
   const existingTokens = String(existingValue || '')

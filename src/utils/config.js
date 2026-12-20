@@ -2,7 +2,7 @@
 export const CURRENT_VERSION = '2.8.8 Beta3';
 
 // 站点设置默认值与缓存策略。
-export const DEFAULT_SITE_TITLE = 'Cloudflare Server Monitor';
+export const DEFAULT_SITE_TITLE = 'CFSMX';
 export const SITE_SETTINGS_CACHE_TTL_MS = 120 * 1000;
 export const JWT_SECRET_MIN_LENGTH = 32;
 
@@ -47,6 +47,7 @@ export const RESOURCE_ALERT_COMPACT_RESULT_FORMAT = 'compact-v1';
 export const RESOURCE_ALERT_NOTIFICATION_SOFT_LIMIT = 3200;
 
 // 主题商店与远程主题资源缓存。
+// Tier 3B 严格冻结：上游第三方主题商店清单 URL 固定为 huilang-me/CFSM-Theme-Store。
 export const THEME_STORE_URL = 'https://raw.githubusercontent.com/huilang-me/CFSM-Theme-Store/refs/heads/main/themes.json';
 export const THEME_STORE_CACHE_TTL_SECONDS = 300;
 export const THEME_HTML_BRANCH_CACHE_TTL_SECONDS = 60;

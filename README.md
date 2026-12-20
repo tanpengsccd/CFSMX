@@ -32,7 +32,7 @@
 致谢上游 [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) 与 Go 探针 [huilang-me/cfsm-agent](https://github.com/huilang-me/cfsm-agent)。原仓坚持极简轻监控定位，**CFSMX** 在兼容 Cloudflare Free Plan 前提下，向「全功能运维台 + REST API + AI 原生直连 + 桌面套件」演进。
 
 > [!WARNING]
-> **第三方皮肤兼容性说明**：因扩展了大量管理端与接口能力，无法逐一验证上游及社区皮肤，**可能不兼容原版 CFSM 第三方皮肤**。当前已验证内置默认主题与 [**emerald-light**](https://github.com/tanpengsccd/cf-server-monitor-theme-emerald-light)；如需使用其他原版皮肤，请自行 Fork 原皮肤仓库适配。
+> **第三方皮肤兼容性说明**：因扩展了大量管理端与接口能力，无法逐一验证上游及社区皮肤，**可能不兼容原版 CFSM 第三方皮肤**。原外置 **Emerald Light** 主题现已并入内置版（若升级前仍配置旧外置地址，系统将自动无缝回落内置版，零 GitHub 外网回源）；如需使用其他原版皮肤，请自行 Fork 原皮肤仓库适配。
 
 ## 核心能力
 
@@ -74,7 +74,7 @@ flowchart LR
 ```json
 { "mcpServers": { "cfsmx": {
   "url": "https://panel.example.com/mcp",
-  "headers": { "Authorization": "Bearer cfsm_demo_token_placeholder" }
+  "headers": { "Authorization": "Bearer cfsmx_demo_token_placeholder" }
 }}}
 ```
 
@@ -103,7 +103,7 @@ flowchart LR
 | [部署与环境指南](docs/DEPLOY.md) | Cloudflare 一键部署+自动追新、Docker Compose 自托管、反代/备份与进阶 CLI 部署 |
 | [AI & MCP 接入指南](docs/AI-MCP.md) | Claude Web / Gemini Web OAuth 2.1 零密钥直连、IDE 配置、多站点 `stdio` 桥接与 OpenAPI 3.1 |
 | [完整 API 手册](API.md) | 28 个 REST API v1 端点、22 个 MCP 工具、WebSocket、探针上报与完整数据结构 |
-| [cfsm-utools-plugin](https://github.com/tanpengsccd/cfsm-utools-plugin) · [emerald-light](https://github.com/tanpengsccd/cf-server-monitor-theme-emerald-light) | uTools 桌面速查插件套件 & 官方验证配套 Gen-2 翡翠浅色 / 双态主题 |
+| [cfsm-utools-plugin](https://github.com/tanpengsccd/cfsm-utools-plugin) | uTools 桌面速查插件套件（兼容 `cfsmx_` / `cfsm_` 令牌与双轨响应头） |
 | [theme-develop.md](theme-develop.md) · [huilang-me/cfsm-agent](https://github.com/huilang-me/cfsm-agent) | 第三方主题开发规范（[AI 提示词](theme-ai-prompt.md)）& 多系统 Go 探针安装手册 |
 
 致谢 [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor)、[cfsm-agent](https://github.com/huilang-me/cfsm-agent) 及 Cloudflare / Vue / Vite / Chart.js / Leaflet 开源社区 · 基于 [MIT License](LICENSE) 开源。

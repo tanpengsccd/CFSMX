@@ -119,7 +119,7 @@ test('mcp-stdio-bridge offloads handshakes locally, caches tools/list, and aggre
   const list1 = await sendRpc({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
   const list2 = await sendRpc({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
   assert.equal(prod.received.length, 1);
-  assert.equal(list1.result.tools[0].name, 'cfsm_list_sites');
+  assert.equal(list1.result.tools[0].name, 'cfsmx_list_sites');
   const overviewTool = list2.result.tools.find(tool => tool.name === 'cfsm_get_overview');
   assert.deepEqual(overviewTool.inputSchema.properties.site.enum, ['prod', 'lab']);
 

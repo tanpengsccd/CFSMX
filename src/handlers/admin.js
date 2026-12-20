@@ -9,7 +9,8 @@ import { applyServerPatches, deleteServers, saveChangedOrder, ServiceError } fro
 import { summarizeDurableObjectsUsage, DURABLE_OBJECTS_WEBSOCKET_MESSAGE_BILLING_RATIO } from '../utils/cfUsageClassifier.js';
 export { estimateDurableObjectsBillableRequests, summarizeDurableObjectsUsage } from '../utils/cfUsageClassifier.js';
 import { routeSampleSnapshot } from '../utils/routeSamples.js';
-import { buildAuthCookie, buildClearAuthCookie, buildUaCookie, buildClearUaCookie, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
+import { buildAuthCookie, buildClearAuthCookies, buildUaCookies, buildClearUaCookies, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
+import { getLegacyEmeraldThemeStatus, isLegacyBuiltinEmeraldThemeUrl } from '../shared/themeFallback.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, getServerDetail, clearServersListCache } from '../utils/cache.js';
 import { hasWssScheduleChange, getWssReportScheduleState, isValidThemeOptions, normalizeBooleanSetting, normalizeDefaultLanguage, normalizeExpireNotificationTime, normalizeExpireReminder, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, normalizeNotificationLanguage, normalizeNotificationTemplate, normalizeNotificationTimezone, normalizeNotificationWebhookBody, normalizeNotificationWebhookFormat, normalizeNotificationWebhookHeaders, normalizeNotificationWebhookMethod, normalizePreferredTheme, normalizeResourceAlertRules, normalizeTgNotify, normalizeWssReportHours, saveSiteOptions, saveAppearanceOptions, saveThemeOptions, validateAdminTheme, validateAppPassword, validateUserAgent, SITE_FIELDS, APPEARANCE_FIELDS, IMPORTABLE_SITE_FIELDS, IMPORTABLE_APPEARANCE_FIELDS, loadSiteSettings, loadAppearanceOptions } from '../utils/settings.js';
@@ -49,7 +50,8 @@ import {
 } from '../services/harnessStorage.js';
 
 const PING_NODE_FIELDS = ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4'];
-const THEME_PREVIEW_AUTH_COOKIE = 'cfsm_theme_preview_auth';
+const THEME_PREVIEW_AUTH_COOKIE = 'cfsmx_theme_preview_auth';
+const LEGACY_THEME_PREVIEW_AUTH_COOKIE = 'cfsm_theme_preview_auth';
 
 // 导入服务器：分区号在同一条 INSERT 内分配，优先沿用文件里的 history_partition_id（若空闲），
 // 否则取最小空闲值。与新增共用同一套表达式，避免与并发新增撞号。
@@ -204,9 +206,16 @@ function buildThemePreviewAuthCookie(request, token) {
   return `${THEME_PREVIEW_AUTH_COOKIE}=${encodeURIComponent(token)}; Max-Age=${THEME_PREVIEW_AUTH_TTL_SECONDS}; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
-function buildClearThemePreviewAuthCookie(request) {
+function buildClearThemePreviewAuthCookie(request, cookieName = THEME_PREVIEW_AUTH_COOKIE) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return `${THEME_PREVIEW_AUTH_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`;
+  return `${cookieName}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`;
+}
+
+function buildClearThemePreviewAuthCookies(request) {
+  return [
+    buildClearThemePreviewAuthCookie(request, THEME_PREVIEW_AUTH_COOKIE),
+    buildClearThemePreviewAuthCookie(request, LEGACY_THEME_PREVIEW_AUTH_COOKIE)
+  ];
 }
 
 function createSuccessResponseWithCookies(data, cookies = []) {
@@ -271,7 +280,7 @@ export async function validateThemeUrlAvailable(themeUrl) {
   try {
     const res = await fetch(rawIndexUrl, {
       method: 'GET',
-      headers: { 'User-Agent': 'CFSM-Theme-Validate' }
+      headers: { 'User-Agent': 'CFSMX-Theme-Validate' }
     });
     return res.ok;
   } catch (_) {
@@ -484,7 +493,7 @@ async function handleLoginAction({ request, env, sys, data }) {
       message: 'loginSuccessful'
     }, [
       buildAuthCookie(request, token),
-      buildUaCookie(request, sys?.ua)
+      ...buildUaCookies(request, sys?.ua)
     ]);
   } catch (e) {
     return createErrorResponse(e);
@@ -495,9 +504,9 @@ function handleLogoutAction({ request }) {
   return createSuccessResponseWithCookies({
     success: true
   }, [
-    buildClearAuthCookie(request),
-    buildClearUaCookie(request),
-    buildClearThemePreviewAuthCookie(request)
+    ...buildClearAuthCookies(request),
+    ...buildClearUaCookies(request),
+    ...buildClearThemePreviewAuthCookies(request)
   ]);
 }
 
@@ -505,7 +514,7 @@ function handleClearThemePreviewAuthAction({ request }) {
   return createSuccessResponseWithCookies({
     success: true
   }, [
-    buildClearThemePreviewAuthCookie(request)
+    ...buildClearThemePreviewAuthCookies(request)
   ]);
 }
 
@@ -527,9 +536,11 @@ export function sanitizeAdminSettings(fullSettings = {}) {
 
 async function handleGetSettingsAction({ env, sys, loadFullSettings }) {
   const fullSettings = loadFullSettings ? await loadFullSettings() : sys;
+  const mergedSettings = { ...REPORT_DEFAULTS, ...fullSettings };
   return createSuccessResponse({
     success: true,
-    settings: sanitizeAdminSettings({ ...REPORT_DEFAULTS, ...fullSettings }),
+    settings: sanitizeAdminSettings(mergedSettings),
+    ...getLegacyEmeraldThemeStatus(mergedSettings),
     api_secret: env.API_SECRET
   });
 }
@@ -539,7 +550,7 @@ async function handleStartThemePreviewAction({ request, data }) {
   if (!normalizedThemeUrl) {
     return createBadRequestResponse('invalidThemeUrl');
   }
-  if (!await validateThemeUrlAvailable(normalizedThemeUrl)) {
+  if (!isLegacyBuiltinEmeraldThemeUrl(normalizedThemeUrl) && !await validateThemeUrlAvailable(normalizedThemeUrl)) {
     return createBadRequestResponse('invalidThemeUrl');
   }
 
@@ -771,7 +782,7 @@ async function handleSendTestNotificationAction({ data }) {
     }, messages.testMessage, {
       event: messages.events.test,
       emoji: '✅',
-      clients: ['CF Server Monitor'],
+      clients: ['CFSMX'],
       count: 1,
       message: messages.testMessage
     });
@@ -1086,7 +1097,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       if (normalizedThemeUrl === null) {
         return createBadRequestResponse('invalidThemeUrl');
       }
-      if (normalizedThemeUrl && !await validateThemeUrlAvailable(normalizedThemeUrl)) {
+      if (normalizedThemeUrl && !isLegacyBuiltinEmeraldThemeUrl(normalizedThemeUrl) && !await validateThemeUrlAvailable(normalizedThemeUrl)) {
         return createBadRequestResponse('invalidThemeUrl');
       }
 

@@ -157,20 +157,20 @@ function createCloudflareMock() {
   return { mockFetch, records, calls };
 }
 
-test('buildDdnsComment formats exact auto/manual #CFSM comments in configured timezone', () => {
+test('buildDdnsComment formats exact auto/manual #CFSMX comments in configured timezone', () => {
   // 2026-04-06T06:25:09Z == 2026-04-06 14:25:09 in Asia/Shanghai (UTC+8)
   const fixedMs = Date.UTC(2026, 3, 6, 6, 25, 9);
   assert.equal(
     buildDdnsComment('auto', 'Asia/Shanghai', fixedMs),
-    '#CFSM 自动修改,于[2026-04-06 14:25:09]'
+    '#CFSMX 自动修改,于[2026-04-06 14:25:09]'
   );
   assert.equal(
     buildDdnsComment('manual', 'Asia/Shanghai', fixedMs),
-    '#CFSM 手动修改,于[2026-04-06 14:25:09]'
+    '#CFSMX 手动修改,于[2026-04-06 14:25:09]'
   );
   assert.equal(
     buildDdnsComment('manual', 'UTC', fixedMs),
-    '#CFSM 手动修改,于[2026-04-06 06:25:09]'
+    '#CFSMX 手动修改,于[2026-04-06 06:25:09]'
   );
 });
 
@@ -527,8 +527,8 @@ test('End-to-end DDNS lifecycle: auto sync on /update, cooldown, manual sync, RE
     assert.equal(aRec.content, '203.0.113.10');
     assert.equal(aaaaRec.content, '2001:db8::10');
     assert.equal(aRec.ttl, 300);
-    assert.match(aRec.comment, /^#CFSM 自动修改,于\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]$/);
-    assert.match(aaaaRec.comment, /^#CFSM 自动修改,于\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]$/);
+    assert.match(aRec.comment, /^#CFSMX 自动修改,于\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]$/);
+    assert.match(aaaaRec.comment, /^#CFSMX 自动修改,于\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]$/);
 
     // Verify persisted state in D1
     const persisted = await getServerDdnsConfig(db, serverId);
@@ -574,9 +574,9 @@ test('End-to-end DDNS lifecycle: auto sync on /update, cooldown, manual sync, RE
       now: Date.UTC(2026, 3, 6, 8, 30, 15)
     });
     assert.equal(manualRes.ok, true);
-    assert.equal(manualRes.comment, '#CFSM 手动修改,于[2026-04-06 16:30:15]');
+    assert.equal(manualRes.comment, '#CFSMX 手动修改,于[2026-04-06 16:30:15]');
     assert.equal(records.get('A:jp1.example.net').content, '198.51.100.42');
-    assert.equal(records.get('A:jp1.example.net').comment, '#CFSM 手动修改,于[2026-04-06 16:30:15]');
+    assert.equal(records.get('A:jp1.example.net').comment, '#CFSMX 手动修改,于[2026-04-06 16:30:15]');
     assert.equal(records.get('AAAA:jp1.example.net').content, '2001:db8::42');
 
     // 8b. Fleet-wide admin ddns_sync without explicit force defaults to force=false (skips redundant PUTs)

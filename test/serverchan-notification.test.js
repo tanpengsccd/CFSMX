@@ -178,7 +178,7 @@ test('sendNotification sends POST JSON to ServerChan Max, SC3, Turbo, and custom
       assert.equal(requests[0].url, tc.expectedUrl);
       assert.equal(requests[0].method, 'POST');
       assert.equal(requests[0].headers['Content-Type'], 'application/json');
-      assert.equal(requests[0].body.title, '💌 Cloudflare Server Monitor');
+      assert.equal(requests[0].body.title, '💌 CFSMX');
       assert.match(requests[0].body.desp, /node-1 offline/);
     }
   } finally {

@@ -91,7 +91,9 @@ import {
   buildAutoDiscoveryInstallCommand,
   buildCustomInstallCommand,
   buildUninstallCommand
-} from '../frontend/utils/install-command.js';
+} from '../shared/installCommand.js';
+import { BACKUP_FORMAT, BACKUP_SCHEMA_VERSION } from '../shared/backup.js';
+import { getLegacyEmeraldThemeStatus, isLegacyBuiltinEmeraldThemeUrl } from '../shared/themeFallback.js';
 import {
   buildAssetMetaStatement,
   createEmptyAssetMeta,
@@ -1486,6 +1488,7 @@ export async function generateProbeCommandForHarness(env, principal, options = {
   }
 
   const installMode = String(options.install_mode || options.installMode || 'current-user').trim();
+  // Tier 3B 严格冻结：install_mode 枚举 'cfsm-user' 与默认探针 UA 'cfsm' 不可变更，保障探针与外部调用契约兼容。
   if (!['current-user', 'cfsm-user'].includes(installMode)) {
     throw new ServiceError('invalid_install_mode', 'install_mode must be current-user or cfsm-user', 400);
   }
@@ -1652,6 +1655,7 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
 
   return {
     settings,
+    ...getLegacyEmeraldThemeStatus(full),
     api_secret: wantSecrets ? env.API_SECRET : '***configured***',
     secrets_masked: !wantSecrets
   };
@@ -1703,7 +1707,7 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     if (normalizedThemeUrl === null) {
       throw new ServiceError('invalid_theme_url', 'Invalid GitHub theme_url format', 400);
     }
-    if (normalizedThemeUrl && !await validateThemeUrlAvailable(normalizedThemeUrl)) {
+    if (normalizedThemeUrl && !isLegacyBuiltinEmeraldThemeUrl(normalizedThemeUrl) && !await validateThemeUrlAvailable(normalizedThemeUrl)) {
       throw new ServiceError('theme_url_unreachable', 'Provided theme_url index.html is unreachable', 400);
     }
   }
@@ -1966,7 +1970,7 @@ export async function sendTestNotificationForHarness(env, principal, overrides =
   const err = await sendNotification(effective, messages.testMessage, {
     event: messages.events.test,
     emoji: '✅',
-    clients: ['CF Server Monitor'],
+    clients: ['CFSMX'],
     count: 1,
     message: messages.testMessage
   });
@@ -2041,6 +2045,8 @@ export async function exportBackupForHarness(env, principal) {
   });
 
   return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_SCHEMA_VERSION,
     exported_at: Date.now(),
     servers,
     asset_meta: assetMeta,

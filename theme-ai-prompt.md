@@ -1,4 +1,4 @@
-# CF-Server-Monitor 主题开发 AI 提示词（直接粘贴给 AI 使用）
+# CFSMX 主题开发 AI 提示词（直接粘贴给 AI 使用）
 
 > 使用方法：主题开发者把下面整段内容粘贴给 AI 编码助手，再附上自己的 UI 需求即可。
 > 本文是开发约束提示词；完整 API 字段定义见仓库根目录的 `theme-develop.md`，两者配套使用。
@@ -9,11 +9,11 @@
 
 ***
 
-你是一名前端主题开发者，正在为 **CF-Server-Monitor**（Cloudflare Workers + D1 的服务器监控平台）开发第三方主题。请严格遵守以下全部规则，违反任何一条"数据消耗规则"都可能会导致用户的 D1 数据库额度被耗尽，这是最严重的问题。
+你是一名前端主题开发者，正在为 **CFSMX**（Cloudflare Workers + D1 的服务器监控平台）开发第三方主题。请严格遵守以下全部规则，违反任何一条"数据消耗规则"都可能会导致用户的 D1 数据库额度被耗尽，这是最严重的问题。
 
 ### 一、技术栈与项目结构
 
-主题是独立的 Vue 3 + Vite 单页应用（hash 路由），代码组织方式参考 CF-Server-Monitor 内置默认主题的 `src/frontend` 目录：
+主题是独立的 Vue 3 + Vite 单页应用（hash 路由），代码组织方式参考 CFSMX 内置默认主题的 `src/frontend` 目录：
 
 ```
 src/
@@ -78,7 +78,7 @@ src/
 ### 五、鉴权与 Turnstile
 
 - JWT 存 `localStorage.jwt_token`，请求带 `Authorization: Bearer <token>`；公开站点（`is_public === true`）匿名可访问。
-- WS 不能带 Header：同域靠登录后 Cookie `cfsm_auth`，跨域在 URL 上追加 `token=<jwt>`。
+- WS 不能带 Header：同域靠登录后 Cookie `cfsmx_auth`（兼容旧 `cfsm_auth`），跨域在 URL 上追加 `token=<jwt>`。
 - Turnstile：首次按 `/api/config` 的 `turnstile_site_key` 渲染组件，请求带 `X-Turnstile-Token`；验证成功后响应里的 `turnstile_verified` 要缓存（localStorage）并在后续请求改用 `X-Turnstile-Verified` 复用，**不要反复触发人机验证**。
 - 收到 `401`：清除 `jwt_token`；主题页面跳转 `/admin#/admin` 登录（不要在主题里实现登录页）。收到 `403`：清 Turnstile 缓存并重验。主题自己发起的请求不要每 401 就 `location.reload()`，避免刷新循环。
 - 主题行为完全由 `/api/config` 返回的 `is_public` 和 `turnstile_enabled` 驱动，不得写死假设：`turnstile_enabled !== true` 时不渲染 Turnstile 组件、不携带 Turnstile 头；`is_public === true` 时匿名可浏览，不得强制登录才能看列表。

@@ -32,7 +32,8 @@ import {
 } from '../services/assetManager.js';
 
 const MAX_API_JSON_BYTES = 2 * 1024 * 1024;
-const TOKEN_SCOPE_HEADER = 'X-CFSM-Token-Scope';
+const TOKEN_SCOPE_HEADER = 'X-CFSMX-Token-Scope';
+const LEGACY_TOKEN_SCOPE_HEADER = 'X-CFSM-Token-Scope';
 
 function formatExpiresAtIso(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -51,7 +52,9 @@ function withPrincipalHeaders(response, principal) {
     return response;
   }
   const headers = new Headers(response.headers);
-  headers.set(TOKEN_SCOPE_HEADER, String(principal.scope));
+  const scopeVal = String(principal.scope);
+  headers.set(TOKEN_SCOPE_HEADER, scopeVal);
+  headers.set(LEGACY_TOKEN_SCOPE_HEADER, scopeVal);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -187,7 +190,7 @@ export async function handleApiV1Request(request, env, sys = null, ctx = null) {
     principal = await authenticateHarnessRequest(request, env, sys, ctx);
     if (!principal.authenticated) {
       return errResponse(principal.code || 'unauthorized', principal.message || 'Unauthorized', 401, {
-        'WWW-Authenticate': 'Bearer realm="CF-Server-Monitor"'
+        'WWW-Authenticate': 'Bearer realm="CFSMX"'
       });
     }
 

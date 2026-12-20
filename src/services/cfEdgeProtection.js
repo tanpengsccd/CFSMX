@@ -173,6 +173,7 @@ async function synchronize(api, root, action, result, allowed) {
   }
 }
 
+// Tier 3B 严格冻结：Workers Route 默认脚本名回退值保持 'cf-server-monitor'，与 wrangler.toml 的 Worker 名称对齐，防止破坏现网路由。
 export async function runEdgeAction(settings, panel, { action, script = 'cf-server-monitor' }, fetcher = fetch) {
   const route = action === 'cf_ingest_route_provision';
   const reuseRaw = settings.cf_waf_reuse_cf_token;

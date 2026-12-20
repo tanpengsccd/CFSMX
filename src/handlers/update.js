@@ -59,6 +59,7 @@ function createPayloadTooLargeResponse() {
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+      // Tier 3B 严格冻结：探针协议状态头保持 X-CFSM-Agent-Status
       'X-CFSM-Agent-Status': 'payload_too_large',
       // 与 Agent 的 wssProtocolRetryDelay（120s）保持一致；当前 Agent 尚未读取该头，仅作后续兼容。
       'Retry-After': '120'
@@ -78,6 +79,7 @@ function createServerNotFoundResponse() {
     headers: {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
+      // Tier 3B 严格冻结：探针协议状态头保持 X-CFSM-Agent-Status
       'X-CFSM-Agent-Status': 'server_not_found',
       // 服务器已删除：让 Agent 退避更久（300s），减少僵尸 Agent 的无效请求。
       'Retry-After': '300'
@@ -394,14 +396,19 @@ async function forwardWebSocketUpgrade(request, env, internalPath, logPrefix, ad
     const realOrigin = new URL(request.url).origin;
     const headers = new Headers(request.headers);
     headers.set('X-Real-Origin', realOrigin);
-    headers.set('X-CFSM-Timeout', String(timeoutMinutes));
-    headers.set('X-CFSM-Client-IP', request.headers.get('CF-Connecting-IP') || 'unknown');
-    if (internalPath === '/ws' && headers.get('Sec-WebSocket-Protocol')?.split(/,\s*/).includes('cfsm-v1')) {
-      headers.set('Sec-WebSocket-Protocol', 'cfsm-v1');
+    headers.set('X-CFSMX-Timeout', String(timeoutMinutes));
+    headers.set('X-CFSMX-Client-IP', request.headers.get('CF-Connecting-IP') || 'unknown');
+    if (internalPath === '/ws') {
+      const requestedProtocols = headers.get('Sec-WebSocket-Protocol')?.split(/,\s*/) || [];
+      if (requestedProtocols.includes('cfsmx-v1')) {
+        headers.set('Sec-WebSocket-Protocol', 'cfsmx-v1');
+      } else if (requestedProtocols.includes('cfsm-v1')) {
+        headers.set('Sec-WebSocket-Protocol', 'cfsm-v1');
+      }
     }
-    headers.set('X-CFSM-View', admin ? 'admin' : 'public');
-    headers.set('X-CFSM-Authenticated', viewer?.authenticated ? '1' : '0');
-    headers.set('X-CFSM-Shield-Config', JSON.stringify(viewer?.cfg || null));
+    headers.set('X-CFSMX-View', admin ? 'admin' : 'public');
+    headers.set('X-CFSMX-Authenticated', viewer?.authenticated ? '1' : '0');
+    headers.set('X-CFSMX-Shield-Config', JSON.stringify(viewer?.cfg || null));
     if (request.cf?.country && !headers.get('cf-ipcountry')) {
       headers.set('cf-ipcountry', request.cf.country);
     }
@@ -441,7 +448,7 @@ export async function handleWebSocketUpgrade(request, env, access = {}) {
   const response = await forwardWebSocketUpgrade(request, env, '/ws', '[ws]', admin, settings.frontend_ws_timeout_minutes,
     { authenticated: admin || appAccess, cfg: shieldConfig(settings) });
   const local = isolateShield(env);
-  const state = response.headers?.get('X-CFSM-Shield-State');
+  const state = response.headers?.get('X-CFSMX-Shield-State');
   if (state) local.observe(JSON.parse(state));
   if (response.status === 503) {
     const { shield } = await response.clone().json().catch(() => ({}));
@@ -457,6 +464,7 @@ export async function handleWebSocketUpgrade(request, env, access = {}) {
 
 export async function handleUpdateWebSocketUpgrade(request, env, policy = {}) {
   if (!isWebSocketUpgradeRequest(request)) return new Response(null, { status: 426 });
+  // Tier 3B 严格冻结：探针握手鉴权头保持 X-CFSM-Secret，兼容上游 huilang-me/cfsm-agent。
   const secret = request.headers.get('X-CFSM-Secret');
   const auth = request.headers.get('Authorization');
   const bearer = auth?.match(/^Bearer[ \t]+(.+)$/i)?.[1];

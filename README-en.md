@@ -11,11 +11,11 @@
 </p>
 
 [![Workers](https://img.shields.io/badge/Workers-2.8.8%20Beta3-f38020?style=flat-square&logo=cloudflare&logoColor=white)](version.json)
-[![GitHub Stars](https://img.shields.io/github/stars/huilang-me/CF-Server-Monitor?style=flat-square&logo=github)](https://github.com/huilang-me/CF-Server-Monitor/stargazers)
-[![GitHub Forks](https://img.shields.io/github/forks/huilang-me/CF-Server-Monitor?style=flat-square&logo=github)](https://github.com/huilang-me/CF-Server-Monitor/forks)
+[![GitHub Stars](https://img.shields.io/github/stars/tanpengsccd/CFSMX?style=flat-square&logo=github)](https://github.com/tanpengsccd/CFSMX/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/tanpengsccd/CFSMX?style=flat-square&logo=github)](https://github.com/tanpengsccd/CFSMX/forks)
 [![License](https://img.shields.io/badge/License-MIT-16a34a?style=flat-square)](#license)
 
-[Live Demo](https://demo.huilang.me/) · [API Reference](API.md) · [Go Agent Guide](https://github.com/huilang-me/cfsm-agent) · [Theme Development](theme-develop.md) · [Theme AI Prompt](theme-ai-prompt.md)
+[API Reference](API.md) · [Go Agent Guide](https://github.com/huilang-me/cfsm-agent) · [Theme Development](theme-develop.md) · [Theme AI Prompt](theme-ai-prompt.md)
 
 </div>
 
@@ -23,12 +23,12 @@
 > **Third-Party Theme / Skin Compatibility Notice**
 >
 > Because **CFSMX** extends upstream [CF-Server-Monitor (CFSM)](https://github.com/huilang-me/CF-Server-Monitor) with substantial admin capabilities, REST APIs, and UI changes, **upstream and community third-party CFSM themes have not been individually verified and may be incompatible**.
-> - **Verified themes**: Built-in default theme and the companion [emerald-light](https://github.com/tanpengsccd/cf-server-monitor-theme-emerald-light) theme.
+> - **Built-in theme**: Emerald Light has been merged into the built-in theme (existing legacy external Emerald Light URLs automatically fall back to the built-in bundle with zero GitHub origin requests).
 > - **Other third-party themes**: If you want to use another upstream CFSM third-party theme, **please fork that theme repository and adapt it to CFSMX's admin UI and API changes yourself**.
 
 ## Overview
 
-CF-Server-Monitor is a server monitoring system designed for Cloudflare Workers. Each server runs an Agent that reports metrics to a Worker. The Worker stores data in D1 and pushes realtime updates through Durable Objects and WebSocket, providing free-hosted, low-maintenance realtime monitoring.
+CFSMX is a cloud-native server monitoring and operations platform designed for Cloudflare Workers (extended from [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) and powered by the upstream Go Agent [huilang-me/cfsm-agent](https://github.com/huilang-me/cfsm-agent)). Each server runs an Agent that reports metrics to a Worker. The Worker stores data in D1 and pushes realtime updates through Durable Objects and WebSocket, providing free-hosted, low-maintenance realtime monitoring.
 
 It supports mainstream Linux distributions, Alpine Linux, OpenWrt, macOS, Synology DSM, Feiniu fnOS, Windows, and similar systems, and provides Docker image deployment.
 
@@ -36,7 +36,7 @@ Security is stricter by design: the Agent only reports metrics one way, does not
 
 ## Contents
 
-- [Why CF-Server-Monitor](#why-cf-server-monitor)
+- [Why CFSMX](#why-cfsmx)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Version Notes](#version-notes)
@@ -55,9 +55,9 @@ Security is stricter by design: the Agent only reports metrics one way, does not
 - [Screenshots](#screenshots)
 - [Support](#support)
 
-## Why CF-Server-Monitor
+## Why CFSMX
 
-Compared with traditional controller-style monitoring tools, CF-Server-Monitor is designed for low cost, low maintenance, and security-first operation:
+Compared with traditional controller-style monitoring tools, CFSMX is designed for low cost, low maintenance, and security-first operation:
 
 - Free hosting: the dashboard, API, database, and realtime push run on Cloudflare and are designed around free-tier limits; the default 60-second reporting interval supports roughly 60 servers, and changing it to 120 seconds can theoretically double that capacity.
 - Safer one-way reporting: no WebSSH, no remote command delivery, and no controller channel; the Agent only reports metrics to the Worker.
@@ -168,7 +168,7 @@ Pushing to `main` triggers deployment. You can also manually run the `Deploy to 
 
 ### Option 3: One-Click Deploy
 
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/huilang-me/CF-Server-Monitor)
+[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFSMX)
 
 Before deploying:
 

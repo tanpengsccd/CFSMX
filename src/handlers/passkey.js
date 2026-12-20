@@ -7,7 +7,7 @@ import {
 } from '@simplewebauthn/server';
 import {
   buildAuthCookie,
-  buildUaCookie,
+  buildUaCookies,
   generateToken,
   getAuthenticatedToken,
   validateCredentials,
@@ -222,8 +222,9 @@ async function credentialDescriptors(db, rpID) {
 function loginResponse(request, sys, token) {
   const headers = new Headers({ 'Content-Type': 'application/json' });
   headers.append('Set-Cookie', buildAuthCookie(request, token));
-  const ua = buildUaCookie(request, sys?.ua);
-  if (ua) headers.append('Set-Cookie', ua);
+  for (const uaCookie of buildUaCookies(request, sys?.ua)) {
+    headers.append('Set-Cookie', uaCookie);
+  }
   return new Response(JSON.stringify({ success: true, token, message: 'loginSuccessful' }), { headers });
 }
 
@@ -332,7 +333,8 @@ async function dispatchPasskeyAction({ request, env, sys, data }) {
     if (!await verifyCurrentPassword(data, env, sys)) return createBadRequestResponse('invalidCredentials');
     const userName = adminUsername(env, sys);
     const options = await generateRegistrationOptions({
-      rpName: 'CF Server Monitor', rpID, userID: new TextEncoder().encode('cfsm-admin'),
+      // Tier 3B 严格冻结：userID 必须保持 'cfsm-admin'，确保已注册 Passkey 凭证平滑可用。
+      rpName: 'CFSMX', rpID, userID: new TextEncoder().encode('cfsm-admin'),
       userName, userDisplayName: userName,
       timeout: CEREMONY_TIMEOUT_MS, attestationType: 'none',
       authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },

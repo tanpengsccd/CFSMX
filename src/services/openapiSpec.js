@@ -4,9 +4,9 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'CF-Server-Monitor Harness Asset Management API',
+      title: 'CFSMX Harness Asset Management API',
       version: CURRENT_VERSION,
-      description: 'RESTful API v1 for AI Agent Harnesses and automation scripts to manage server assets, private CMDB metadata, probe deployment commands, alerts, settings, and backups. All authenticated responses include the X-CFSM-Token-Scope response header ("read" or "full").'
+      description: 'RESTful API v1 for AI Agent Harnesses and automation scripts to manage CFSMX server assets, private CMDB metadata, probe deployment commands, alerts, settings, and backups. Accepts cfsmx_* (and legacy cfsm_*) API tokens, and all authenticated responses include dual-track X-CFSMX-Token-Scope and legacy X-CFSM-Token-Scope headers ("read" or "full").'
     },
     servers: [{ url: origin }],
     security: [{ BearerAuth: [] }, { ApiKeyAuth: [] }],
@@ -15,13 +15,13 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         BearerAuth: {
           type: 'http',
           scheme: 'bearer',
-          description: 'API Token (cfsm_...) or MCP_API_KEY'
+          description: 'API Token (cfsmx_... or legacy cfsm_...) or MCP_API_KEY'
         },
         ApiKeyAuth: {
           type: 'apiKey',
           in: 'header',
           name: 'X-API-Key',
-          description: 'API Token (cfsm_...) or MCP_API_KEY'
+          description: 'API Token (cfsmx_... or legacy cfsm_...) or MCP_API_KEY'
         }
       },
       headers: {
@@ -101,6 +101,7 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
             '200': {
               description: 'Authenticated principal identity and capabilities (Cache-Control: private, no-store)',
               headers: {
+                'X-CFSMX-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' },
                 'X-CFSM-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' }
               }
             }
@@ -117,14 +118,16 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           ],
           responses: {
             '200': {
-              description: 'Fleet overview (includes weak ETag, Cache-Control: private, no-cache, and X-CFSM-Token-Scope)',
+              description: 'Fleet overview (includes weak ETag, Cache-Control: private, no-cache, and X-CFSMX-Token-Scope / X-CFSM-Token-Scope)',
               headers: {
+                'X-CFSMX-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' },
                 'X-CFSM-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' }
               }
             },
             '304': {
-              description: 'Not Modified when If-None-Match matches the current weak ETag (includes X-CFSM-Token-Scope)',
+              description: 'Not Modified when If-None-Match matches the current weak ETag (includes X-CFSMX-Token-Scope / X-CFSM-Token-Scope)',
               headers: {
+                'X-CFSMX-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' },
                 'X-CFSM-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' }
               }
             }
@@ -152,14 +155,16 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           ],
           responses: {
             '200': {
-              description: 'Server list (includes weak ETag, Cache-Control: private, no-cache, and X-CFSM-Token-Scope)',
+              description: 'Server list (includes weak ETag, Cache-Control: private, no-cache, and X-CFSMX-Token-Scope / X-CFSM-Token-Scope)',
               headers: {
+                'X-CFSMX-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' },
                 'X-CFSM-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' }
               }
             },
             '304': {
-              description: 'Not Modified when If-None-Match matches the current weak ETag (includes X-CFSM-Token-Scope)',
+              description: 'Not Modified when If-None-Match matches the current weak ETag (includes X-CFSMX-Token-Scope / X-CFSM-Token-Scope)',
               headers: {
+                'X-CFSMX-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' },
                 'X-CFSM-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' }
               }
             }
@@ -268,6 +273,7 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
             '200': {
               description: 'Server detail',
               headers: {
+                'X-CFSMX-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' },
                 'X-CFSM-Token-Scope': { $ref: '#/components/headers/TokenScopeHeader' }
               }
             }
@@ -373,7 +379,7 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       '/api/v1/themes': {
         get: {
           operationId: 'listThemes',
-          summary: 'Fetch official CFSM Theme Store catalog',
+          summary: 'Fetch CFSMX / official Theme Store catalog',
           responses: { '200': { description: 'Theme Store catalog' } }
         }
       },

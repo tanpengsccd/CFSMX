@@ -1,23 +1,2 @@
-// 兼容两代备份格式：
-// - 旧版：纯服务器数组 [{ id, name, ... }]
-// - 新版：{ format, version, exported_at, servers, settings }
-// 解析结果统一成 { servers, settings }，settings 缺失时返回 null，只导入服务器。
-export function parseServerBackup(text) {
-  const parsed = JSON.parse(text);
-
-  if (Array.isArray(parsed)) {
-    return { servers: parsed, settings: null };
-  }
-  if (!parsed || typeof parsed !== 'object') {
-    return { servers: [], settings: null };
-  }
-
-  const settings = parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)
-    ? parsed.settings
-    : null;
-
-  return {
-    servers: Array.isArray(parsed.servers) ? parsed.servers : [],
-    settings
-  };
-}
+// 薄 re-export：保持阶段 1 旧前端与既有单测路径兼容，实体逻辑已迁至 src/shared/backup.js
+export * from '../../shared/backup.js';

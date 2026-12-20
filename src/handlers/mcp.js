@@ -150,7 +150,7 @@ const ASSET_META_SCHEMA = {
 
 export const MCP_TOOLS = [
   {
-    name: 'cfsm_get_overview',
+    name: 'cfsmx_get_overview',
     title: 'Get Fleet & Billing Overview',
     description: 'Get overall fleet online/offline counts, resource utilization, offline/expiring/high-traffic server alerts, and normalized monthly/annual billing run-rate by currency.',
     requiresFullScope: false,
@@ -164,7 +164,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_list_servers',
+    name: 'cfsmx_list_servers',
     title: 'List & Search Server Assets',
     description: 'List servers with live metrics, real IPv4/IPv6 addresses, traffic usage, billing info, and private CMDB asset_meta. Supports filtering and compact mode.',
     requiresFullScope: false,
@@ -186,7 +186,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_get_server',
+    name: 'cfsmx_get_server',
     title: 'Get Single Server Asset Detail',
     description: 'Retrieve full configuration, latest metrics, real IPv4/IPv6 addresses, traffic usage, and private CMDB asset_meta for a single server.',
     requiresFullScope: false,
@@ -200,7 +200,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_get_server_history',
+    name: 'cfsmx_get_server_history',
     title: 'Query Server Metrics History',
     description: 'Query historical time-series metrics for a server over a specified window.',
     requiresFullScope: false,
@@ -225,7 +225,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_create_server',
+    name: 'cfsmx_create_server',
     title: 'Create Server Asset',
     description: 'Create a new server with full monitoring, billing, traffic, and private CMDB asset_meta in one step, optionally returning a ready-to-run probe install command.',
     requiresFullScope: true,
@@ -276,7 +276,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_update_server',
+    name: 'cfsmx_update_server',
     title: 'Update Server Asset (Partial PATCH)',
     description: 'Safely patch specific configuration, billing, probe, tag, or CMDB asset_meta fields on a server without overwriting omitted fields.',
     requiresFullScope: true,
@@ -328,7 +328,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_batch_update_servers',
+    name: 'cfsmx_batch_update_servers',
     title: 'Batch Update Multiple Servers',
     description: 'Apply partial updates, tag additions/removals, or CMDB asset_meta updates across multiple servers in a single D1 batch.',
     requiresFullScope: true,
@@ -346,7 +346,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_reorder_servers',
+    name: 'cfsmx_reorder_servers',
     title: 'Reorder Servers',
     description: 'Set display sort_order for servers. Unlisted servers keep their relative order at the end.',
     requiresFullScope: true,
@@ -360,7 +360,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_delete_server',
+    name: 'cfsmx_delete_server',
     title: 'Delete Server Asset',
     description: 'Permanently delete a server, its metrics history, and its CMDB metadata. Requires confirm=true.',
     requiresFullScope: true,
@@ -375,7 +375,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_batch_delete_servers',
+    name: 'cfsmx_batch_delete_servers',
     title: 'Batch Delete Server Assets',
     description: 'Permanently delete multiple servers, their metrics history, and CMDB metadata in one D1 batch. Requires confirm=true.',
     requiresFullScope: true,
@@ -390,7 +390,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_generate_probe_command',
+    name: 'cfsmx_generate_probe_command',
     title: 'Generate Probe Install / Uninstall Command',
     description: 'Generate ready-to-run shell/PowerShell/Docker command to install, uninstall, or auto-discover a cfsm-agent probe.',
     requiresFullScope: true,
@@ -414,7 +414,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_get_settings',
+    name: 'cfsmx_get_settings',
     title: 'Get Site, Appearance & Alert Settings',
     description: 'Read global site, appearance, theme, ping node, and alert settings. Secret tokens are masked unless include_secrets=true.',
     requiresFullScope: false,
@@ -427,7 +427,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_update_settings',
+    name: 'cfsmx_update_settings',
     title: 'Update Site, Appearance & Alert Settings',
     description: 'Partially update site settings, appearance options, third-party theme URL/options, ping nodes, or resource alert rules. Cannot modify admin username/password/jwt_secret.',
     requiresFullScope: true,
@@ -445,7 +445,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_send_test_notification',
+    name: 'cfsmx_send_test_notification',
     title: 'Send Test Notification',
     description: 'Send a test alert notification via the configured Telegram, SMTP, or Webhook channel.',
     requiresFullScope: true,
@@ -458,7 +458,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_get_cloudflare_usage',
+    name: 'cfsmx_get_cloudflare_usage',
     title: 'Get Cloudflare D1 / Workers / DO Usage',
     description: 'Query today and yesterday Cloudflare D1 rows read/written, Workers invocations, and Durable Objects billable usage.',
     requiresFullScope: false,
@@ -469,9 +469,9 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_list_themes',
+    name: 'cfsmx_list_themes',
     title: 'List Official Theme Store Catalog',
-    description: 'Retrieve available third-party themes from the official CFSM Theme Store.',
+    description: 'Retrieve available third-party themes from the CFSMX / official Theme Store.',
     requiresFullScope: false,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     inputSchema: {
@@ -480,7 +480,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_backup',
+    name: 'cfsmx_backup',
     title: 'Export or Import Asset Backup',
     description: 'Export or import full server inventory, portable settings, and private CMDB asset_meta.',
     requiresFullScope: true,
@@ -503,7 +503,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_maintenance',
+    name: 'cfsmx_maintenance',
     title: 'Database Maintenance Operations',
     description: 'Run D1 schema migration (upgrade_db) or clear all historical metrics (clear_history, requires confirm=true).',
     requiresFullScope: true,
@@ -518,7 +518,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_list_audit_logs',
+    name: 'cfsmx_list_audit_logs',
     title: 'List API & Agent Audit Logs',
     description: 'Inspect recent mutating actions performed via API Tokens, MCP, or admin sessions.',
     requiresFullScope: false,
@@ -533,7 +533,7 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_list_ddns',
+    name: 'cfsmx_list_ddns',
     title: 'List Cloudflare DDNS Status & Rules',
     description: 'Inspect global Cloudflare DDNS status and per-server DNS rules, live probe IPs vs synced IPs, drift status, and last sync results.',
     requiresFullScope: false,
@@ -541,7 +541,7 @@ export const MCP_TOOLS = [
     inputSchema: { type: 'object', properties: {} }
   },
   {
-    name: 'cfsm_configure_ddns',
+    name: 'cfsmx_configure_ddns',
     title: 'Configure Server Cloudflare DDNS Rule',
     description: 'Create or update per-server Cloudflare DDNS configuration (enabled, domain, A/AAAA/both record types, proxy, TTL, optional zone_id).',
     requiresFullScope: true,
@@ -561,9 +561,9 @@ export const MCP_TOOLS = [
     }
   },
   {
-    name: 'cfsm_sync_ddns',
+    name: 'cfsmx_sync_ddns',
     title: 'Trigger Manual Cloudflare DDNS Sync',
-    description: 'Manually synchronize Cloudflare DNS A/AAAA records for a single server or all enabled servers, writing #CFSM manual update comments.',
+    description: 'Manually synchronize Cloudflare DNS A/AAAA records for a single server or all enabled servers, writing #CFSMX manual update comments.',
     requiresFullScope: true,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
@@ -578,25 +578,25 @@ export const MCP_TOOLS = [
 
 const MCP_RESOURCES = [
   {
-    uri: 'cfsm://overview',
+    uri: 'cfsmx://overview',
     name: 'Fleet & Billing Overview',
     description: 'Live summary of server counts, alerts, expiring servers, and monthly/annual billing run-rate',
     mimeType: 'application/json'
   },
   {
-    uri: 'cfsm://servers',
+    uri: 'cfsmx://servers',
     name: 'Server Asset Inventory',
     description: 'Compact list of all monitored servers with live metrics and CMDB metadata',
     mimeType: 'application/json'
   },
   {
-    uri: 'cfsm://settings',
+    uri: 'cfsmx://settings',
     name: 'Sanitized Site & Appearance Settings',
-    description: 'Current CF-Server-Monitor configuration with secrets masked',
+    description: 'Current CFSMX configuration with secrets masked',
     mimeType: 'application/json'
   },
   {
-    uri: 'cfsm://audit-logs',
+    uri: 'cfsmx://audit-logs',
     name: 'Recent Mutation Audit Logs',
     description: 'Latest 50 mutating API/MCP operations',
     mimeType: 'application/json'
@@ -605,7 +605,7 @@ const MCP_RESOURCES = [
 
 const MCP_RESOURCE_TEMPLATES = [
   {
-    uriTemplate: 'cfsm://servers/{id}',
+    uriTemplate: 'cfsmx://servers/{id}',
     name: 'Server Detail by UUID',
     description: 'Full server configuration, live metrics, real IPs, and private CMDB asset_meta',
     mimeType: 'application/json'
@@ -663,17 +663,35 @@ async function maskPrivateCommand(env, args) {
   return Boolean(policy.agent_report_host || policy.agent_report_path);
 }
 
+function normalizeMcpToolName(rawName) {
+  const name = String(rawName || '');
+  // Tier 3A 双轨兼容：静默将旧名 cfsm_<suffix> 映射至 cfsmx_<suffix> 执行，不重复列出 44 个工具
+  if (name.startsWith('cfsm_')) {
+    return `cfsmx_${name.slice('cfsm_'.length)}`;
+  }
+  return name;
+}
+
+function normalizeMcpResourceUri(rawUri) {
+  const uri = String(rawUri || '');
+  // Tier 3A 双轨兼容：静默将旧资源前缀 cfsm:// 映射至 cfsmx://
+  if (uri.startsWith('cfsm://')) {
+    return `cfsmx://${uri.slice('cfsm://'.length)}`;
+  }
+  return uri;
+}
+
 async function executeMcpTool(name, args = {}, { env, ctx, principal, request }) {
-  switch (name) {
-    case 'cfsm_get_overview':
+  switch (normalizeMcpToolName(name)) {
+    case 'cfsmx_get_overview':
       return await getFleetOverview(env, principal, args);
-    case 'cfsm_list_servers':
+    case 'cfsmx_list_servers':
       return await listServersForHarness(env, principal, args);
-    case 'cfsm_get_server':
+    case 'cfsmx_get_server':
       return await getServerForHarness(env, principal, args.id);
-    case 'cfsm_get_server_history':
+    case 'cfsmx_get_server_history':
       return await queryServerHistoryForHarness(env, principal, args.id, args);
-    case 'cfsm_create_server': {
+    case 'cfsmx_create_server': {
       const payload = { include_install_command: true, ...args };
       if (await maskPrivateCommand(env, args)) {
         payload.include_install_command = false;
@@ -681,34 +699,34 @@ async function executeMcpTool(name, args = {}, { env, ctx, principal, request })
       }
       return await createServerForHarness(env, ctx, principal, payload, request);
     }
-    case 'cfsm_update_server': {
+    case 'cfsmx_update_server': {
       const { id, ...patch } = args;
       return await patchServerForHarness(env, ctx, principal, id, patch);
     }
-    case 'cfsm_batch_update_servers':
+    case 'cfsmx_batch_update_servers':
       return await batchPatchServersForHarness(env, ctx, principal, args);
-    case 'cfsm_reorder_servers':
+    case 'cfsmx_reorder_servers':
       return await reorderServersForHarness(env, principal, args);
-    case 'cfsm_delete_server':
+    case 'cfsmx_delete_server':
       return await deleteServerForHarness(env, principal, args.id, { confirm: args.confirm });
-    case 'cfsm_batch_delete_servers':
+    case 'cfsmx_batch_delete_servers':
       return await batchDeleteServersForHarness(env, principal, args);
-    case 'cfsm_generate_probe_command':
+    case 'cfsmx_generate_probe_command':
       if (args.mode !== 'uninstall' && await maskPrivateCommand(env, args)) {
         throw new ServiceError('secrets_required', 'Private installation commands require include_secrets=true', 400);
       }
       return await generateProbeCommandForHarness(env, principal, args, request);
-    case 'cfsm_get_settings':
+    case 'cfsmx_get_settings':
       return await getSettingsForHarness(env, principal, { includeSecrets: args.include_secrets });
-    case 'cfsm_update_settings':
+    case 'cfsmx_update_settings':
       return await patchSettingsForHarness(env, ctx, principal, args.settings || args, request);
-    case 'cfsm_send_test_notification':
+    case 'cfsmx_send_test_notification':
       return await sendTestNotificationForHarness(env, principal, args.overrides || {});
-    case 'cfsm_get_cloudflare_usage':
+    case 'cfsmx_get_cloudflare_usage':
       return await getCloudflareUsageForHarness(env, principal);
-    case 'cfsm_list_themes':
+    case 'cfsmx_list_themes':
       return await listThemesForHarness(principal);
-    case 'cfsm_backup':
+    case 'cfsmx_backup':
       if (args.operation === 'export') {
         return await exportBackupForHarness(env, principal);
       }
@@ -719,7 +737,7 @@ async function executeMcpTool(name, args = {}, { env, ctx, principal, request })
         });
       }
       throw new ServiceError('invalid_operation', 'operation must be "export" or "import"', 400);
-    case 'cfsm_maintenance':
+    case 'cfsmx_maintenance':
       if (args.operation === 'upgrade_db') {
         return await runDatabaseUpgradeForHarness(env, principal);
       }
@@ -727,15 +745,15 @@ async function executeMcpTool(name, args = {}, { env, ctx, principal, request })
         return await runClearHistoryForHarness(env, principal, { confirm: args.confirm });
       }
       throw new ServiceError('invalid_operation', 'operation must be "upgrade_db" or "clear_history"', 400);
-    case 'cfsm_list_audit_logs':
+    case 'cfsmx_list_audit_logs':
       return await queryAuditLogsForHarness(env, principal, args);
-    case 'cfsm_list_ddns':
+    case 'cfsmx_list_ddns':
       return await listDdnsForHarness(env, principal);
-    case 'cfsm_configure_ddns': {
+    case 'cfsmx_configure_ddns': {
       const { server_id, ...patch } = args;
       return await configureDdnsForHarness(env, principal, server_id, patch);
     }
-    case 'cfsm_sync_ddns':
+    case 'cfsmx_sync_ddns':
       return await syncDdnsForHarness(env, principal, args);
     default:
       throw new ServiceError('unknown_tool', `Unknown MCP tool: "${name}"`, 404);
@@ -743,19 +761,20 @@ async function executeMcpTool(name, args = {}, { env, ctx, principal, request })
 }
 
 async function readMcpResource(uri, { env, principal }) {
-  if (uri === 'cfsm://overview') {
+  const canonicalUri = normalizeMcpResourceUri(uri);
+  if (canonicalUri === 'cfsmx://overview') {
     return await getFleetOverview(env, principal, {});
   }
-  if (uri === 'cfsm://servers') {
+  if (canonicalUri === 'cfsmx://servers') {
     return await listServersForHarness(env, principal, { compact: true });
   }
-  if (uri === 'cfsm://settings') {
+  if (canonicalUri === 'cfsmx://settings') {
     return await getSettingsForHarness(env, principal, { includeSecrets: false });
   }
-  if (uri === 'cfsm://audit-logs') {
+  if (canonicalUri === 'cfsmx://audit-logs') {
     return await queryAuditLogsForHarness(env, principal, { limit: 50 });
   }
-  const serverMatch = String(uri || '').match(/^cfsm:\/\/servers\/([^/]+)$/);
+  const serverMatch = canonicalUri.match(/^cfsmx:\/\/servers\/([^/]+)$/);
   if (serverMatch) {
     return await getServerForHarness(env, principal, decodeURIComponent(serverMatch[1]));
   }
@@ -772,7 +791,7 @@ function buildMcpPrompt(name, args = {}) {
           role: 'user',
           content: {
             type: 'text',
-            text: `Call cfsm_get_overview (expiring_within_days=${days}) and inspect any offline servers, servers above 80% monthly traffic quota, or servers expiring within ${days} days. For problem nodes, fetch details or 24h history via cfsm_get_server / cfsm_get_server_history and provide an actionable remediation summary including SSH aliases and renewal links from asset_meta.`
+            text: `Call cfsmx_get_overview (expiring_within_days=${days}) and inspect any offline servers, servers above 80% monthly traffic quota, or servers expiring within ${days} days. For problem nodes, fetch details or 24h history via cfsmx_get_server / cfsmx_get_server_history and provide an actionable remediation summary including SSH aliases and renewal links from asset_meta.`
           }
         }
       ]
@@ -783,13 +802,13 @@ function buildMcpPrompt(name, args = {}) {
     const provider = args.provider || '<provider>';
     const sshTarget = args.ssh_target || '<ssh-alias-or-ip>';
     return {
-      description: 'Register a new VPS and deploy the CFSM probe',
+      description: 'Register a new VPS and deploy the CFSMX probe',
       messages: [
         {
           role: 'user',
           content: {
             type: 'text',
-            text: `Onboard a new VPS named "${vpsName}" (provider: "${provider}", SSH target: "${sshTarget}"):\n1. Call cfsm_create_server with name, group/region/billing details, asset_meta (provider, ssh_alias/ssh_host), and include_install_command=true.\n2. If SSH access to "${sshTarget}" is available in this environment, execute the returned install command on the remote machine and verify it comes online via cfsm_get_server.`
+            text: `Onboard a new VPS named "${vpsName}" (provider: "${provider}", SSH target: "${sshTarget}"):\n1. Call cfsmx_create_server with name, group/region/billing details, asset_meta (provider, ssh_alias/ssh_host), and include_install_command=true.\n2. If SSH access to "${sshTarget}" is available in this environment, execute the returned install command on the remote machine and verify it comes online via cfsmx_get_server.`
           }
         }
       ]
@@ -803,7 +822,7 @@ function buildMcpPrompt(name, args = {}) {
           role: 'user',
           content: {
             type: 'text',
-            text: 'Call cfsm_get_overview and cfsm_list_servers (compact=true). Compare each paid server’s monthly normalized cost against its CPU, RAM, disk, and monthly traffic usage. Highlight idle/underutilized instances, duplicate regional coverage, and upcoming non-essential renewals.'
+            text: 'Call cfsmx_get_overview and cfsmx_list_servers (compact=true). Compare each paid server’s monthly normalized cost against its CPU, RAM, disk, and monthly traffic usage. Highlight idle/underutilized instances, duplicate regional coverage, and upcoming non-essential renewals.'
           }
         }
       ]
@@ -844,9 +863,9 @@ async function handleSingleRpcMessage(msg, context) {
       } catch (_) {
         appearance = {};
       }
-      const title = String(appearance?.site_title || '').trim() || 'CF Server Monitor';
+      const title = String(appearance?.site_title || '').trim() || 'CFSMX';
       const serverInfo = {
-        name: 'cf-server-monitor-mcp',
+        name: 'cfsmx-mcp',
         title,
         version: CURRENT_VERSION
       };
@@ -866,7 +885,7 @@ async function handleSingleRpcMessage(msg, context) {
           prompts: {}
         },
         serverInfo,
-        instructions: `Connected to CF-Server-Monitor (${principal.scope} access). Use cfsm_get_overview or cfsm_list_servers(compact=true) first to inspect assets efficiently. Mutating server configs uses safe partial PATCH semantics; destructive operations require confirm=true.`
+        instructions: `Connected to CFSMX (${principal.scope} access). Use cfsmx_get_overview or cfsmx_list_servers(compact=true) first to inspect assets efficiently. Mutating server configs uses safe partial PATCH semantics; destructive operations require confirm=true.`
       });
     }
 
@@ -883,7 +902,8 @@ async function handleSingleRpcMessage(msg, context) {
 
     if (method === 'tools/call') {
       const toolName = String(params?.name || '');
-      const toolDef = MCP_TOOLS.find(t => t.name === toolName);
+      const canonicalToolName = normalizeMcpToolName(toolName);
+      const toolDef = MCP_TOOLS.find(t => t.name === canonicalToolName);
       if (!toolDef) {
         return jsonRpcError(id, -32602, `Unknown tool: ${toolName}`);
       }
@@ -901,7 +921,7 @@ async function handleSingleRpcMessage(msg, context) {
       }
 
       try {
-        const output = await executeMcpTool(toolName, params?.arguments || {}, context);
+        const output = await executeMcpTool(canonicalToolName, params?.arguments || {}, context);
         return jsonRpcSuccess(id, {
           content: [{
             type: 'text',

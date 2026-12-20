@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// Zero-dependency Node.js (>= 20) MCP stdio bridge for CF-Server-Monitor
+// Zero-dependency Node.js (>= 20) MCP stdio bridge for CFSMX
 //
 // Features:
 //   1. Bridges local stdio JSON-RPC 2.0 <-> remote Worker Streamable HTTP (/mcp)
 //   2. Single-site mode:
-//        CFSM_URL=https://monitor.example.com CFSM_TOKEN=cfsm_... node scripts/mcp-stdio-bridge.mjs
+//        CFSMX_URL=https://monitor.example.com CFSMX_TOKEN=cfsmx_... node scripts/mcp-stdio-bridge.mjs
+//        (Legacy env vars CFSM_URL / CFSM_TOKEN / CFSM_ALIAS / CFSM_SITES / CFSM_MCP_DEBUG are also supported.)
 //   3. Multi-site aggregation mode:
-//        CFSM_SITES='[{"alias":"prod","url":"https://a.com","token":"cfsm_..."},{"alias":"lab","url":"https://b.com","token":"cfsm_..."}]'
+//        CFSMX_SITES='[{"alias":"prod","url":"https://a.com","token":"cfsmx_..."},{"alias":"lab","url":"https://b.com","token":"cfsmx_..."}]'
 //        or --config /path/to/sites.json
-//      Automatically injects optional `site` selector into every tool and exposes `cfsm_list_sites`.
+//      Automatically injects optional `site` selector into every tool and exposes `cfsmx_list_sites` (compatible with legacy `cfsm_list_sites`).
 //   4. Cloudflare Free Plan friendly:
 //        - Handles `initialize`, `ping`, and `notifications/*` locally (0 Worker requests)
 //        - Caches `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list` in memory for 10 minutes
@@ -37,23 +38,29 @@ export function parseBridgeConfig(argv = process.argv.slice(2), env = process.en
   }
 
   let rawSites = null;
+  const envSites = (env.CFSMX_SITES && env.CFSMX_SITES.trim()) ? env.CFSMX_SITES : env.CFSM_SITES;
+  const envUrl = env.CFSMX_URL || env.CFSM_URL;
+  const envAlias = env.CFSMX_ALIAS || env.CFSM_ALIAS;
+  const envToken = env.CFSMX_TOKEN || env.CFSM_TOKEN;
+  const envDebug = env.CFSMX_MCP_DEBUG === '1' || env.CFSM_MCP_DEBUG === '1';
+
   if (args.config) {
     const fileContent = fs.readFileSync(args.config, 'utf8');
     const parsed = JSON.parse(fileContent);
     rawSites = Array.isArray(parsed) ? parsed : parsed?.sites;
-  } else if (env.CFSM_SITES && env.CFSM_SITES.trim()) {
-    const parsed = JSON.parse(env.CFSM_SITES);
+  } else if (envSites && envSites.trim()) {
+    const parsed = JSON.parse(envSites);
     rawSites = Array.isArray(parsed) ? parsed : parsed?.sites;
-  } else if (args.url || env.CFSM_URL) {
+  } else if (args.url || envUrl) {
     rawSites = [{
-      alias: args.alias || env.CFSM_ALIAS || 'default',
-      url: args.url || env.CFSM_URL,
-      token: args.token || env.CFSM_TOKEN || env.MCP_API_KEY || ''
+      alias: args.alias || envAlias || 'default',
+      url: args.url || envUrl,
+      token: args.token || envToken || env.MCP_API_KEY || ''
     }];
   }
 
   if (!Array.isArray(rawSites) || rawSites.length === 0) {
-    throw new Error('Missing CFSM configuration: set CFSM_URL + CFSM_TOKEN, CFSM_SITES, or pass --url/--token/--config');
+    throw new Error('Missing CFSMX configuration: set CFSMX_URL + CFSMX_TOKEN (or legacy CFSM_*), CFSMX_SITES, or pass --url/--token/--config');
   }
 
   const sites = rawSites.map((item, idx) => {
@@ -70,7 +77,7 @@ export function parseBridgeConfig(argv = process.argv.slice(2), env = process.en
   return {
     sites,
     cacheTtlMs: Number.isFinite(args.cacheTtlMs) && args.cacheTtlMs >= 0 ? args.cacheTtlMs : DEFAULT_METADATA_TTL_MS,
-    debug: Boolean(args.debug || env.CFSM_MCP_DEBUG === '1')
+    debug: Boolean(args.debug || envDebug)
   };
 }
 
@@ -81,7 +88,7 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
   const metadataCache = new Map();
 
   const logDebug = (...items) => {
-    if (debug) process.stderr.write(`[cfsm-mcp-bridge] ${items.join(' ')}\n`);
+    if (debug) process.stderr.write(`[cfsmx-mcp-bridge] ${items.join(' ')}\n`);
   };
 
   function resolveSite(aliasInput) {
@@ -156,7 +163,7 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
             type: 'string',
             enum: aliases,
             default: aliases[0],
-            description: `Target CFSM site alias (${aliases.join(', ')})`
+            description: `Target CFSMX site alias (${aliases.join(', ')})`
           },
           ...(baseSchema.properties || {})
         }
@@ -187,12 +194,12 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
             protocolVersion,
             capabilities: { tools: {}, resources: {}, prompts: {} },
             serverInfo: {
-              name: isMultiSite ? 'cf-server-monitor-mcp-multisite' : 'cf-server-monitor-mcp-bridge',
+              name: isMultiSite ? 'cfsmx-mcp-multisite' : 'cfsmx-mcp-bridge',
               version: '1.0.0'
             },
             instructions: isMultiSite
-              ? `Multi-site CF-Server-Monitor bridge (${sites.map(s => s.alias).join(', ')}). Pass "site" in tool arguments to target a specific deployment.`
-              : `Connected to CF-Server-Monitor (${sites[0].baseUrl}).`
+              ? `Multi-site CFSMX bridge (${sites.map(s => s.alias).join(', ')}). Pass "site" in tool arguments to target a specific deployment.`
+              : `Connected to CFSMX (${sites[0].baseUrl}).`
           }
         };
       }
@@ -206,9 +213,9 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
         const tools = (remote?.tools || []).map(decorateToolForMultiSite);
         if (isMultiSite) {
           tools.unshift({
-            name: 'cfsm_list_sites',
-            title: 'List Configured CFSM Sites',
-            description: 'List all CF-Server-Monitor site aliases bridged by this MCP server.',
+            name: 'cfsmx_list_sites',
+            title: 'List Configured CFSMX Sites',
+            description: 'List all CFSMX site aliases bridged by this MCP server.',
             annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
             inputSchema: { type: 'object', properties: {} }
           });
@@ -218,7 +225,7 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
 
       if (method === 'tools/call') {
         const toolName = String(params?.name || '');
-        if (isMultiSite && toolName === 'cfsm_list_sites') {
+        if (isMultiSite && (toolName === 'cfsmx_list_sites' || toolName === 'cfsm_list_sites')) {
           const payload = {
             default_site: sites[0].alias,
             sites: sites.map(s => ({ alias: s.alias, url: s.baseUrl }))
@@ -254,10 +261,10 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
         const resources = [];
         for (const site of sites) {
           for (const resItem of baseResult?.resources || []) {
-            const pathPart = String(resItem.uri).replace(/^cfsm:\/\//, '');
+            const pathPart = String(resItem.uri).replace(/^cfsmx?:\/\//, '');
             resources.push({
               ...resItem,
-              uri: `cfsm://${site.alias}/${pathPart}`,
+              uri: `cfsmx://${site.alias}/${pathPart}`,
               name: `[${site.alias}] ${resItem.name}`
             });
           }
@@ -274,10 +281,10 @@ export function createBridgeDispatcher(config, fetchImpl = globalThis.fetch) {
         let uri = String(params?.uri || '');
         let targetSite = sites[0];
         if (isMultiSite) {
-          const match = uri.match(/^cfsm:\/\/([^/]+)\/(.+)$/);
-          if (match && siteMap.has(match[1])) {
-            targetSite = siteMap.get(match[1]);
-            uri = `cfsm://${match[2]}`;
+          const match = uri.match(/^(cfsmx?):\/\/([^/]+)\/(.+)$/);
+          if (match && siteMap.has(match[2])) {
+            targetSite = siteMap.get(match[2]);
+            uri = `${match[1]}://${match[3]}`;
           }
         }
         const remoteResult = await callRemoteRpc(targetSite, 'resources/read', { uri }, id);
@@ -315,7 +322,7 @@ export function startStdioServer(argv = process.argv.slice(2), env = process.env
   try {
     config = parseBridgeConfig(argv, env);
   } catch (e) {
-    process.stderr.write(`[cfsm-mcp-bridge] Configuration error: ${e.message}\n`);
+    process.stderr.write(`[cfsmx-mcp-bridge] Configuration error: ${e.message}\n`);
     process.exit(1);
   }
 

@@ -13,7 +13,13 @@
 export const HARNESS_CACHE_TTL_MS = 120 * 1000;
 export const API_TOKEN_TOUCH_THROTTLE_MS = 60 * 60 * 1000;
 export const API_TOKEN_MAX_COUNT = 50;
-export const API_TOKEN_PREFIX = 'cfsm_';
+export const API_TOKEN_PREFIX = 'cfsmx_';
+export const LEGACY_API_TOKEN_PREFIX = 'cfsm_';
+
+export function hasApiTokenPrefix(rawToken) {
+  const raw = String(rawToken || '').trim();
+  return raw.startsWith(API_TOKEN_PREFIX) || raw.startsWith(LEGACY_API_TOKEN_PREFIX);
+}
 export const AUDIT_LOG_MAX_ROWS = 500;
 export const AUDIT_LOG_PRUNE_EVERY = 20;
 export const ASSET_EXTRA_MAX_BYTES = 16 * 1024;
@@ -332,7 +338,7 @@ export async function deleteApiToken(db, id) {
 
 export async function findValidApiTokenByRaw(db, rawToken, now = Date.now()) {
   const raw = String(rawToken || '').trim();
-  if (!raw.startsWith(API_TOKEN_PREFIX) || raw.length < 24 || raw.length > 128) {
+  if (!hasApiTokenPrefix(raw) || raw.length < 24 || raw.length > 128) {
     return null;
   }
 

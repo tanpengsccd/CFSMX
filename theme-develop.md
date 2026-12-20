@@ -1,4 +1,4 @@
-# CF-Server-Monitor 第三方主题开发 API 文档
+# CFSMX 第三方主题开发 API 文档
 
 > 面向第三方主题开发作者的 API 参考。
 >
@@ -99,7 +99,7 @@ my-theme/
 - 旗帜和 OS 图标走默认皮肤静态文件，不要打包进主题：旗帜使用 `/flags/<code>.svg`，OS 图标使用 `/os-icons/<filename>`
 - 站点标题、背景图、自定义 `<head>`、自定义脚本由用户后台外观设置控制，主题不要把这些配置写死
 - 主题不可用时应让页面暴露加载错误，不要在主题内静默跳转到其他页面
-- 主题底部需要展示 `Powered by CF-Server-Monitor`，并链接到 [https://github.com/huilang-me/CF-Server-Monitor/](https://github.com/huilang-me/CF-Server-Monitor/)；建议附带 `/api/config` 返回的 `version`作为该链接的 title 提示属性展示。
+- 主题底部建议展示 `Powered by CFSMX`，并链接到 [https://github.com/tanpengsccd/CFSMX](https://github.com/tanpengsccd/CFSMX)；建议附带 `/api/config` 返回的 `version` 作为该链接的 title 提示属性展示。
 
 路由约定：
 
@@ -129,10 +129,10 @@ my-theme/
 | 机制         | 使用位置            | 方式                                           |
 | ---------- | --------------- | -------------------------------------------- |
 | JWT Bearer | 非公开站点读取公开 API、查看 1 小时以上历史、保存第三方主题配置 | `Authorization: Bearer <token>`              |
-| WebSocket JWT | 非公开站点连接 `/api/ws` | `Authorization: Bearer <token>`、`Cookie: cfsm_auth=<token>` 或查询参数 `token` / `auth_token` / `ws_token` |
+| WebSocket JWT | 非公开站点连接 `/api/ws` | `Authorization: Bearer <token>`、`Cookie: cfsmx_auth=<token>`（兼容旧 `cfsm_auth`）或查询参数 `token` / `auth_token` / `ws_token` |
 | Turnstile  | 公开 API（当启用时）    | `X-Turnstile-Token` 或 `X-Turnstile-Verified` |
 
-浏览器原生 WebSocket 不能自定义 `Authorization` Header。第三方主题在私有站点中连接 `/api/ws` 时，同域走登录后的 `cfsm_auth` Cookie，跨域走 WebSocket URL 查询参数 `token=<jwt>`。查询参数 token 可能出现在访问日志中，请只通过 HTTPS 使用。
+浏览器原生 WebSocket 不能自定义 `Authorization` Header。第三方主题在私有站点中连接 `/api/ws` 时，同域走登录后的 `cfsmx_auth`（兼容 `cfsm_auth`）Cookie，跨域走 WebSocket URL 查询参数 `token=<jwt>`。查询参数 token 可能出现在访问日志中，请只通过 HTTPS 使用。
 
 ### 1.2 Turnstile 人机验证流程
 
@@ -546,8 +546,8 @@ Headers: Upgrade: websocket, Connection: Upgrade
 **鉴权**：
 
 - 公开站点：无需 JWT。
-- 非公开站点：连接 `/api/ws` 必须通过 WebSocket JWT 认证，支持 `Authorization: Bearer <jwt>`、`Cookie: cfsm_auth=<jwt>`、查询参数 `token` / `auth_token` / `ws_token`。
-- 浏览器主题通常不能设置 WebSocket `Authorization` Header；同域部署使用 `cfsm_auth` Cookie，跨域或纯静态主题在 WebSocket URL 上追加 `token=<jwt>`。
+- 非公开站点：连接 `/api/ws` 必须通过 WebSocket JWT 认证，支持 `Authorization: Bearer <jwt>`、`Cookie: cfsmx_auth=<jwt>`（兼容 `cfsm_auth`）、查询参数 `token` / `auth_token` / `ws_token`。
+- 浏览器主题通常不能设置 WebSocket `Authorization` Header；同域部署使用 `cfsmx_auth`（兼容 `cfsm_auth`）Cookie，跨域或纯静态主题在 WebSocket URL 上追加 `token=<jwt>`。
 
 **过滤机制**：
 

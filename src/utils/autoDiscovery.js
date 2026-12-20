@@ -5,6 +5,7 @@ import { normalizeBooleanSetting } from './settings.js';
 // Agent 首次上报（id 为空）时自动建号：站点开关 + 去重 + 静默失败。
 // 失败只写 console.warn，不重试、不触发任何通知。
 
+// Tier 3B 严格冻结：探针自动发现协议头保持 X-CFSM-*，与上游 huilang-me/cfsm-agent 保持协议兼容。
 export const AUTO_DISCOVERY_STATUS_HEADER = 'X-CFSM-Auto-Discovery';
 export const AUTO_DISCOVERY_SERVER_ID_HEADER = 'X-CFSM-Server-Id';
 

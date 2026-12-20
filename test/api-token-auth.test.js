@@ -78,7 +78,7 @@ test('admin password verification gates API token creation/revocation and hashes
   }), env, { waitUntil() {} });
   assert.equal(badRes.status, 400);
 
-  // Correct password mints cfsm_ token
+  // Correct password mints cfsmx_ token
   const createRes = await worker.fetch(new Request('https://monitor.example.com/admin/api', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminJwt}` },
@@ -86,7 +86,7 @@ test('admin password verification gates API token creation/revocation and hashes
   }), env, { waitUntil() {} });
   assert.equal(createRes.status, 200);
   const created = await createRes.json();
-  assert.ok(created.token.startsWith('cfsm_'));
+  assert.ok(created.token.startsWith('cfsmx_'));
   assert.equal(created.record.scope, 'full');
 
   // Verify raw token is NOT stored in D1, only SHA-256 hex

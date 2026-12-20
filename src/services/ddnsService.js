@@ -4,8 +4,8 @@
 //   - Automatically updates Cloudflare A / AAAA records when agent reports a changed public IP.
 //   - Supports manual single-server or fleet-wide sync from Admin Settings, REST API v1, and MCP.
 //   - Writes Cloudflare native record comments formatted to exact seconds in the configured timezone:
-//       Auto:   #CFSM 自动修改,于[YYYY-MM-DD HH:mm:ss]
-//       Manual: #CFSM 手动修改,于[YYYY-MM-DD HH:mm:ss]
+//       Auto:   #CFSMX 自动修改,于[YYYY-MM-DD HH:mm:ss]
+//       Manual: #CFSMX 手动修改,于[YYYY-MM-DD HH:mm:ss]
 //   - Auto-discovers Zone ID by domain suffix (cached per isolate) with optional explicit Zone ID override.
 //   - Creates missing DNS records automatically via POST, updates existing ones via PUT.
 //   - Cloudflare Free Plan safe: zero D1 reads on /update hot path (120s cache), 60s per-address cooldown.
@@ -129,7 +129,7 @@ export function formatTimestampInTimezone(ms = Date.now(), timezone = DEFAULT_NO
 export function buildDdnsComment(trigger = 'auto', timezone = DEFAULT_NOTIFICATION_TIMEZONE, now = Date.now()) {
   const modeLabel = trigger === 'manual' ? '手动修改' : '自动修改';
   const formattedTime = formatTimestampInTimezone(now, timezone);
-  return `#CFSM ${modeLabel},于[${formattedTime}]`;
+  return `#CFSMX ${modeLabel},于[${formattedTime}]`;
 }
 
 export function resolveDdnsToken(siteSettings = {}, overrideToken = '') {

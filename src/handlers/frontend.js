@@ -20,11 +20,16 @@ import {
   injectApiBase
 } from '../utils/csp.js';
 import { checkAuth } from '../middleware/auth.js';
+import { isLegacyBuiltinEmeraldThemeUrl } from '../shared/themeFallback.js';
 
 const IMMUTABLE_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
-const PREVIEW_COOKIE = 'cfsm_theme_preview';
-const PREVIEW_ADMIN_COOKIE = 'cfsm_admin_theme_preview';
-const PREVIEW_AUTH_COOKIE = 'cfsm_theme_preview_auth';
+const PREVIEW_COOKIE = 'cfsmx_theme_preview';
+const LEGACY_PREVIEW_COOKIE = 'cfsm_theme_preview';
+const PREVIEW_ADMIN_COOKIE = 'cfsmx_admin_theme_preview';
+const LEGACY_PREVIEW_ADMIN_COOKIE = 'cfsm_admin_theme_preview';
+const PREVIEW_AUTH_COOKIE = 'cfsmx_theme_preview_auth';
+const LEGACY_PREVIEW_AUTH_COOKIE = 'cfsm_theme_preview_auth';
+const THEME_ASSET_HEADER = 'X-CFSMX-Theme-Asset';
 
 let filesCache = null;
 
@@ -195,19 +200,29 @@ function normalizeThemeUrl(value) {
   return normalizeGithubTreeThemeUrl(value);
 }
 
+function resolveEffectiveExternalThemeUrl(value) {
+  const normalized = normalizeThemeUrl(value);
+  if (!normalized) return '';
+  // 旧外置 Emerald Light 主题已并入内置版：自动回落内置，严禁向 raw.githubusercontent.com 外网回源
+  if (isLegacyBuiltinEmeraldThemeUrl(normalized)) return '';
+  return normalized;
+}
+
 export function resolveConfiguredAdminThemeUrl(settings = {}) {
   const adminTheme = normalizeAdminTheme(settings?.admin_theme);
   if (adminTheme === 'builtin') {
     return { themeUrl: '', requireAdminHtml: false };
   }
   if (adminTheme === ADMIN_THEME_FOLLOW) {
+    const followUrl = resolveEffectiveExternalThemeUrl(settings?.theme_url);
     return {
-      themeUrl: normalizeThemeUrl(settings?.theme_url),
-      requireAdminHtml: true
+      themeUrl: followUrl,
+      requireAdminHtml: Boolean(followUrl)
     };
   }
+  const externalAdminUrl = resolveEffectiveExternalThemeUrl(adminTheme);
   return {
-    themeUrl: normalizeThemeUrl(adminTheme),
+    themeUrl: externalAdminUrl,
     requireAdminHtml: false
   };
 }
@@ -235,7 +250,7 @@ function parseThemeUrl(themeUrl) {
     themeUrl: normalized,
     ref,
     rawBase: `https://raw.githubusercontent.com/${encodedThemePath}`,
-    cacheBase: `https://cfsm-theme-cache.local/${encodedThemePath}`
+    cacheBase: `https://cfsmx-theme-cache.local/${encodedThemePath}`
   };
 }
 
@@ -292,7 +307,7 @@ function getCookie(request, name) {
 }
 
 function getPreviewThemeUrlFromCookie(request) {
-  const value = getCookie(request, PREVIEW_COOKIE);
+  const value = getCookie(request, PREVIEW_COOKIE) || getCookie(request, LEGACY_PREVIEW_COOKIE);
   if (!value) return '';
   try {
     return normalizeThemeUrl(decodeURIComponent(value));
@@ -302,7 +317,7 @@ function getPreviewThemeUrlFromCookie(request) {
 }
 
 function getAdminPreviewThemeUrlFromCookie(request) {
-  const value = getCookie(request, PREVIEW_ADMIN_COOKIE);
+  const value = getCookie(request, PREVIEW_ADMIN_COOKIE) || getCookie(request, LEGACY_PREVIEW_ADMIN_COOKIE);
   if (!value) return '';
   try {
     return normalizeThemeUrl(decodeURIComponent(value));
@@ -321,12 +336,19 @@ function buildClearPreviewCookie(request, cookieName = PREVIEW_COOKIE) {
   return `${cookieName}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
 }
 
+function appendClearPreviewCookies(headers, request, primaryName, legacyName) {
+  headers.append('Set-Cookie', buildClearPreviewCookie(request, primaryName));
+  if (legacyName) {
+    headers.append('Set-Cookie', buildClearPreviewCookie(request, legacyName));
+  }
+}
+
 async function checkPreviewAuth(request, env, settings) {
   if (await checkAuth(request, env, settings)) {
     return true;
   }
 
-  const token = getCookie(request, PREVIEW_AUTH_COOKIE);
+  const token = getCookie(request, PREVIEW_AUTH_COOKIE) || getCookie(request, LEGACY_PREVIEW_AUTH_COOKIE);
   if (!token) return false;
 
   try {
@@ -402,7 +424,7 @@ async function fetchWithCache(rawUrl, contentType, workerCacheUrl, workerCacheTt
   }
 
   const originResponse = await fetch(rawUrl, {
-    headers: { 'User-Agent': 'CFSM-Theme-Proxy' }
+    headers: { 'User-Agent': 'CFSMX-Theme-Proxy' }
   });
 
   if (!originResponse.ok) {
@@ -443,14 +465,14 @@ async function serveThemeAsset(request, themeUrl, prefix = '/assets/') {
       status: 404,
       headers: {
         'Content-Type': 'text/plain;charset=UTF-8',
-        'X-CFSM-Theme-Asset': '1'
+        [THEME_ASSET_HEADER]: '1'
       }
     });
   }
 
   const cacheKey = `${parsedTheme.cacheBase}/assets/${assetPath}`;
   const missing = () => new Response(null, {
-    status: 404, headers: { 'X-CFSM-Theme-Asset': '1', 'Cache-Control': 'no-store' }
+    status: 404, headers: { [THEME_ASSET_HEADER]: '1', 'Cache-Control': 'no-store' }
   });
   if (missingAssets.get(cacheKey) > Date.now()) return missing();
   const response = await fetchWithCache(
@@ -467,7 +489,7 @@ async function serveThemeAsset(request, themeUrl, prefix = '/assets/') {
     return missing();
   }
   const headers = new Headers(response.headers);
-  headers.set('X-CFSM-Theme-Asset', '1');
+  headers.set(THEME_ASSET_HEADER, '1');
   if (response.ok) {
     headers.set('Cache-Control', getThemeAssetBrowserCacheControl(parsedTheme));
   }
@@ -546,13 +568,13 @@ function buildHtmlResponse(
   if (previewThemeUrl) {
     headers.append('Set-Cookie', buildPreviewCookie(request, previewThemeUrl, PREVIEW_COOKIE));
   } else if (getPreviewThemeUrlFromCookie(request)) {
-    headers.append('Set-Cookie', buildClearPreviewCookie(request, PREVIEW_COOKIE));
+    appendClearPreviewCookies(headers, request, PREVIEW_COOKIE, LEGACY_PREVIEW_COOKIE);
   }
 
   if (previewAdminThemeUrl) {
     headers.append('Set-Cookie', buildPreviewCookie(request, previewAdminThemeUrl, PREVIEW_ADMIN_COOKIE));
   } else if (getAdminPreviewThemeUrlFromCookie(request)) {
-    headers.append('Set-Cookie', buildClearPreviewCookie(request, PREVIEW_ADMIN_COOKIE));
+    appendClearPreviewCookies(headers, request, PREVIEW_ADMIN_COOKIE, LEGACY_PREVIEW_ADMIN_COOKIE);
   }
 
   return new Response(rendered.html, { headers });
@@ -571,12 +593,13 @@ function buildThemeIndexErrorResponse() {
 function buildPreviewUnauthorizedResponse(request, isAsset = false) {
   const headers = new Headers({
     'Content-Type': 'text/plain;charset=UTF-8',
-    'X-Content-Type-Options': 'nosniff',
-    'Set-Cookie': buildClearPreviewCookie(request)
+    'X-Content-Type-Options': 'nosniff'
   });
+  appendClearPreviewCookies(headers, request, PREVIEW_COOKIE, LEGACY_PREVIEW_COOKIE);
+  appendClearPreviewCookies(headers, request, PREVIEW_ADMIN_COOKIE, LEGACY_PREVIEW_ADMIN_COOKIE);
 
   if (isAsset) {
-    headers.set('X-CFSM-Theme-Asset', '1');
+    headers.set(THEME_ASSET_HEADER, '1');
   }
 
   return new Response('Theme preview requires admin login', {
@@ -589,16 +612,16 @@ function resolveThemeUrlForAsset(request, settings) {
   const url = new URL(request.url);
   const queryThemeUrl = getPreviewThemeUrlFromQuery(url);
   if (queryThemeUrl) {
-    return { themeUrl: queryThemeUrl, preview: true };
+    return { themeUrl: isLegacyBuiltinEmeraldThemeUrl(queryThemeUrl) ? '' : queryThemeUrl, preview: true };
   }
 
   const cookieThemeUrl = getPreviewThemeUrlFromCookie(request);
   if (cookieThemeUrl) {
-    return { themeUrl: cookieThemeUrl, preview: true };
+    return { themeUrl: isLegacyBuiltinEmeraldThemeUrl(cookieThemeUrl) ? '' : cookieThemeUrl, preview: true };
   }
 
   return {
-    themeUrl: normalizeThemeUrl(settings?.theme_url),
+    themeUrl: resolveEffectiveExternalThemeUrl(settings?.theme_url),
     preview: false
   };
 }
@@ -607,12 +630,12 @@ function resolveAdminThemeForAsset(request, settings) {
   const url = new URL(request.url);
   const queryAdminThemeUrl = getAdminPreviewThemeUrlFromQuery(url);
   if (queryAdminThemeUrl) {
-    return { themeUrl: queryAdminThemeUrl, preview: true };
+    return { themeUrl: isLegacyBuiltinEmeraldThemeUrl(queryAdminThemeUrl) ? '' : queryAdminThemeUrl, preview: true };
   }
 
   const cookieAdminThemeUrl = getAdminPreviewThemeUrlFromCookie(request);
   if (cookieAdminThemeUrl) {
-    return { themeUrl: cookieAdminThemeUrl, preview: true };
+    return { themeUrl: isLegacyBuiltinEmeraldThemeUrl(cookieAdminThemeUrl) ? '' : cookieAdminThemeUrl, preview: true };
   }
 
   const configured = resolveConfiguredAdminThemeUrl(settings);
@@ -662,19 +685,20 @@ export async function serveFrontend(request, env, settings = null) {
     return serveThemeAsset(request, resolvedTheme.themeUrl, '/assets/');
   }
 
-  const configuredThemeUrl = normalizeThemeUrl(settings.theme_url);
+  const configuredThemeUrl = resolveEffectiveExternalThemeUrl(settings.theme_url);
 
   if (shouldUseBuiltinFrontend(path)) {
     const isEmergencyBypass = url.searchParams.get('adminTheme') === 'builtin';
     if (!isEmergencyBypass) {
-      const previewAdminThemeUrl = getAdminPreviewThemeUrlFromQuery(url);
-      if (previewAdminThemeUrl && !await checkPreviewAuth(request, env, settings)) {
+      const rawPreviewAdminThemeUrl = getAdminPreviewThemeUrlFromQuery(url);
+      if (rawPreviewAdminThemeUrl && !await checkPreviewAuth(request, env, settings)) {
         return buildPreviewUnauthorizedResponse(request);
       }
 
+      const previewAdminThemeUrl = isLegacyBuiltinEmeraldThemeUrl(rawPreviewAdminThemeUrl) ? '' : rawPreviewAdminThemeUrl;
       const configuredAdmin = resolveConfiguredAdminThemeUrl(settings);
-      const effectiveAdminUrl = previewAdminThemeUrl || configuredAdmin.themeUrl;
-      const requireAdminHtml = previewAdminThemeUrl ? false : configuredAdmin.requireAdminHtml;
+      const effectiveAdminUrl = rawPreviewAdminThemeUrl ? previewAdminThemeUrl : configuredAdmin.themeUrl;
+      const requireAdminHtml = rawPreviewAdminThemeUrl ? false : configuredAdmin.requireAdminHtml;
 
       if (effectiveAdminUrl) {
         const sharesVisitorAssets = !previewAdminThemeUrl && effectiveAdminUrl === configuredThemeUrl;
@@ -700,12 +724,13 @@ export async function serveFrontend(request, env, settings = null) {
     });
   }
 
-  const previewThemeUrl = getPreviewThemeUrlFromQuery(url);
-  const effectiveThemeUrl = previewThemeUrl || configuredThemeUrl;
-
-  if (previewThemeUrl && !await checkPreviewAuth(request, env, settings)) {
+  const rawPreviewThemeUrl = getPreviewThemeUrlFromQuery(url);
+  if (rawPreviewThemeUrl && !await checkPreviewAuth(request, env, settings)) {
     return buildPreviewUnauthorizedResponse(request);
   }
+
+  const previewThemeUrl = isLegacyBuiltinEmeraldThemeUrl(rawPreviewThemeUrl) ? '' : rawPreviewThemeUrl;
+  const effectiveThemeUrl = rawPreviewThemeUrl ? previewThemeUrl : configuredThemeUrl;
 
   if (effectiveThemeUrl) {
     const themeHtml = await loadThemeIndex(effectiveThemeUrl);

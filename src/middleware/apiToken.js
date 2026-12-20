@@ -1,7 +1,7 @@
 // Unified Authentication & Permission Guard for /api/v1/* and /mcp
 //
 // Supports:
-//   1. Multi-API Tokens (cfsm_<random>, stored as SHA-256 hash in D1, scope: 'full' | 'read')
+//   1. Multi-API Tokens (cfsmx_<random> / legacy cfsm_<random>, stored as SHA-256 hash in D1, scope: 'full' | 'read')
 //   2. Environment Static Key fallback (env.MCP_API_KEY, >= 16 chars, scope: 'full')
 //   3. Web Admin Session JWT / Cookie fallback (for same-origin browser/dev usage)
 //
@@ -10,15 +10,15 @@
 //   - API tokens ('api_token' and 'env_key') NEVER have canManageCredentials = true
 //     and CANNOT access /admin/api credential/token/passkey actions.
 
-import { getAuthenticatedToken } from './auth.js';
+import { AUTH_COOKIE_NAME, LEGACY_AUTH_COOKIE_NAME, getAuthenticatedToken } from './auth.js';
 import { loadSiteSettings } from '../utils/settings.js';
 import {
-  OAUTH_ACCESS_TOKEN_PREFIX,
-  OAUTH_REFRESH_TOKEN_PREFIX,
+  isOAuthAccessToken,
+  isOAuthRefreshToken,
   verifyOAuthAccessToken
 } from '../handlers/oauth.js';
 import {
-  API_TOKEN_PREFIX,
+  hasApiTokenPrefix,
   constantTimeSecretMatch,
   findValidApiTokenById,
   findValidApiTokenByRaw,
@@ -55,15 +55,15 @@ export async function authenticateHarnessRequest(request, env, sys = null, ctx =
   const { token, source } = extractApiCredential(request);
   const ip = extractClientIp(request);
 
-  // 0. OAuth 2.1 Access Token (cfsm_oat.<payload>.<sig>, backed by revocable api_tokens row)
-  if (token.startsWith(OAUTH_REFRESH_TOKEN_PREFIX)) {
+  // 0. OAuth 2.1 Access Token (cfsmx_oat.<payload>.<sig> / legacy cfsm_oat.*, backed by revocable api_tokens row)
+  if (isOAuthRefreshToken(token)) {
     return {
       authenticated: false,
       code: 'invalid_oauth_token',
       message: 'Refresh tokens cannot be used as bearer access tokens'
     };
   }
-  if (token.startsWith(OAUTH_ACCESS_TOKEN_PREFIX)) {
+  if (isOAuthAccessToken(token)) {
     const resolvedSys = sys || await loadSiteSettings(env.DB);
     const claims = await verifyOAuthAccessToken(token, request, env, resolvedSys);
     if (!claims) {
@@ -97,8 +97,8 @@ export async function authenticateHarnessRequest(request, env, sys = null, ctx =
     };
   }
 
-  // 1. Database-backed cfsm_* API Token
-  if (token.startsWith(API_TOKEN_PREFIX)) {
+  // 1. Database-backed cfsmx_* / legacy cfsm_* API Token
+  if (hasApiTokenPrefix(token)) {
     const matched = await findValidApiTokenByRaw(env.DB, token);
     if (!matched) {
       return {
@@ -153,7 +153,10 @@ export async function authenticateHarnessRequest(request, env, sys = null, ctx =
   }
 
   // 3. Fallback to human Admin Session JWT / Cookie (lazily load settings only if JWT/Cookie is actually present)
-  const hasPossibleJwt = Boolean(token) || String(request?.headers?.get('Cookie') || '').includes('cfsm_auth=');
+  const cookieHeader = String(request?.headers?.get('Cookie') || '');
+  const hasPossibleJwt = Boolean(token) ||
+    cookieHeader.includes(`${AUTH_COOKIE_NAME}=`) ||
+    cookieHeader.includes(`${LEGACY_AUTH_COOKIE_NAME}=`);
   if (hasPossibleJwt) {
     const resolvedSys = sys || await loadSiteSettings(env.DB);
     const jwt = await getAuthenticatedToken(request, env, resolvedSys);

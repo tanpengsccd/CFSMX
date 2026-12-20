@@ -220,7 +220,7 @@ export async function autoSetupCloudflareTurnstile({
   }
 
   const normalizedMode = normalizeTurnstileMode(mode, 'managed');
-  const widgetName = String(name || '').trim().slice(0, 120) || `CFSM (${parsedDomains.domains[0]})`;
+  const widgetName = String(name || '').trim().slice(0, 120) || `CFSMX (${parsedDomains.domains[0]})`;
   const basePath = `/accounts/${encodeURIComponent(cleanAccountId)}/challenges/widgets`;
 
   try {

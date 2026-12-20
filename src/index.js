@@ -20,7 +20,7 @@ import { resolveConfiguredAdminThemeMode, serveFrontend } from './handlers/front
 import { handleUpdate, handleWebSocketUpgrade, handleUpdateWebSocketUpgrade } from './handlers/update.js';
 import { handleServerAPI, handleServersAPI } from './handlers/dashboard.js';
 import { handleTheme } from './handlers/theme.js';
-import { isValidThemeOptions, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeAdminTheme, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
+import { isValidThemeOptions, isLegacyBuiltinEmeraldThemeUrl, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeAdminTheme, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
 import { omitNullLossProbeFields } from './handlers/dashboard.js';
 import { checkAuth, checkWebSocketAuth, hasAppPasswordAccess, simpleAuthResponse } from './middleware/auth.js';
 import { getDashboardServer, isCachedPublicServer, getMetricsHistoryCache, setMetricsHistoryCache, getCacheDuration } from './utils/cache.js';
@@ -48,6 +48,7 @@ const AGENT_WRAPPER_SCRIPT_PATHS = new Set(['/install-agent.sh', '/install-agent
 
 function cleanThemeAssetResponse(response) {
   const headers = new Headers(response.headers);
+  headers.delete('X-CFSMX-Theme-Asset');
   headers.delete('X-CFSM-Theme-Asset');
   return new Response(response.body, {
     status: response.status,
@@ -299,7 +300,9 @@ async function dispatch(request, env, ctx, url) {
         const adminThemeMode = resolveConfiguredAdminThemeMode({ ...sys, ...appearanceOptions });
         const publicAdminTheme = isLoggedIn
           ? normalizedAdminTheme
-          : (['builtin', 'follow'].includes(normalizedAdminTheme) ? normalizedAdminTheme : 'external');
+          : (['builtin', 'follow'].includes(normalizedAdminTheme)
+            ? normalizedAdminTheme
+            : (isLegacyBuiltinEmeraldThemeUrl(normalizedAdminTheme) ? 'builtin' : 'external'));
 
         return createSuccessResponse({
           version: CURRENT_VERSION,
@@ -354,7 +357,7 @@ async function dispatch(request, env, ctx, url) {
         }
 
         return createSuccessResponse(themeResult.themeStore, {
-          'X-CFSM-Theme-Source': themeResult.cached ? 'cache' : 'raw'
+          'X-CFSMX-Theme-Source': themeResult.cached ? 'cache' : 'raw'
         })
       }},
       { method: 'POST', path: '/api/theme_options', handler: async () => {

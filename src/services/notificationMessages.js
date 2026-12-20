@@ -21,7 +21,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => `剩余${days}天`,
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `本月已用 ${usedGb} GB / 限额 ${limitGb} GB（${percent}% ≥ ${threshold}%）`,
-    testMessage: '这是一条来自 CF Server Monitor 的测试消息。'
+    testMessage: '这是一条来自 CFSMX 的测试消息。'
   },
   'zh-TW': {
     events: {
@@ -43,7 +43,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => `剩餘${days}天`,
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `本月已用 ${usedGb} GB / 限額 ${limitGb} GB（${percent}% ≥ ${threshold}%）`,
-    testMessage: '這是一條來自 CF Server Monitor 的測試訊息。'
+    testMessage: '這是一條來自 CFSMX 的測試訊息。'
   },
   en: {
     events: {
@@ -65,7 +65,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => `${days} ${days === 1 ? 'day' : 'days'} left`,
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `Used ${usedGb} GB of ${limitGb} GB this month (${percent}% ≥ ${threshold}%)`,
-    testMessage: 'This is a test message from CF Server Monitor.'
+    testMessage: 'This is a test message from CFSMX.'
   },
   ja: {
     events: {
@@ -87,7 +87,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => `残り${days}日`,
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `今月 ${usedGb} GB / 上限 ${limitGb} GB 使用（${percent}% ≥ ${threshold}%）`,
-    testMessage: 'これは CF Server Monitor からのテストメッセージです。'
+    testMessage: 'これは CFSMX からのテストメッセージです。'
   },
   id: {
     events: {
@@ -109,7 +109,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => `Sisa ${days} hari`,
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `Terpakai ${usedGb} GB dari ${limitGb} GB bulan ini (${percent}% ≥ ${threshold}%)`,
-    testMessage: 'Ini adalah pesan uji dari CF Server Monitor.'
+    testMessage: 'Ini adalah pesan uji dari CFSMX.'
   },
   fr: {
     events: {
@@ -131,7 +131,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => (days === 1 ? '1 jour restant' : `${days} jours restants`),
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `${usedGb} Go sur ${limitGb} Go utilisés ce mois-ci (${percent}% ≥ ${threshold}%)`,
-    testMessage: 'Ceci est un message de test de CF Server Monitor.'
+    testMessage: 'Ceci est un message de test de CFSMX.'
   },
   es: {
     events: {
@@ -153,7 +153,7 @@ const NOTIFICATION_MESSAGES = {
     daysLeft: days => (days === 1 ? 'Queda 1 día' : `Quedan ${days} días`),
     trafficUsed: ({ usedGb, limitGb, percent, threshold }) =>
       `Usados ${usedGb} GB de ${limitGb} GB este mes (${percent}% ≥ ${threshold}%)`,
-    testMessage: 'Este es un mensaje de prueba de CF Server Monitor.'
+    testMessage: 'Este es un mensaje de prueba de CFSMX.'
   }
 };
 

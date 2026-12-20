@@ -1,4 +1,4 @@
-// CF Server Monitor - iOS Scriptable widget (multi-server)
+// CFSMX - iOS Scriptable widget (multi-server)
 // 基于 ios-scriptable-widget.js 改的：一个脚本里放多台服务器，单台时显示更多细节。
 // Based on ios-scriptable-widget.js: several servers in one script, more details for a single server.
 // Paste this file into Scriptable, then edit CONFIG.baseURL.
@@ -907,7 +907,7 @@ function buildWidget(data) {
 function errWidget(message) {
   const widget = baseWidget();
   widget.setPadding(14, 15, 14, 15);
-  addText(widget, "CF Server Monitor", Font.boldSystemFont(14), COL.red, 1);
+  addText(widget, "CFSMX", Font.boldSystemFont(14), COL.red, 1);
   widget.addSpacer(8);
   addText(widget, message, Font.systemFont(11), COL.fg, 3);
   return widget;

@@ -1,4 +1,5 @@
-const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/huilang-me/CF-Server-Monitor/refs/heads/main/version.json';
+const REMOTE_VERSION_URL = 'https://raw.githubusercontent.com/tanpengsccd/CFSMX/refs/heads/main/version.json';
+// Tier 3B 严格冻结：上游 Go 探针版本源固定为 huilang-me/cfsm-agent。
 const AGENT_RELEASE_URL = 'https://api.github.com/repos/huilang-me/cfsm-agent/releases/latest';
 const REMOTE_VERSION_TTL = 10 * 60 * 1000;
 const REMOTE_VERSION_FAILURE_TTL = 30 * 1000;
@@ -31,8 +32,8 @@ export async function getRemoteVersion() {
 async function fetchRemoteVersion(now) {
   try {
     const [versionRes, releaseRes] = await Promise.allSettled([
-      fetchWithTimeout(REMOTE_VERSION_URL, { headers: { Accept: 'application/json' } }),
-      fetchWithTimeout(AGENT_RELEASE_URL, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CF-Server-Monitor' } })
+      fetchWithTimeout(REMOTE_VERSION_URL, { headers: { Accept: 'application/json', 'User-Agent': 'CFSMX' } }),
+      fetchWithTimeout(AGENT_RELEASE_URL, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'CFSMX' } })
     ]);
 
     let workers;

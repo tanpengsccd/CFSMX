@@ -1,6 +1,6 @@
-# CF-Server-Monitor 全局 API 文档
+# CFSMX 全局 API 文档
 
-> 面向 CF-Server-Monitor 项目维护者和集成方的全局 REST / WebSocket API 参考。
+> 面向 CFSMX 项目维护者和集成方的全局 REST / WebSocket API 参考。
 > 本文档覆盖 Workers 全部公开端点、管理端端点、维护端点、鉴权机制、错误码、数据结构与 WebSocket 实时推送协议。
 >
 > **Base URL**：`https://<your-worker-domain>`（部署后由 Cloudflare Workers 提供）
@@ -121,11 +121,11 @@
 - **使用位置**：`GET /api/ws`，仅当 `site_options.is_public !== 'true'` 时强制校验
 - **认证来源**（任一通过即可）：
   - `Authorization: Bearer <token>`
-  - `Cookie: cfsm_auth=<token>`
+  - `Cookie: cfsmx_auth=<token>`（兼容旧 `cfsm_auth`）
   - 查询参数：`token=<token>`、`auth_token=<token>` 或 `ws_token=<token>`
 - **失败返回**：`401 { "error": "Unauthorized", "code": 401 }`
 
-浏览器原生 WebSocket 不能自定义 `Authorization` Header。内置前端同域连接走 `cfsm_auth` Cookie，跨域连接才追加 `token=<jwt>` 查询参数。服务端会在转发到 Durable Object 前完成私有站点权限校验；公开站点不要求 JWT。
+浏览器原生 WebSocket 不能自定义 `Authorization` Header。内置前端同域连接走 `cfsmx_auth`（兼容 `cfsm_auth`）Cookie，跨域连接才追加 `token=<jwt>` 查询参数。服务端会在转发到 Durable Object 前完成私有站点权限校验；公开站点不要求 JWT。
 
 #### E. App 访问口令（第三方 App / iOS 小组件）
 
@@ -963,7 +963,7 @@ Content-Type: application/json
 **鉴权**：
 
 - 公开站点：无需 JWT。
-- 私有站点：必须通过 WebSocket JWT 认证，认证来源支持 `Authorization: Bearer <jwt>`、`Cookie: cfsm_auth=<jwt>`、查询参数 `token` / `auth_token` / `ws_token`。浏览器前端同域走 Cookie，跨域走查询参数。
+- 私有站点：必须通过 WebSocket JWT 认证，认证来源支持 `Authorization: Bearer <jwt>`、`Cookie: cfsmx_auth=<jwt>`（兼容 `cfsm_auth`）、查询参数 `token` / `auth_token` / `ws_token`。浏览器前端同域走 Cookie，跨域走查询参数。
 - 私有站点也可以改用请求头 `X-App-Password: <app_password>`（后台「安全设置 → App 访问口令」），适合第三方 App / iOS 小组件。
 - `ids` 只控制订阅过滤范围，不是服务端鉴权。
 
@@ -1499,7 +1499,7 @@ Header：`X-Turnstile-Token: <token>`（当 `site_options.turnstile_enabled` 或
 
 - 需要携带有效 `Authorization: Bearer <jwt>`
 - 校验 `theme_url` 格式，并请求对应 raw `index.html` 确认可访问
-- 成功后设置 HttpOnly Cookie：`cfsm_theme_preview_auth`，有效期 600 秒
+- 成功后设置 HttpOnly Cookie：`cfsmx_theme_preview_auth`（兼容旧 `cfsm_theme_preview_auth`），有效期 600 秒
 - 返回可直接打开的预览地址：`/?theme_url=<encoded theme_url>`
 
 **Response 200**
@@ -1523,7 +1523,7 @@ Header：`X-Turnstile-Token: <token>`（当 `site_options.turnstile_enabled` 或
 { "action": "clear_theme_preview_auth" }
 ```
 
-**行为**：清除 `cfsm_theme_preview_auth` Cookie。该 action 可在未登录时调用，用于离开管理页后清理临时预览授权。
+**行为**：同时清除 `cfsmx_theme_preview_auth` 与旧版 `cfsm_theme_preview_auth` Cookie。该 action 可在未登录时调用，用于离开管理页后清理临时预览授权。
 
 **Response 200**
 
@@ -1778,7 +1778,7 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
   ],
   "settings": {
     "site": { "is_public": "true", "show_price": "true" },
-    "appearance": { "site_title": "CF Server Monitor", "display_mode": "ring" }
+    "appearance": { "site_title": "CFSMX", "display_mode": "ring" }
   },
   "message": "serversExported"
 }
@@ -1813,7 +1813,7 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
   ],
   "settings": {
     "site": { "is_public": "true" },
-    "appearance": { "site_title": "CF Server Monitor" }
+    "appearance": { "site_title": "CFSMX" }
   }
 }
 ```
@@ -2346,7 +2346,7 @@ curl -X POST https://status.example.com/admin/api \
 
 ### 9.1 API Token 鉴权与安全护栏
 
-- **传递方式**：`Authorization: Bearer cfsm_<token>` 或 `X-API-Key: cfsm_<token>`（也支持长度 ≥ 16 的 Worker 环境变量 `MCP_API_KEY` 静态兜底）。
+- **传递方式**：`Authorization: Bearer cfsmx_<token>` 或 `X-API-Key: cfsmx_<token>`（兼容历史 `cfsm_<token>`，也支持长度 ≥ 16 的 Worker 环境变量 `MCP_API_KEY` 静态兜底）。
 - **权限范围**：
   - `read`：只读访问概览、账单折算统计、服务器列表/详情（含真实公网 IP 与私有 `asset_meta`）、监控历史、脱敏站点设置、Cloudflare 用量、主题商店与审计日志。
   - `full`：在 `read` 基础上支持创建/增量修改/批量修改/排序/删除服务器、读写私有 CMDB `asset_meta`、生成探针安装/卸载命令（内含 `API_SECRET`）、增量修改站点/外观/主题/告警配置、导入导出备份及执行数据库维护。
@@ -2381,24 +2381,24 @@ curl -X POST https://status.example.com/admin/api \
    ```json
    {
      "mcpServers": {
-       "cf-server-monitor": {
+       "cfsmx": {
          "url": "https://status.example.com/mcp",
          "headers": {
-           "Authorization": "Bearer cfsm_YOUR_API_TOKEN"
+           "Authorization": "Bearer cfsmx_YOUR_API_TOKEN"
          }
        }
      }
    }
    ```
-2. **本地 `stdio` 桥接 / 多站点聚合**（内置本地握手卸载与 10 分钟元数据缓存，节省 60%～75% Worker 请求配额）：
+2. **本地 `stdio` 桥接 / 多站点聚合**（内置本地握手卸载与 10 分钟元数据缓存，节省 60%～75% Worker 请求配额；环境变量兼容旧名 `CFSM_*`）：
    ```json
    {
      "mcpServers": {
-       "cf-server-monitor": {
+       "cfsmx": {
          "command": "node",
-         "args": ["/path/to/CF-Server-Monitor/scripts/mcp-stdio-bridge.mjs"],
+         "args": ["/path/to/CFSMX/scripts/mcp-stdio-bridge.mjs"],
          "env": {
-           "CFSM_SITES": "[{\"alias\":\"prod\",\"url\":\"https://a.example.com\",\"token\":\"cfsm_...\"},{\"alias\":\"lab\",\"url\":\"https://b.example.com\",\"token\":\"cfsm_...\"}]"
+           "CFSMX_SITES": "[{\"alias\":\"prod\",\"url\":\"https://a.example.com\",\"token\":\"cfsmx_...\"},{\"alias\":\"lab\",\"url\":\"https://b.example.com\",\"token\":\"cfsmx_...\"}]"
          }
        }
      }

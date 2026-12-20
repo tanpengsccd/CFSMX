@@ -1,6 +1,6 @@
 #!/bin/sh
 # CFSMX 通用多面板（N 面板）智能引导脚本（严格 POSIX sh）
-# 底层探针下载、SHA-256 校验与系统服务安装 100% 委托官方 huilang-me/cfsm-agent。
+# Tier 3B 严格冻结：底层探针下载、SHA-256 校验与系统服务安装 100% 委托官方 huilang-me/cfsm-agent。
 # 源码明文可审计，零外部依赖，兼容 Debian dash / Alpine & OpenWrt ash / Synology / FreeBSD / macOS。
 
 set -e
@@ -583,9 +583,15 @@ while [ "$_idx" -lt "$_argc" ]; do
 done
 
 # -url / --report-url accept the entire endpoint, including a case-sensitive path.
-if [ "$ACTION" = install ] && [ -z "$TARGET_URL" ] && [ -n "${CFSM_REPORT_URL:-}" ]; then
-  TARGET_URL=$CFSM_REPORT_URL
-  set -- "$@" "-url=$TARGET_URL"
+# 优先读取 CFSMX_REPORT_URL，回退兼容旧变量 CFSM_REPORT_URL。
+if [ "$ACTION" = install ] && [ -z "$TARGET_URL" ]; then
+  if [ -n "${CFSMX_REPORT_URL:-}" ]; then
+    TARGET_URL=$CFSMX_REPORT_URL
+    set -- "$@" "-url=$TARGET_URL"
+  elif [ -n "${CFSM_REPORT_URL:-}" ]; then
+    TARGET_URL=$CFSM_REPORT_URL
+    set -- "$@" "-url=$TARGET_URL"
+  fi
 fi
 
 if [ -n "$ON_CONFLICT" ]; then

@@ -184,7 +184,7 @@ async function mintOAuthAccessToken(env, { scope = 'read', expiresAt = null } = 
   }), env, ctx);
   assert.equal(tokenRes.status, 200);
   const tokenJson = await tokenRes.json();
-  assert.ok(tokenJson.access_token.startsWith('cfsm_oat.'));
+  assert.ok(tokenJson.access_token.startsWith('cfsmx_oat.'));
 
   if (expiresAt !== null) {
     await db.prepare("UPDATE api_tokens SET expires_at = ? WHERE name LIKE 'OAuth: OAuth Test Client%'")
@@ -352,10 +352,12 @@ test('X-CFSM-Token-Scope header is present on 200/304/403 responses and exposed 
     headers: { Origin: EMBED_ORIGIN }
   });
   assert.equal(srv200.status, 200);
+  assert.equal(srv200.headers.get('X-CFSMX-Token-Scope'), 'read');
   assert.equal(srv200.headers.get('X-CFSM-Token-Scope'), 'read');
   const etag = srv200.headers.get('ETag');
   assert.ok(etag);
   const exposed = srv200.headers.get('Access-Control-Expose-Headers') || '';
+  assert.match(exposed, /X-CFSMX-Token-Scope/i);
   assert.match(exposed, /X-CFSM-Token-Scope/i);
   assert.match(exposed, /ETag/i);
 
@@ -392,7 +394,7 @@ test('X-CFSM-Token-Scope header is present on 200/304/403 responses and exposed 
   const merged = applyCors(new Response(null, {
     headers: { 'Access-Control-Expose-Headers': 'X-Custom, etag' }
   }), req, [EMBED_ORIGIN]);
-  assert.equal(merged.headers.get('Access-Control-Expose-Headers'), 'X-Custom, etag, X-CFSM-Token-Scope');
+  assert.equal(merged.headers.get('Access-Control-Expose-Headers'), 'X-Custom, etag, X-CFSMX-Token-Scope, X-CFSM-Token-Scope');
 });
 
 test('GET /api/v1/servers/:id?include_ddns=true merges single-row DDNS config without breaking default response or calling DO', async () => {

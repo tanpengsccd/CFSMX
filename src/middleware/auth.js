@@ -2,10 +2,14 @@ const ALGORITHM = { name: 'HMAC', hash: 'SHA-256' };
 import { verifyPasswordHash } from '../utils/common.js';
 import { isValidJwtSecret } from '../utils/settings.js';
 
-export const AUTH_COOKIE_NAME = 'cfsm_auth';
+export const AUTH_COOKIE_NAME = 'cfsmx_auth';
+export const LEGACY_AUTH_COOKIE_NAME = 'cfsm_auth';
 // 与登录态同步出现的标记 cookie，供 Cloudflare 安全规则放行已登录用户使用。
 // 注意：它是全员共享的静态值，只能当作降噪标记，不能当作访问凭证。
-export const UA_COOKIE_NAME = 'cfsm_ua';
+// 为防破坏用户现网 `http.cookie contains "cfsm_ua="` WAF 规则，登录时同时下发 cfsmx_ua 与 cfsm_ua，
+// 读取侧优先读 cfsmx_ua 并回退兼容 cfsm_ua，登出时同时清除两者。
+export const UA_COOKIE_NAME = 'cfsmx_ua';
+export const LEGACY_UA_COOKIE_NAME = 'cfsm_ua';
 export const AUTH_COOKIE_MAX_AGE = 604800;
 const TOKEN_QUERY_KEYS = ['token', 'auth_token', 'ws_token'];
 
@@ -125,7 +129,11 @@ export async function generateToken(env, sys) {
 // Return the credential that actually authenticated the request so sensitive
 // multi-step operations can bind to the same session across Cookie/Bearer use.
 export async function getAuthenticatedToken(request, env, sys) {
-  for (const token of [extractBearerToken(request), getCookieValue(request, AUTH_COOKIE_NAME)]) {
+  for (const token of [
+    extractBearerToken(request),
+    getCookieValue(request, AUTH_COOKIE_NAME),
+    getCookieValue(request, LEGACY_AUTH_COOKIE_NAME)
+  ]) {
     if (await verifyToken(token, env, sys)) return token;
   }
   return '';
@@ -160,22 +168,48 @@ export function buildAuthCookie(request, token, maxAge = AUTH_COOKIE_MAX_AGE) {
   return `${AUTH_COOKIE_NAME}=${encodeURIComponent(token || '')}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
-export function buildClearAuthCookie(request) {
+export function buildClearAuthCookie(request, cookieName = AUTH_COOKIE_NAME) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return `${AUTH_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`;
+  return `${cookieName}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`;
+}
+
+export function buildClearAuthCookies(request) {
+  return [
+    buildClearAuthCookie(request, AUTH_COOKIE_NAME),
+    buildClearAuthCookie(request, LEGACY_AUTH_COOKIE_NAME)
+  ];
+}
+
+export function getUaCookieValue(request) {
+  return getCookieValue(request, UA_COOKIE_NAME) || getCookieValue(request, LEGACY_UA_COOKIE_NAME);
 }
 
 // ua 允许分号、逗号、空格等字符，必须编码后再写入 Cookie 头。
-export function buildUaCookie(request, ua, maxAge = AUTH_COOKIE_MAX_AGE) {
+export function buildUaCookie(request, ua, maxAge = AUTH_COOKIE_MAX_AGE, cookieName = UA_COOKIE_NAME) {
   const value = encodeURIComponent(String(ua ?? '').trim());
   if (!value) return '';
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return `${UA_COOKIE_NAME}=${value}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Lax${secure}`;
+  return `${cookieName}=${value}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
-export function buildClearUaCookie(request) {
+// 登录时同时下发 cfsmx_ua 与旧版 cfsm_ua，避免破坏现网已配置的 `http.cookie contains "cfsm_ua="` WAF 放行规则。
+export function buildUaCookies(request, ua, maxAge = AUTH_COOKIE_MAX_AGE) {
+  const primary = buildUaCookie(request, ua, maxAge, UA_COOKIE_NAME);
+  if (!primary) return [];
+  const legacy = buildUaCookie(request, ua, maxAge, LEGACY_UA_COOKIE_NAME);
+  return legacy ? [primary, legacy] : [primary];
+}
+
+export function buildClearUaCookie(request, cookieName = UA_COOKIE_NAME) {
   const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
-  return `${UA_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`;
+  return `${cookieName}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`;
+}
+
+export function buildClearUaCookies(request) {
+  return [
+    buildClearUaCookie(request, UA_COOKIE_NAME),
+    buildClearUaCookie(request, LEGACY_UA_COOKIE_NAME)
+  ];
 }
 
 // 第三方 App / iOS 小组件的共享口令头。它只放宽只读可见范围（私有站点、隐藏服务器），

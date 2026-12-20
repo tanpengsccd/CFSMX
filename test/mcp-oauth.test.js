@@ -142,7 +142,7 @@ test('Full Gemini-style OAuth 2.1 PKCE flow: DCR -> Authorize -> Token -> MCP ->
   }), env, ctx);
   assert.equal(dcrRes.status, 201);
   const dcr = await dcrRes.json();
-  assert.ok(dcr.client_id.startsWith('cfsm_cid.'));
+  assert.ok(dcr.client_id.startsWith('cfsmx_cid.'));
   assert.equal(dcr.token_endpoint_auth_method, 'none');
 
   // 2. GET /oauth/authorize rejects unregistered redirect_uri without redirecting
@@ -164,7 +164,7 @@ test('Full Gemini-style OAuth 2.1 PKCE flow: DCR -> Authorize -> Token -> MCP ->
   const consentHtml = await consentRes.text();
   assert.match(consentHtml, /Google Gemini/);
   const csrfCookie = extractCookieHeader(consentRes.headers.get('Set-Cookie'));
-  assert.ok(csrfCookie.startsWith('cfsm_oauth_csrf='));
+  assert.ok(csrfCookie.startsWith('cfsmx_oauth_csrf='));
   const hiddenFields = extractHiddenInputs(consentHtml);
   assert.ok(hiddenFields.csrf_token);
 
@@ -229,7 +229,7 @@ test('Full Gemini-style OAuth 2.1 PKCE flow: DCR -> Authorize -> Token -> MCP ->
   assert.equal(approveLoc.origin + approveLoc.pathname, redirectUri);
   assert.equal(approveLoc.searchParams.get('state'), 'state_xyz');
   const authCode = approveLoc.searchParams.get('code');
-  assert.ok(authCode && authCode.startsWith('cfsm_code.'));
+  assert.ok(authCode && authCode.startsWith('cfsmx_code.'));
 
   // 7. Token exchange rejects wrong PKCE verifier (does not burn valid code)
   const badPkceRes = await worker.fetch(new Request(`${ORIGIN}/oauth/token`, {
@@ -263,8 +263,8 @@ test('Full Gemini-style OAuth 2.1 PKCE flow: DCR -> Authorize -> Token -> MCP ->
   assert.equal(tokenJson.token_type, 'Bearer');
   assert.equal(tokenJson.expires_in, 3600);
   assert.equal(tokenJson.scope, 'mcp:read');
-  assert.ok(tokenJson.access_token.startsWith('cfsm_oat.'));
-  assert.ok(tokenJson.refresh_token.startsWith('cfsm_ort.'));
+  assert.ok(tokenJson.access_token.startsWith('cfsmx_oat.'));
+  assert.ok(tokenJson.refresh_token.startsWith('cfsmx_ort.'));
 
   // 9. Authorization code replay must fail (single-use)
   const replayRes = await worker.fetch(new Request(`${ORIGIN}/oauth/token`, {
@@ -309,7 +309,7 @@ test('Full Gemini-style OAuth 2.1 PKCE flow: DCR -> Authorize -> Token -> MCP ->
   assert.equal(toolsRes.status, 200);
   const toolsJson = await toolsRes.json();
   assert.equal(toolsJson.result.tools.length, 9);
-  assert.equal(toolsJson.result.tools.some(t => t.name === 'cfsm_create_server'), false);
+  assert.equal(toolsJson.result.tools.some(t => t.name === 'cfsmx_create_server'), false);
 
   // 13. Manual static API token cannot be abused as refresh_token
   const { token: staticToken } = await createApiToken(db, { name: 'Manual Static', scope: 'full' });
@@ -336,7 +336,7 @@ test('Full Gemini-style OAuth 2.1 PKCE flow: DCR -> Authorize -> Token -> MCP ->
   }), env, ctx);
   assert.equal(refreshRes.status, 200);
   const refreshed = await refreshRes.json();
-  assert.ok(refreshed.access_token.startsWith('cfsm_oat.'));
+  assert.ok(refreshed.access_token.startsWith('cfsmx_oat.'));
 
   const pingRes = await worker.fetch(new Request(`${ORIGIN}/mcp`, {
     method: 'POST',
@@ -400,7 +400,7 @@ test('Confidential OAuth client (client_secret_basic) requires matching client_s
   }), env, ctx);
   assert.equal(dcrRes.status, 201);
   const dcr = await dcrRes.json();
-  assert.ok(dcr.client_secret && dcr.client_secret.startsWith('cfsm_cs_'));
+  assert.ok(dcr.client_secret && dcr.client_secret.startsWith('cfsmx_cs_'));
 
   const verifier = 'claude_pkce_verifier_0123456789abcdefghijklmnopqrstuvwxyz_DEF';
   const challenge = await sha256Base64Url(verifier);

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# CF-Server-Monitor 安装/卸载脚本 (macOS 适配版)
+# CFSMX 安装/卸载脚本 (macOS 适配版)
 # 支持: macOS Intel / macOS Apple Silicon (M1/M2/M3/M4)
 # ==============================================================================
 
@@ -28,7 +28,7 @@ MAX_TRAFFIC_CORRECTION_GB=1000000
 
 print_banner() {
     echo -e "${CYAN}╔═════════════════════════════════════╗${NC}"
-    echo -e "${CYAN}║   CF-Server-Monitor (macOS Edition) ║${NC}"
+    echo -e "${CYAN}║         CFSMX (macOS Edition)       ║${NC}"
     echo -e "${CYAN}╚═════════════════════════════════════╝${NC}"
 }
 
@@ -1135,7 +1135,7 @@ wait_for_network() {
     return 0
 }
 
-echo "[INFO] CF-Server-Monitor Probe Engine Starting..."
+echo "[INFO] CFSMX Probe Engine Starting..."
 echo "[INFO] Waiting for network availability..."
 wait_for_network
 echo "[INFO] Network ready, proceeding with initialization..."
@@ -1161,7 +1161,7 @@ OS=""; ARCH=""; KERNEL_VERSION=""; BOOT_TIME=0; CPU_INFO=""; CPU_CORES=1
 GPU_INFO_VALUE="null"; LOAD_AVG="0 0 0"; PROCESSES=0; TCP_CONN=0; UDP_CONN=0
 RX_MONTHLY=0; TX_MONTHLY=0
 
-echo "[INFO] CF-Server-Monitor Probe Engine Started Successfully."
+echo "[INFO] CFSMX Probe Engine Started Successfully."
 
 run_network_worker &
 WORKER_PID=$!
@@ -1764,7 +1764,7 @@ EOF
     verify_install
 
     echo -e "\n${GREEN}============================================="
-    echo -e "         CF-Server-Monitor ${AGENT_VERSION} 安装成功"
+    echo -e "         CFSMX ${AGENT_VERSION} 安装成功"
     echo -e "=============================================${NC}"
     echo -e "  服务状态 : ${GREEN}Active (Running)${NC}"
     echo -e "  配置参数 :"

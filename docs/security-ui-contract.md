@@ -1,6 +1,6 @@
 # CFSMX 安全设置与主题接口
 
-适用于 Item 93、Item 94 和 Item 99。面板示例域名为 `panel.example.com`，独立上报域为 `ingest.example.com`。示例中的域名、路径和时间均为测试数据。
+适用于 Item 93、Item 94、Item 99 和 Item 100。面板示例域名为 `panel.example.com`，独立上报域为 `ingest.example.com`。示例中的域名、路径和时间均为测试数据。
 
 ## 设置读写
 
@@ -151,7 +151,7 @@
 
 #### `missingKeys` 与 Cloudflare 官方 `permissionGroupKeys` 映射
 
-`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端一键跳转 Cloudflare Token 模板页（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=...&zoneId=all&name=CFSM`）时，可直接按 `:` 拆分为 `{ key, type }`：
+`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端一键跳转 Cloudflare Token 模板页（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=...&zoneId=all&name=CFSMX`）时，可直接按 `:` 拆分为 `{ key, type }`：
 
 | 能力键 | `requiredKey` | `permissionGroupKeys` 项 | Cloudflare 控制台权限项 | 对应功能 |
 | --- | --- | --- | --- | --- |
@@ -671,3 +671,68 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 2. 每站点只运行一个定时器，按 snapshotTtlSec 低频刷新列表或详情，缺失时使用 45 秒。提示游客当前处于静态保护，登录后恢复实时。隐藏标签暂停拉取，卸载时取消定时器。网络错误不代表恢复。有效响应不再包含活动 shield 时重建订阅并补取详情历史。
 3. 模式为 auto 时，Worker 仅统计游客 GET 的列表、详情、历史、WS、配置和 /theme。10 秒内严格超过阈值触发 request_burst，持续高峰每 30 秒至多通知 DO 一次。冷却到期且窗口计数低于阈值的 30% 才恢复。DO 并发、建连分别触发 ws_concurrent、ws_connect_burst。全局状态通过现有实时查询和 WS 握手传播。为了避免每个请求访问 DO，其他已经静态的实例可能要等本地计时结束才看到提前解除。
 4. 主题打包前核对公开资源路径。面板允许 /、/admin、/favicon.ico、/robots.txt、/manifest.json、/manifest.webmanifest、/apple-touch-icon.png、/sw.js、/theme、/admin/api、/mcp、/install-agent.sh、/install-agent.ps1、/install.sh 和未封口的上报入口。允许前缀为 /api/、/assets/、/admin/assets/、/static/、/flags/、/os-icons/、/images/、/fonts/、/oauth/、/.well-known/oauth-、/.well-known/openid-、/mcp/、/cdn-cgi/。危险路径和非 WS 的 /api/ws 仍被拦截。静态资源可以绕过 Worker，独立上报域的静态隔离依靠 Edge 规则，保持默认资源优先路由。
+
+---
+
+## Item 100 阶段 1 契约：旧外置 Emerald Light 无缝回落与 `cfsm` → `cfsmx` 四级双轨兼容
+
+### 1. 旧外置 Emerald Light 自动回落内置版
+
+后端新增 `src/shared/themeFallback.js`（并由 `src/utils/settings.js` 重新导出），精准识别指向 `tanpengsccd/cf-server-monitor-theme-emerald-light` 的 `theme_url` 或 `admin_theme`（大小写不敏感，兼容 `github.com/<owner>/<repo>/tree/...` 与 `raw.githubusercontent.com/<owner>/<repo>/...`），绝不误伤任何其他第三方 GitHub 主题：
+
+- **渲染侧（`src/handlers/frontend.js`）**：当 `theme_url`、`admin_theme`（含 `admin_theme = "follow"` 跟随 `theme_url`）或预览参数命中旧外置 Emerald Light 地址时，直接从 `env.ASSETS` 渲染内置 `dashboard.html`，**零 `raw.githubusercontent.com` 外网回源**；旧客户端缓存请求的 `/assets/*` 或 `/admin/assets/*` 直接返回 `404`，不向 GitHub 发起无效代理。
+- **管理端只读检测标志**：
+  - `POST /admin/api`（`{"action":"get_settings"}`）顶层返回：
+    ```json
+    {
+      "success": true,
+      "settings": { "...": "..." },
+      "legacy_emerald_theme_detected": true,
+      "legacy_emerald_theme_fields": ["theme_url"],
+      "api_secret": "..."
+    }
+    ```
+  - `GET /api/v1/settings`（及 MCP `cfsmx_get_settings`）在 `data` 顶层同步返回 `legacy_emerald_theme_detected: boolean` 与 `legacy_emerald_theme_fields: string[]`（可能取值为 `[]`、`["theme_url"]`、`["admin_theme"]`、`["theme_url","admin_theme"]`）。
+  - **公开接口隔离红线**：`GET /api/config` **绝对不返回** `legacy_emerald_theme_detected`、`legacy_emerald_theme_fields` 或任何旧仓库 URL；匿名访问 `/api/config` 时，若 `admin_theme` 命中旧外置 Emerald Light，`admin_theme` 投影为 `"builtin"` 且 `admin_theme_mode` 为 `"builtin"`。
+  - **保存容错**：`save_settings` 与 `PATCH /api/v1/settings` 在收到旧外置 Emerald Light URL 时跳过对 GitHub 的外网连通性探测（避免旧仓库归档后阻塞用户保存其他配置）；清空旧地址直接传 `theme_url: ""` 或 `admin_theme: "builtin"`。
+- **阶段 2 主题商店 UI 提示约定**：当 `legacy_emerald_theme_detected === true` 时，展示温和提示「检测到旧版 Emerald Light 外置地址，系统已自动无缝回落内置版（零外网回源），可一键清空旧地址」，点击一键清空时按 `legacy_emerald_theme_fields` 将 `theme_url` 置 `""`、将 `admin_theme` 置 `"builtin"`。
+
+### 2. 共享模块解耦（`src/shared/`）
+
+- `src/shared/installCommand.js` & `src/shared/instanceCommand.js`：前后端共用安装/卸载/自动发现命令生成与实例名校验，`src/services/assetManager.js` 直接引用 `../shared/installCommand.js`（不再反向依赖 `src/frontend/`）。
+- `src/shared/backup.js`：前后端共用便携备份格式构造与解析。导出默认 `format: "cfsmx-backup"`、`version: 1`；`parseServerBackup` 兼容 `cfsmx-backup`、`cfsm-backup`、历史无 `format` 字段对象及早期纯数组 JSON。
+- `src/shared/themeFallback.js`：导出 `isLegacyBuiltinEmeraldThemeUrl`、`detectLegacyEmeraldThemeFields`、`getLegacyEmeraldThemeStatus`。
+
+### 3. 全链路 `cfsm` → `cfsmx` 双轨协议矩阵（发新 `cfsmx`，静默接旧 `cfsm`）
+
+| 维度 | 新版下发（Primary） | 兼容回退（Legacy） | 说明 |
+| --- | --- | --- | --- |
+| 管理员会话 Cookie | `cfsmx_auth` | 读取回退 `cfsm_auth` | 登出同时清除新旧两个 Cookie |
+| WAF UA 降噪 Cookie | `cfsmx_ua` | 登录双发 `cfsm_ua`，读取回退 `cfsm_ua` | 保护现网 `http.cookie contains "cfsm_ua="` WAF 规则不失效；登出同时清除两者 |
+| Turnstile 票据 Cookie | `cfsmx_ts` | 读取回退 `cfsm_ts` | 同源 Cookie 自动平滑过渡 |
+| 主题预览 Cookies | `cfsmx_theme_preview` / `cfsmx_admin_theme_preview` / `cfsmx_theme_preview_auth` | 读取回退旧 `cfsm_*` 名称 | 清理预览时同时清除新旧两套 |
+| OAuth CSRF Cookie | `cfsmx_oauth_csrf` | 读取回退 `cfsm_oauth_csrf` | 授权完成/拒绝时同时清除新旧两套 |
+| WS Turnstile 子协议 | `cfsmx-v1` / `cfsmx-ts.<ticket>` | `cfsm-v1` / `cfsm-ts.<ticket>` | Worker 与 DO 按客户端请求版本原样回显 `Sec-WebSocket-Protocol` |
+| Worker ↔ DO 内部头 | `X-CFSMX-Timeout` / `X-CFSMX-Client-IP` / `X-CFSMX-View` / `X-CFSMX-Authenticated` / `X-CFSMX-Shield-Config` / `X-CFSMX-Shield-State` | 同 Bundle 原子升级 | — |
+| Theme 内部头 / 缓存 / UA | `X-CFSMX-Theme-Asset`、`X-CFSMX-Theme-Source`、`https://cfsmx-theme-cache.local/`、`CFSMX-Theme-Proxy` / `Store` / `Validate` | 清理层同时剥离旧 `X-CFSM-Theme-Asset` | — |
+| API Token 前缀 | 新签发 `cfsmx_<rand>` | 鉴权同时放行 `cfsmx_` 与 `cfsm_` | 现网 D1 已有 `cfsm_` Token 零失效 |
+| OAuth 2.1 前缀与盐 | `cfsmx_oat.` / `cfsmx_ort.` / `cfsmx_cid.` / `cfsmx_code.` / `cfsmx_ocsrf.` / `cfsmx_cs_` + `:cfsmx_oauth_v1` | 验签同时兼容 `cfsm_*` + `:cfsm_oauth_v1` | 现网已注册 OAuth 客户端与已签发 Refresh Token 零中断 |
+| REST v1 作用域响应头 | `X-CFSMX-Token-Scope` | 同步下发并 CORS 暴露 `X-CFSM-Token-Scope` | uTools 插件与新集成双通 |
+| MCP Server (`/mcp`) | `serverInfo.name = "cfsmx-mcp"`、`tools/list` 暴露 22 个 `cfsmx_*` 工具、资源前缀 `cfsmx://` | `tools/call` 静默将 `cfsm_<suffix>` 映射至 `cfsmx_<suffix>`；`resources/read` 静默兼容 `cfsm://` | 不重复列出 44 个工具 |
+| MCP Stdio 桥接 | `cfsmx-mcp-bridge` / `cfsmx-mcp-multisite`、`cfsmx_list_sites`、`CFSMX_*` 环境变量 | 兼容 `cfsm_list_sites`、`cfsm://`、`CFSM_*` 环境变量 | 优先读 `CFSMX_*`，缺失时回退 `CFSM_*` |
+| Agent 引导脚本环境变量 | `CFSMX_REPORT_URL` | 回退兼容 `CFSM_REPORT_URL` | 覆盖 `public/install-agent.sh` 与 `public/install-agent.ps1` |
+| DDNS 注释 | `#CFSMX 自动修改,于[YYYY-MM-DD HH:mm:ss]` / `#CFSMX 手动修改,于[...]` | — | — |
+| 便携备份格式 | `format: "cfsmx-backup"` | `parseServerBackup` 兼容 `cfsm-backup` 及无 `format` 历史 JSON | `src/shared/backup.js` |
+
+### 4. Tier 3B 严格冻结清单（阶段 2 及后续严禁改动）
+
+| 类别 | 冻结值 | 冻结原因 |
+| --- | --- | --- |
+| 上游 Go 探针源 | `huilang-me/cfsm-agent`、`ghcr.io/huilang-me/cfsm-agent:*` | 上游探针二进制与容器镜像发布源 |
+| 探针 HTTP 协议头 | `X-CFSM-Secret`、`X-CFSM-Auto-Discovery`、`X-CFSM-Server-Id`、`X-CFSM-Agent-Status` | 现网已部署 Go/Shell/PS 探针硬编码协议头 |
+| 探针默认 UA | `DEFAULT_USER_AGENT = 'cfsm'` | 上游探针默认 UA 及现网 Edge/WAF 规则匹配值 |
+| 专用 Linux 用户与枚举 | Linux 用户 `cfsm`、`install_mode: 'cfsm-user'`、`cf-probe` 服务名 | 已有 VPS 权限隔离与卸载命令契约 |
+| 旧版 Windows 探针 | `public/cf-server-monitor.ps1`、`*cf-server-monitor*` 进程匹配 | Windows 定时任务与卸载脚本匹配依赖 |
+| Cloudflare 基础设施 | `wrangler.toml`：`name = "cf-server-monitor"`、`database_name = "server-monitor-db"`、DO `METRICS_BROADCASTER`、仅三绑定（无 KV / 无全局 `run_worker_first` / `workers_dev = false` / `preview_urls = false`）；`cfEdgeProtection.js` 默认 script `'cf-server-monitor'` | 避免重部署产生孤立 Worker/D1/DO 实例或破坏现网 Workers Route |
+| WebAuthn Passkey `userID` | `new TextEncoder().encode('cfsm-admin')` | 变更会导致现网已注册 Passkey 无法匹配同一用户实体 |
+| 上游第三方主题商店 URL | `https://raw.githubusercontent.com/huilang-me/CFSM-Theme-Store/refs/heads/main/themes.json` | 保持社区主题商店清单可读 |

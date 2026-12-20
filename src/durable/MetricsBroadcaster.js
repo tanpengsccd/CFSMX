@@ -1072,10 +1072,10 @@ export class MetricsBroadcaster extends MetricsState {
         return new Response('Invalid subscription scope', { status: 400 });
       }
 
-      const ip = (request.headers.get('X-CFSM-Client-IP') || request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
-      const view = request.headers.get('X-CFSM-View') === 'admin' ? 'admin' : 'public';
-      const authenticated = view === 'admin' || request.headers.get('X-CFSM-Authenticated') === '1';
-      await this.shield.ready(JSON.parse(request.headers.get('X-CFSM-Shield-Config') || 'null'));
+      const ip = (request.headers.get('X-CFSMX-Client-IP') || request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
+      const view = request.headers.get('X-CFSMX-View') === 'admin' ? 'admin' : 'public';
+      const authenticated = view === 'admin' || request.headers.get('X-CFSMX-Authenticated') === '1';
+      await this.shield.ready(JSON.parse(request.headers.get('X-CFSMX-Shield-Config') || 'null'));
       const alreadyPaused = !authenticated && this.shield.checkGuest(true);
       if (alreadyPaused) return pausedResponse(alreadyPaused);
       if (!this.sessions.canAcceptFrontend(ip, authenticated)) return new Response(null, { status: 429 });
@@ -1088,7 +1088,7 @@ export class MetricsBroadcaster extends MetricsState {
         const shield = await paused;
         if (shield) return pausedResponse(shield);
       }
-      const minutes = Number(request.headers.get('X-CFSM-Timeout'));
+      const minutes = Number(request.headers.get('X-CFSMX-Timeout'));
       const expiresAt = minutes > 0 ? Date.now() + minutes * 60_000 : 0;
       // @ts-ignore - Cloudflare Workers 运行时提供 WebSocketPair
       const pair = new WebSocketPair();
@@ -1122,8 +1122,11 @@ export class MetricsBroadcaster extends MetricsState {
       }
 
       const responseHeaders = new Headers();
-      responseHeaders.set('X-CFSM-Shield-State', JSON.stringify(this.shield.state));
-      if (request.headers.get('Sec-WebSocket-Protocol') === 'cfsm-v1') responseHeaders.set('Sec-WebSocket-Protocol', 'cfsm-v1');
+      responseHeaders.set('X-CFSMX-Shield-State', JSON.stringify(this.shield.state));
+      const wsProtocol = request.headers.get('Sec-WebSocket-Protocol');
+      if (wsProtocol === 'cfsmx-v1' || wsProtocol === 'cfsm-v1') {
+        responseHeaders.set('Sec-WebSocket-Protocol', wsProtocol);
+      }
       if (origin && allowedOrigins.length > 0) {
         responseHeaders.set('Access-Control-Allow-Origin', origin);
         responseHeaders.set('Access-Control-Allow-Credentials', 'true');

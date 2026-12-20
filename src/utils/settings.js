@@ -1,5 +1,12 @@
 import { normalizeSecuritySettings, SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
 import { REPORT_DEFAULTS, normalizeReportSettings } from '../shared/agentReport.js';
+export {
+  LEGACY_BUILTIN_EMERALD_OWNER,
+  LEGACY_BUILTIN_EMERALD_REPO,
+  isLegacyBuiltinEmeraldThemeUrl,
+  detectLegacyEmeraldThemeFields,
+  getLegacyEmeraldThemeStatus
+} from '../shared/themeFallback.js';
 import {
   DEFAULT_SITE_TITLE,
   JWT_SECRET_MIN_LENGTH,
@@ -57,6 +64,7 @@ export const SETTINGS_EXCLUDED_FIELDS = [
 export const IMPORTABLE_SITE_FIELDS = SITE_FIELDS.filter((field) => !SETTINGS_EXCLUDED_FIELDS.includes(field));
 export const IMPORTABLE_APPEARANCE_FIELDS = APPEARANCE_FIELDS.filter((field) => !SETTINGS_EXCLUDED_FIELDS.includes(field));
 
+// Tier 3B 严格冻结：探针默认 User-Agent 保持 'cfsm'，与上游 huilang-me/cfsm-agent 及现网 WAF 规则保持协议兼容。
 export const DEFAULT_USER_AGENT = 'cfsm';
 export const USER_AGENT_MAX_LENGTH = 100;
 export const APP_PASSWORD_MIN_LENGTH = 16;
@@ -77,9 +85,12 @@ export const RESOURCE_ALERT_WINDOW_MAX = 10;
 export const RESOURCE_ALERT_MODE_CONTINUOUS = 'continuous';
 export const RESOURCE_ALERT_MODE_AVERAGE = 'average';
 export const RESOURCE_ALERT_RULES_MAX = 20;
-export const DEFAULT_NOTIFICATION_TEMPLATE = '{{emoji}}【CF Server Monitor】{{event}}\n\n{{message}}\n\n{{time}}';
+export const DEFAULT_NOTIFICATION_TEMPLATE = '{{emoji}}【CFSMX】{{event}}\n\n{{message}}\n\n{{time}}';
 export const DEFAULT_NOTIFICATION_WEBHOOK_BODY = '{\n  "title": "{{emoji}} {{event}}",\n  "content": "{{notification}}"\n}';
+// 历史内置默认模板列表：仅当 D1 中保存的值与旧内置默认完全一致时自动升级为新 CFSMX 默认模板，
+// 用户自定义模板不受影响。
 const LEGACY_DEFAULT_NOTIFICATION_TEMPLATES = [
+  '{{emoji}}【CF Server Monitor】{{event}}\n\n{{message}}\n\n{{time}}',
   '{{emoji}}【CF Server Monitor】{{event}}\n\n{{message}}\n\n时间: {{time}}',
   '{{emoji}}【CF Server Monitor】{{event}}\n服务器: {{client}}\n详情:\n{{message}}\n时间: {{time}}',
   '事件: {{event}}\n服务名: {{client}}\n消息: {{message}}\n时间: {{time}}',

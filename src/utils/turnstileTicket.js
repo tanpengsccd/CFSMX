@@ -56,17 +56,24 @@ async function decryptTurnstileData(encoded, env, sys) {
   }
 }
 
+export const TURNSTILE_COOKIE_NAME = 'cfsmx_ts';
+export const LEGACY_TURNSTILE_COOKIE_NAME = 'cfsm_ts';
+
 export async function isTurnstileVerified(request, env, sys) {
   const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(/,\s*/) || [];
-  const protocol = protocols.find(item => item.startsWith('cfsm-ts.'));
+  const protocol = protocols.find(item => item.startsWith('cfsmx-ts.') || item.startsWith('cfsm-ts.'));
+  const cookieHeader = request.headers.get('Cookie') || '';
+  const cookieTicket =
+    cookieHeader.match(/(?:^|;\s*)cfsmx_ts=([^;]+)/)?.[1] ||
+    cookieHeader.match(/(?:^|;\s*)cfsm_ts=([^;]+)/)?.[1];
   const encoded = request.headers.get('X-Turnstile-Verified') ||
-    (protocol && protocol.slice(8).replaceAll('-', '+').replaceAll('_', '/')) ||
-    request.headers.get('Cookie')?.match(/(?:^|;\s*)cfsm_ts=([^;]+)/)?.[1];
+    (protocol && protocol.slice(protocol.indexOf('.') + 1).replaceAll('-', '+').replaceAll('_', '/')) ||
+    cookieTicket;
   if (!encoded || encoded.length > 1024) return false;
   const data = await decryptTurnstileData(encoded, env, sys);
   return Boolean(data && Date.now() < data.expires && data.binding === await clientBinding(request));
 }
 
 export function ticketHeaders(ticket) {
-  return ticket ? { 'Set-Cookie': `cfsm_ts=${ticket}; Path=/; Max-Age=${TICKET_TTL}; Secure; HttpOnly; SameSite=Lax` } : {};
+  return ticket ? { 'Set-Cookie': `${TURNSTILE_COOKIE_NAME}=${ticket}; Path=/; Max-Age=${TICKET_TTL}; Secure; HttpOnly; SameSite=Lax` } : {};
 }

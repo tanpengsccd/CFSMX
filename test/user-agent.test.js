@@ -147,15 +147,15 @@ test('validateUserAgent 拒绝会破坏 header / 配置文件 / 安装命令的�
   }
 });
 
-test('cfsm_ua 使用 URL 编码写入，避免分号等字符写坏 Cookie 头', () => {
+test('cfsmx_ua 使用 URL 编码写入，避免分号等字符写坏 Cookie 头', () => {
   const request = new Request('https://example.com/admin');
   const cookie = buildUaCookie(request, 'MyAgent/1.0 (edge)');
-  assert.match(cookie, /^cfsm_ua=MyAgent%2F1\.0%20\(edge\); Max-Age=604800; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
+  assert.match(cookie, /^cfsmx_ua=MyAgent%2F1\.0%20\(edge\); Max-Age=604800; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
 
   // 分号编码后不会注入新的 Cookie 属性。
-  assert.match(buildUaCookie(request, 'ua;semi'), /^cfsm_ua=ua%3Bsemi;/);
+  assert.match(buildUaCookie(request, 'ua;semi'), /^cfsmx_ua=ua%3Bsemi;/);
   assert.equal(buildUaCookie(request, ''), '');
-  assert.match(buildClearUaCookie(request), /^cfsm_ua=; Max-Age=0;/);
+  assert.match(buildClearUaCookie(request), /^cfsmx_ua=; Max-Age=0;/);
 });
 
 test('validateUserAgent 限制长度', () => {

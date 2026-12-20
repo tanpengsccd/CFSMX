@@ -46,17 +46,17 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 ```json
 {
   "mcpServers": {
-    "cf-server-monitor": {
+    "cfsmx": {
       "url": "https://panel.example.com/mcp",
       "headers": {
-        "Authorization": "Bearer cfsm_demo_token_placeholder"
+        "Authorization": "Bearer cfsmx_demo_token_placeholder"
       }
     }
   }
 }
 ```
 
-> 鉴权同时支持 `Authorization: Bearer <token>` 与 `X-API-Key: <token>`，响应头会返回 `X-CFSM-Token-Scope` 标明当前令牌权限。
+> 鉴权同时支持 `Authorization: Bearer <token>` 与 `X-API-Key: <token>`（同时兼容 `cfsmx_*` 与历史 `cfsm_*` 令牌），响应头双轨返回 `X-CFSMX-Token-Scope` 与 `X-CFSM-Token-Scope` 标明当前令牌权限。
 
 ---
 
@@ -64,7 +64,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 
 仓库内置零额外依赖的 Node.js（≥ 20）桥接脚本 `scripts/mcp-stdio-bridge.mjs`（也可通过 `npm run mcp:stdio` 调用），适合以下两类场景：
 - 对接仅支持本地 `stdio` 传输的旧版 MCP 客户端；
-- 同时聚合多个 CFSMX 面板：自动为每个工具注入可选的 `site` 站点参数，并新增 `cfsm_list_sites` 站点列表工具。
+- 同时聚合多个 CFSMX 面板：自动为每个工具注入可选的 `site` 站点参数，并新增 `cfsmx_list_sites`（兼容旧名 `cfsm_list_sites`）站点列表工具。
 
 ### 配额省流机制
 
@@ -77,32 +77,32 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 ```json
 {
   "mcpServers": {
-    "cf-server-monitor": {
+    "cfsmx": {
       "command": "node",
       "args": ["/path/to/CFSMX/scripts/mcp-stdio-bridge.mjs"],
       "env": {
-        "CFSM_URL": "https://panel.example.com",
-        "CFSM_TOKEN": "cfsm_demo_token_placeholder"
+        "CFSMX_URL": "https://panel.example.com",
+        "CFSMX_TOKEN": "cfsmx_demo_token_placeholder"
       }
     }
   }
 }
 ```
 
-命令行直启同样支持 `--url`、`--token`、`--alias`、`--debug` 参数。
+命令行直启同样支持 `--url`、`--token`、`--alias`、`--debug` 参数（环境变量同时兼容旧名 `CFSM_URL` / `CFSM_TOKEN` / `CFSM_ALIAS` / `CFSM_SITES` / `CFSM_MCP_DEBUG`）。
 
 ### 多站点聚合模式
 
-通过环境变量 `CFSM_SITES` 传入 JSON 数组：
+通过环境变量 `CFSMX_SITES`（兼容 `CFSM_SITES`）传入 JSON 数组：
 
 ```json
 {
   "mcpServers": {
-    "cf-server-monitor": {
+    "cfsmx": {
       "command": "node",
       "args": ["/path/to/CFSMX/scripts/mcp-stdio-bridge.mjs"],
       "env": {
-        "CFSM_SITES": "[{\"alias\":\"prod\",\"url\":\"https://prod.example.com\",\"token\":\"cfsm_demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://lab.example.com\",\"token\":\"cfsm_demo_token_placeholder\"}]"
+        "CFSMX_SITES": "[{\"alias\":\"prod\",\"url\":\"https://prod.example.com\",\"token\":\"cfsmx_demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://lab.example.com\",\"token\":\"cfsmx_demo_token_placeholder\"}]"
       }
     }
   }
