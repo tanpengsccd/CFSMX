@@ -29,7 +29,7 @@ export const TABLE_COLUMNS = Object.freeze([
     pinnable: false,
     hideable: false,
     purposeZh: '节点名称、系统、地区、在线时长及续费信息。悬停查看地区与 IP（如可用），点击整行打开节点详情弹窗。',
-    purposeEn: 'Name, OS, region, uptime and billing; hover for region & IP (if available), click row for detail modal.'
+    purposeEn: 'Name, OS, region, uptime and billing. Hover for region and IP if available. Click the row for details.'
   },
   {
     key: 'cpu',
@@ -41,8 +41,8 @@ export const TABLE_COLUMNS = Object.freeze([
     sortKey: 'cpu',
     pinnable: true,
     hideable: false,
-    purposeZh: '处理器当前占用百分比；同步展示 1/5/15 分钟系统负载。',
-    purposeEn: 'Current CPU utilization %; also shows 1/5/15m load avg.'
+    purposeZh: '当前 CPU 占用和 1、5 分钟负载。悬停查看 15 分钟负载。',
+    purposeEn: 'CPU usage and 1/5 min load. Hover for 15 min load.'
   },
   {
     key: 'memory',
@@ -54,8 +54,8 @@ export const TABLE_COLUMNS = Object.freeze([
     sortKey: 'memory',
     pinnable: true,
     hideable: false,
-    purposeZh: '物理内存 (RAM) 与 Swap 占用：配置 Swap 时在进度条下方显示 2.5px 副条及 Swap 占比。',
-    purposeEn: 'Physical RAM & Swap usage: shows a secondary bar and percentage when Swap exists.'
+    purposeZh: '内存占用和容量。靛蓝副条显示 Swap 使用率。',
+    purposeEn: 'RAM usage and capacity. The indigo bar shows Swap usage when available.'
   },
   {
     key: 'disk',
@@ -67,8 +67,8 @@ export const TABLE_COLUMNS = Object.freeze([
     sortKey: 'disk',
     pinnable: true,
     hideable: false,
-    purposeZh: '主存储分区硬盘占用比例；同步展示已用/总容量。',
-    purposeEn: 'Disk space usage %; also shows used/total storage.'
+    purposeZh: '主分区使用率、已用和总容量。有读写数据时同步显示速率。',
+    purposeEn: 'Disk usage, capacity and read/write speeds when available.'
   },
   {
     key: 'traffic',
@@ -81,7 +81,7 @@ export const TABLE_COLUMNS = Object.freeze([
     pinnable: true,
     hideable: false,
     requiresTrafficConfig: true,
-    purposeZh: '本计费周期流量占比、剩余配额、每月重置日及按日均消耗预估的可用时长；悬停查看完整周期分析。',
+    purposeZh: '本周期流量占比与收发量。悬停查看剩余配额、重置日和预计可用时长。',
     purposeEn: 'Cycle traffic usage %, remaining quota, reset day, and burn-rate usable forecast.'
   },
   {
@@ -92,8 +92,8 @@ export const TABLE_COLUMNS = Object.freeze([
     minWidthPx: 108,
     pinnable: true,
     hideable: true,
-    purposeZh: '网卡当前即时上行 (↑) 与下行 (↓) 传输速率；同步展示开机累计流量。',
-    purposeEn: 'Live interface upload (↑) and download (↓) speed; multi-line mode also shows cumulative boot traffic.'
+    purposeZh: '实时上传（↑）和下载（↓）速率，以及开机以来的累计流量。',
+    purposeEn: 'Live upload (↑) and download (↓) speeds with totals since boot.'
   },
   // 3-net independent carrier columns (CT / CU / CM) with unified timeframe selector (now / 30m / 1h / 2h)
   ...PROBE_DEFS.slice(0, 3).map(def => ({

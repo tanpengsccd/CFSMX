@@ -18,6 +18,9 @@ const emit = defineEmits(['open-ping'])
 const summary = computed(() =>
   computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick))
 const live = computed(() => pingLabel(summary.value.livePing, t('timeout')) + ' · ' + lossLabel(summary.value.liveLoss))
+const tablePing = computed(() => pingLabel(summary.value.livePing.state === 'timeout'
+  ? summary.value.livePing : summary.value.headline, t('timeout')))
+const reading = computed(() => props.table ? tablePing.value + ' · ' + lossLabel(summary.value.loss) : live.value)
 const lossTone = computed(() => {
   const loss = summary.value.loss
   if (loss.state !== 'ok') return 'neutral'
@@ -27,9 +30,9 @@ const lossTone = computed(() => {
 
 <template>
   <button type="button" class="cf-probe" :class="table ? 'cf-table-probe' : 'cf-cell'" :data-tone="table ? undefined : summary.tone" :data-carrier-cell="carrierKey"
-    :aria-label="carrierLabel + ' · ' + live" :title="carrierLabel + ' · ' + live" @click="emit('open-ping', server)">
+    :aria-label="carrierLabel + ' · ' + reading" :title="carrierLabel + ' · ' + reading" @click="emit('open-ping', server)">
     <span v-if="table" class="flex items-center justify-between gap-1">
-      <strong>{{ pingLabel(summary.livePing.state === 'timeout' ? summary.livePing : summary.headline, t('timeout')) }}</strong>
+      <strong>{{ tablePing }}</strong>
       <span class="cf-status" :data-tone="lossTone">{{ lossLabel(summary.loss) }}</span>
     </span>
     <template v-else>

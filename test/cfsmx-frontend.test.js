@@ -25,7 +25,9 @@ test('旧偏好逐键迁移，保留布局、列宽、币种、侧栏与会话�
   const keys = Object.values(STORAGE).filter(key => key.startsWith('cfsmx_'))
   keys.push(STORAGE.VIEW_PREFIX + ':dashboard', 'cfsmx_chunk_reload_at')
   assert.equal(STORAGE.VIEW_PREFIX, 'cfsmx:view:v2')
-  assert.ok(keys.length >= 18)
+  assert.ok(keys.length >= 17)
+  assert.ok(keys.includes(STORAGE.CLIENT_COL_WIDTHS))
+  assert.ok(!keys.some(key => /detail_mode|row_density/.test(key)))
   for (const key of keys) {
     const old = key.replace('cfsmx', 'cfsm')
     values.set(old, '0')
