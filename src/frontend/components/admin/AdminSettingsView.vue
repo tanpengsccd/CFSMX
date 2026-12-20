@@ -931,16 +931,17 @@ onMounted(() => {
         </template>
 
         <template v-else-if="activeSettingsSection === 'cloudflare'">
-          <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsCloudflare') }}</h1>
+          <div>
+            <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsCloudflare') }}</h1>
+            <p class="mt-1 text-xs text-muted-foreground">{{ t('cfSectionSubtitle') }}</p>
+          </div>
           <CollapsibleSection id="cf_token_template" default-open icon="tabler:key" :title="t('cfUnifiedCredTitle')" :subtitle="t('cfStepOne')"
             :badge="report ? matrix.matrix.filter(item => item.ok).length + '/6' : t(hasCfToken ? 'status_unchecked' : 'apiMissing')"
             :tone="matrix.matrix.every(item => item.ok) ? 'on' : 'warning'">
-            <div data-setting-id="cf_wizard" class="space-y-3">
-              <button type="button" class="action" :aria-expanded="wizard !== null" @click="wizard === null ? openWizard() : wizard = null">
-                {{ t('cfCreateTokenBtn') }}
-              </button>
-              <TokenWizard v-if="wizard !== null" :account-id="form.cloudflare_account_id" :report="report" :target="wizard" @close="wizard = null" />
-            </div>
+            <p class="flex items-start gap-2 rounded-lg bg-accent p-3 leading-5 text-accent-foreground">
+              <Icon icon="tabler:info-circle" class="mt-0.5 shrink-0" width="16" />{{ t('cfPurpose') }}
+            </p>
+            <TokenWizard :report="report" :target="wizard" @open="wizard = ''" @close="wizard = null" />
             <div v-if="legacy" class="notice space-y-2">
               <p>{{ t('legacyHint') }}</p>
               <label v-if="hasCfToken" class="flex items-center gap-2"><input type="checkbox" v-model="cleanup">{{ t('cleanup') }}</label>
@@ -953,7 +954,7 @@ onMounted(() => {
             <div>
               <label for="cf-token" class="mb-1.5 block font-medium text-foreground">Cloudflare API Token <FieldHelpTip :text="t('helpToken')" /></label>
               <div class="relative">
-                <input id="cf-token" data-setting-id="cloudflare_token" v-model.trim="form.cloudflare_token" maxlength="256" :type="secretVisible.cfToken ? 'text' : 'password'" autocomplete="off" placeholder="demo_token_placeholder" class="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-12 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
+                <input id="cf-token" data-setting-id="cloudflare_token" v-model.trim="form.cloudflare_token" maxlength="256" :type="secretVisible.cfToken ? 'text' : 'password'" autocomplete="off" :placeholder="t('cfPasteToken')" class="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-12 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
                 <button type="button" :aria-label="t('showSecret')" class="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground" @click="secretVisible.cfToken = !secretVisible.cfToken">
                   <Icon :icon="secretVisible.cfToken ? 'tabler:eye-off' : 'tabler:eye'" width="15" height="15" />
                 </button>
@@ -1135,12 +1136,12 @@ onMounted(() => {
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label class="mb-1 block font-medium text-foreground">{{ t('secTurnstileSiteKey') }} <FieldHelpTip :text="t('helpSiteKey')" /></label>
-                <input data-setting-id="turnstile_site_key" v-model.trim="form.turnstile_site_key" @focus="manualKeys = true" type="text" autocomplete="off" placeholder="demo_token_placeholder" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
+                <input data-setting-id="turnstile_site_key" v-model.trim="form.turnstile_site_key" @focus="manualKeys = true" type="text" autocomplete="off" :placeholder="t('cfPasteSiteKey')" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
               </div>
               <div>
                 <label class="mb-1 block font-medium text-foreground">{{ t('secTurnstileSecretKey') }} <FieldHelpTip :text="t('helpSecretKey')" /></label>
                 <div class="relative">
-                  <input data-setting-id="turnstile_secret_key" v-model.trim="form.turnstile_secret_key" @focus="manualKeys = true" :type="secretVisible.turnstileSecret ? 'text' : 'password'" autocomplete="off" placeholder="demo_token_placeholder" class="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-12 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
+                  <input data-setting-id="turnstile_secret_key" v-model.trim="form.turnstile_secret_key" @focus="manualKeys = true" :type="secretVisible.turnstileSecret ? 'text' : 'password'" autocomplete="off" :placeholder="t('cfPasteSecretKey')" class="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-12 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
                   <button type="button" :aria-label="t('showSecret')" class="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground" @click="secretVisible.turnstileSecret = !secretVisible.turnstileSecret">
                     <Icon :icon="secretVisible.turnstileSecret ? 'tabler:eye-off' : 'tabler:eye'" width="15" height="15" />
                   </button>
@@ -1271,7 +1272,10 @@ onMounted(() => {
 .settings-page { --input: oklch(0.59 0.015 265); }
 .dark .settings-page { --input: oklch(0.56 0.016 265); }
 .settings-page input[type="checkbox"] { @apply size-4 shrink-0 cursor-pointer accent-emerald-700 dark:accent-emerald-400; }
-.settings-page :is(button,a):active { transform: scale(.98); }
+@media (prefers-reduced-motion: no-preference) {
+  .settings-page :is(.action, button[role="radio"]) { transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 120ms ease; }
+  .settings-page :is(.action, button[role="radio"]):active { transform: scale(0.97); }
+}
 .settings-page :is(button,a,input,textarea,select):focus-visible, .setting-highlight {
   outline: 2px solid var(--ring);
   outline-offset: 2px;

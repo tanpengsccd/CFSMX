@@ -575,11 +575,11 @@ export default {
 
   // Cloudflare Simplified Unified Token & Quota
   cfSectionTitle: 'Cloudflare & DDNS',
-  cfSectionSubtitle: 'Manage unified Cloudflare API credentials, free-tier quotas, global DDNS auto-updates, and Turnstile bot protection',
+  cfSectionSubtitle: "Manage credentials and the default zone, then check access for each Cloudflare feature.",
   cfMasterRunning: 'Active',
   cfMasterStopped: 'Off',
   cfUnifiedCredTitle: 'Cloudflare API credentials & zones',
-  cfCreateTokenBtn: 'Create CFSMX Token in 1 Click',
+  cfCreateTokenBtn: "Customize a CFSMX token",
   cfCreateTokenPermsHint: 'Auto-named CFSMX · Pre-selected: Zone:Read · DNS:Edit · Account Analytics:Read · Turnstile:Edit',
   cfVerifyQuotaTitle: 'Connectivity Test & Today/Yesterday Quotas',
   cfLinkedCredBadge: 'Linked to Unified Credentials',

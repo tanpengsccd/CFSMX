@@ -52,6 +52,7 @@ add('settings', 'cloudflare', [
   ['cloudflare_account_id', 'Cloudflare Account ID', '账户 账号'],
   ['cloudflare_token', 'Cloudflare API Token', '主令牌 凭据'],
   ['cf_dns_zone_id', 'cfDdnsZoneIdLabel', '区域 默认 zone'],
+  ['cf_wizard', 'cfCreateTokenBtn', 'token template 预填 生成 权限 向导'],
   ['cf_token_check', 'resolve_check', '权限体检 permission check tokens'],
   ['cf_quota_test', 'cfVerifyQuotaTitle', 'd1 workers durable objects quota 免费额度 配额 用量 测试 连接 dns test'],
   ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关'],

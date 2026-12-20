@@ -575,11 +575,11 @@ export default {
 
   // Cloudflare Simplified Unified Token & Quota
   cfSectionTitle: 'Cloudflare 与 DDNS',
-  cfSectionSubtitle: '统一配置 Cloudflare API 凭据，管理配额查询、全局 DDNS 自动更新与 Turnstile 人机验证',
+  cfSectionSubtitle: "统一管理主凭据与默认区域，检查每项功能所需的 Cloudflare 权限。",
   cfMasterRunning: '运行中',
   cfMasterStopped: '未启用',
   cfUnifiedCredTitle: 'Cloudflare API 凭据与区域',
-  cfCreateTokenBtn: '一键创建 CFSMX 专用 Token',
+  cfCreateTokenBtn: "自定义生成 CFSMX 专用 Token",
   cfCreateTokenPermsHint: '自动命名 CFSMX · 自动勾选权限：Zone:Read · DNS:Edit · Account Analytics:Read · Turnstile:Edit',
   cfVerifyQuotaTitle: '连接检测与今日/昨日配额',
   cfLinkedCredBadge: '已关联上方统一凭据',

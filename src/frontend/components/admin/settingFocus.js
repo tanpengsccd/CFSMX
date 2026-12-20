@@ -28,8 +28,13 @@ export function useSettingFocus(loading) {
     const focus = el.matches(field) ? el : el.querySelector(field) || el.querySelector('button:not(:disabled)') || el
     const guard = el.closest?.('fieldset:disabled')?.parentElement.querySelector('[data-lock-trigger]')
     const locked = el.closest?.('[data-locked="true"]')
-    const anchor = locked?.querySelector('.section-trigger') || guard || (el.matches('section') ? el.querySelector('button') : focus)
+    const anchor = locked?.querySelector('.section-trigger') || guard || el.querySelector?.('[data-focus-anchor]') || (el.matches('section') ? el.querySelector('button') : focus)
     if (!anchor?.isConnected) return
+    // 等父层高度展开后再计算定位，避免滚动到零高网格中的旧坐标。
+    const animations = [...(document.querySelectorAll?.('.cf-collapse-grid[data-open="true"]') || [])]
+      .filter(grid => grid.contains(anchor)).flatMap(grid => grid.getAnimations?.() || [])
+    if (animations.length) await Promise.allSettled(animations.map(animation => animation.finished))
+    if (!anchor.isConnected || pending.value) return
     anchor.focus({ preventScroll: true })
     anchor.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
     highlightSetting(locked?.dataset.settingId || target.id)

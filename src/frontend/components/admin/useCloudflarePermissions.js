@@ -41,6 +41,10 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
       const res = await adminPost(payload, apiIndex, { timeoutMs: 60000 })
       if (current !== version) return
       report.value = res.data?.success ? res.data : null
+      // 后端体检沿用旧权限标识，模板和权限表统一使用控制台短键。
+      if (report.value?.missingKeys) {
+        report.value.missingKeys = report.value.missingKeys.map(key => key === 'challenge_widgets:edit' ? 'turnstile:edit' : key)
+      }
       if (!report.value) failure.value = res.data?.message || res.message || t('checkFailed')
     } catch {
       if (current === version) {

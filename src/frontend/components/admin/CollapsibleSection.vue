@@ -23,13 +23,11 @@ const props = defineProps({
 const emit = defineEmits(['update:open'])
 const local = ref(props.defaultOpen)
 const expanded = computed(() => !props.locked && (props.open ?? local.value))
-const animate = ref(false)
-function setOpen(value, pointer = false) {
+function setOpen(value) {
   if (value && props.locked) {
     showAdminToast(props.lockReason, 'error')
     return
   }
-  animate.value = pointer
   local.value = value
   emit('update:open', value)
 }
@@ -38,12 +36,12 @@ defineExpose({ expand: () => setOpen(true) })
 
 <template>
   <section :data-setting-id="id" class="setting-section min-w-0 scroll-my-24 rounded-xl border border-border bg-card text-xs text-foreground"
-    :data-locked="locked || undefined" :class="{ 'with-motion': animate }" @reveal-setting="setOpen(true)" @invalid.capture="setOpen(true)">
+    :data-locked="locked || undefined" @reveal-setting="setOpen(true)" @invalid.capture="setOpen(true)">
     <div class="flex flex-wrap items-center">
       <h2 class="min-w-0 flex-1 basis-96">
         <button type="button" :aria-disabled="locked" :class="{ 'cursor-not-allowed': locked }" :aria-expanded="expanded" :aria-controls="'body-' + id"
           class="section-trigger flex w-full items-center gap-3 rounded-xl p-4 text-left sm:px-5"
-          @click="setOpen(!expanded, $event.detail > 0)">
+          @click="setOpen(!expanded)">
           <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <Icon :icon="icon" width="18" />
           </span>
@@ -58,7 +56,7 @@ defineExpose({ expand: () => setOpen(true) })
             <DependencyChips v-if="depChips?.length" class="basis-full" :items="depChips" />
             <span v-if="locked" class="basis-full font-medium text-amber-900 dark:text-amber-200">{{ lockReason }}</span>
           </span>
-          <Icon :icon="locked ? 'tabler:lock' : 'tabler:chevron-down'" width="17" class="chevron shrink-0 text-muted-foreground" :class="{ 'rotate-180': expanded }" />
+          <Icon :icon="locked ? 'tabler:lock' : 'tabler:chevron-down'" width="17" class="cf-chevron shrink-0 text-muted-foreground" :class="{ 'rotate-180': expanded }" />
         </button>
       </h2>
       <div v-if="locked && (lockActionLabel || $slots.unlock)" class="flex max-w-full flex-wrap gap-2 px-4 pb-3 sm:py-3">
@@ -66,11 +64,13 @@ defineExpose({ expand: () => setOpen(true) })
         <slot name="unlock" />
       </div>
     </div>
-    <Transition name="disclose">
-      <div v-show="expanded" :id="'body-' + id" :inert="!expanded" class="space-y-4 border-t border-border p-4 sm:p-5">
-        <slot />
+    <div :id="'body-' + id" class="cf-collapse-grid" :data-open="expanded" :inert="!expanded">
+      <div class="cf-collapse-inner">
+        <div class="space-y-4 border-t border-border p-4 sm:p-5">
+          <slot />
+        </div>
       </div>
-    </Transition>
+    </div>
   </section>
 </template>
 
@@ -79,12 +79,5 @@ defineExpose({ expand: () => setOpen(true) })
 @media (hover: hover) and (pointer: fine) {
   .section-trigger:hover { background: var(--muted); }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .section-trigger { transition: transform 120ms cubic-bezier(.23,1,.32,1), background-color 120ms ease; }
-  .section-trigger:active:not(:focus-visible) { transform: scale(.99); }
-  .with-motion .chevron { transition: transform 180ms cubic-bezier(.23,1,.32,1); }
-  .with-motion > .disclose-enter-active { transition: opacity 180ms ease, transform 180ms cubic-bezier(.23,1,.32,1); }
-  .with-motion > .disclose-leave-active { transition: opacity 120ms ease, transform 120ms ease; }
-  .disclose-enter-from, .disclose-leave-to { transform: translateY(-4px); opacity: 0; }
-}
+.section-trigger { transition: background-color 120ms ease; }
 </style>

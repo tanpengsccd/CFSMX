@@ -14,9 +14,9 @@ const gates = (data, overrides = {}) => permissionMatrix(data, { ...options, ...
 
 test('按功能创建模板固定 Zone Read，叠加权限去重并限制账号范围', () => {
   const template = params => {
-    const url = new URL(buildCloudflareTokenTemplateUrl(params))
+    const url = new URL(buildCloudflareTokenTemplateUrl({ ...params, tokenType: 'user' }))
     assert.equal(url.searchParams.get('zoneId'), 'all')
-    assert.equal(url.searchParams.get('accountId'), params.accountId === options.accountId ? options.accountId : '*')
+    assert.equal(url.searchParams.get('accountId'), '*')
     return JSON.parse(url.searchParams.get('permissionGroupKeys')).map(({ key, type }) => key + ':' + type)
   }
   assert.deepEqual(template({}), Object.values(permissions))
@@ -48,10 +48,10 @@ test('每项权限单独控制折叠头，未检测默认锁门，已有密钥�
   }
 })
 
-test('缺权补齐仅加目标功能及现有能力，阻断、无效 Zone 和错误不当作缺权', () => {
+test('缺权补齐预选目标功能、所有已通和缺失能力，阻断、无效 Zone 和错误不当作缺权', () => {
   const data = report(['turnstile','waf','workers_routes'])
   data.capabilities.analytics.status = 'error'
-  assert.deepEqual(upgradeFeatures(data, 'turnstile'), ['zones','dns','turnstile'])
+  assert.deepEqual(upgradeFeatures(data, 'turnstile'), ['zones','dns','turnstile','waf','workers_routes'])
   assert.deepEqual(upgradeFeatures(data), ['zones','dns','turnstile','waf','workers_routes'])
   data.capabilities.zones.status = 'invalid_zone'
   data.capabilities.dns.status = 'blocked_by_zone'

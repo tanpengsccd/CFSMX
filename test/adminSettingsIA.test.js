@@ -99,7 +99,9 @@ test('折叠区默认关闭，可指定默认或受控展开，保留可定位 D
     assert.ok(html.includes('aria-expanded="' + open + '"'))
     assert.match(html, /aria-controls="body-demo"/)
     assert.match(html, /id="body-demo"/)
-    assert.equal(html.includes('display:none'), !open)
+    assert.ok(html.includes('data-open="' + open + '"'))
+    assert.equal(html.includes(' inert'), !open)
+    assert.match(html, /cf-collapse-grid.*cf-collapse-inner/s)
     assert.match(html, /<input/)
   }
 })
@@ -251,4 +253,18 @@ test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列'
     for (const key in ch.config) assert.ok(html.includes(ch.id + '-' + key + '-label'))
   }
   assert.doesNotMatch(component('NotificationChannelFields'), /grid-cols-[2-9]/)
+})
+
+test('内嵌向导只有一个外链，缺权自动选择对应三栏清单并支持减弱动效', async () => {
+  const html = await render('TokenWizard', { target: 'turnstile', report: { missingKeys: ['dns:edit'] } })
+  assert.equal(html.match(/<a /g).length, 1)
+  assert.equal(html.match(/<td /g).length, 9)
+  assert.match(html, /Account<\/td>.*Turnstile<\/td>.*Edit<\/td>/s)
+  assert.match(html, /role="radiogroup"/)
+  assert.match(html, /aria-expanded="true"/)
+  assert.match(html, /cf-collapse-grid.*cf-collapse-inner/s)
+  const css = read('styles/main.css')
+  assert.match(css, /grid-template-rows 240ms cubic-bezier\(0.23, 1, 0.32, 1\)/)
+  assert.match(css, /prefers-reduced-motion: reduce[^}]*cf-chevron[^}]*transition: none/)
+  assert.doesNotMatch(component('CollapsibleSection'), /scale\(/)
 })

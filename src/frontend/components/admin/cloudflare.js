@@ -3,9 +3,17 @@ export const permissions = {
   zones: 'zone:read',
   analytics: 'account_analytics:read',
   dns: 'dns:edit',
-  turnstile: 'challenge_widgets:edit',
+  turnstile: 'turnstile:edit',
   waf: 'zone_waf:edit',
   workers_routes: 'workers_routes:edit'
+}
+export const consoleGroups = {
+  zones: ['Zone', 'Zone', 'Read'],
+  analytics: ['Account', 'Account Analytics', 'Read'],
+  dns: ['Zone', 'DNS', 'Edit'],
+  turnstile: ['Account', 'Turnstile', 'Edit'],
+  waf: ['Zone', 'Zone WAF', 'Edit'],
+  workers_routes: ['Zone', 'Workers Routes', 'Edit']
 }
 export const features = Object.keys(permissions)
 export const requirements = {
@@ -30,7 +38,7 @@ export function templateKeys({ features: selected, permissions: extra } = {}) {
 export function upgradeFeatures(report, target) {
   const requested = requirements[target] || []
   return features.filter(key => key === 'zones' || requested.includes(key) ||
-    report?.capabilities?.[key]?.status === 'ok' || (!target && report?.missingKeys?.includes(permissions[key])))
+    report?.capabilities?.[key]?.status === 'ok' || report?.missingKeys?.includes(permissions[key]) || report?.capabilities?.[key]?.status === 'denied')
 }
 
 export function permissionMatrix(report, { token, accountId, host, keys, manual }, t) {

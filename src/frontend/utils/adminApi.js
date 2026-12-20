@@ -188,28 +188,25 @@ export const ddnsFlagsToRecordTypes = ({ a = true, aaaa = true } = {}) => {
   return ''
 }
 
-export const buildCloudflareTokenTemplateUrl = ({ accountId = '', name = 'CFSMX', features, permissions } = {}) => {
+const dashboard = 'https://dash.cloudflare.com'
+export const buildCloudflareTokenTemplateUrl = ({ tokenType = 'account', name = 'CFSMX', features, permissions } = {}) => {
   const groups = templateKeys({ features, permissions }).map(value => {
     const [key, type] = value.split(':')
     return { key, type }
   })
-  const cleanAcct = String(accountId || '').trim()
-  const acctParam = /^[a-f0-9]{32}$/i.test(cleanAcct) ? cleanAcct : '*'
-  const params = new URLSearchParams({
-    permissionGroupKeys: JSON.stringify(groups),
-    accountId: acctParam,
-    zoneId: 'all',
-    name: String(name || 'CFSMX')
-  })
-  return `https://dash.cloudflare.com/profile/api-tokens?${params.toString()}`
+  const query = 'permissionGroupKeys=' + encodeURIComponent(JSON.stringify(groups))
+  const label = '&name=' + encodeURIComponent(name || 'CFSMX')
+  return tokenType === 'user'
+    ? `${dashboard}/profile/api-tokens?${query}&accountId=%2A&zoneId=all${label}`
+    : `${dashboard}/?to=/:account/api-tokens&${query}${label}`
 }
 
 export const buildCloudflareTurnstileDashboardUrl = (accountId = '') => {
   const cleanAcct = String(accountId || '').trim()
   if (/^[a-f0-9]{32}$/i.test(cleanAcct)) {
-    return `https://dash.cloudflare.com/${cleanAcct}/turnstile`
+    return `${dashboard}/${cleanAcct}/turnstile`
   }
-  return 'https://dash.cloudflare.com/?to=/:account/turnstile'
+  return dashboard + '/?to=/:account/turnstile'
 }
 
 const VALID_ADMIN_TABS = new Set(Object.keys(adminTabs))
