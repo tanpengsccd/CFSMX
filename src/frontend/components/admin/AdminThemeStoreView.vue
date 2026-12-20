@@ -193,9 +193,9 @@ onMounted(load)
           :class="currentAdminTheme === 'builtin' ? 'border-emerald-500 bg-accent/40' : 'border-border bg-muted/20'"
         >
           <div>
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-foreground">{{ t('themeAdminBuiltin') }}</span>
-              <span v-if="currentAdminTheme === 'builtin'" class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">{{ t('themeActiveBadge') }}</span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="min-w-0 font-bold text-foreground">{{ t('themeAdminBuiltin') }}</span>
+              <span v-if="currentAdminTheme === 'builtin'" class="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">{{ t('themeActiveBadge') }}</span>
             </div>
             <p class="mt-1 text-muted-foreground">Emerald Light</p>
           </div>
@@ -214,9 +214,9 @@ onMounted(load)
           :class="currentAdminTheme === 'follow' ? 'border-emerald-500 bg-accent/40' : 'border-border bg-muted/20'"
         >
           <div>
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-foreground">{{ t('themeAdminFollow') }}</span>
-              <span v-if="currentAdminTheme === 'follow'" class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">{{ t('themeActiveBadge') }}</span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="min-w-0 font-bold text-foreground">{{ t('themeAdminFollow') }}</span>
+              <span v-if="currentAdminTheme === 'follow'" class="shrink-0 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">{{ t('themeActiveBadge') }}</span>
             </div>
             <p class="mt-1 text-muted-foreground">{{ t('themeAdminFollowHint') }}</p>
           </div>

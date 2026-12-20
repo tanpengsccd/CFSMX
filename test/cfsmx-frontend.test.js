@@ -213,3 +213,12 @@ test('备份导入按风险确认，取消、切站和未知格式均不写入',
     [{ action: 'import_servers', servers: [{ id: 'demo' }], settings: null }, 1]
   ])
 })
+
+test('主题商店使用中徽标在 320px 窄屏保持单行不折断', () => {
+  const badges = [...themeSource.matchAll(/<span[^>]*>\s*\{\{\s*t\('themeActiveBadge'\)\s*\}\}\s*<\/span>/g)]
+  assert.equal(badges.length, 2)
+  for (const [tag] of badges) {
+    assert.match(tag, /\bshrink-0\b/)
+    assert.match(tag, /\bwhitespace-nowrap\b/)
+  }
+})
