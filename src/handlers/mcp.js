@@ -447,13 +447,16 @@ export const MCP_TOOLS = [
   {
     name: 'cfsmx_send_test_notification',
     title: 'Send Test Notification',
-    description: 'Send a test alert notification via the configured Telegram, SMTP, or Webhook channel.',
+    description: 'Send a test alert notification via a single channel (channel / channel_id) or concurrently to all enabled channels.',
     requiresFullScope: true,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     inputSchema: {
       type: 'object',
       properties: {
-        overrides: { type: 'object', additionalProperties: true, description: 'Optional temporary channel parameter overrides' }
+        channel_id: { type: 'string', description: 'Optional saved channel ID to test individually' },
+        channel: { type: 'object', additionalProperties: true, description: 'Optional draft channel object ({ id?, type, name?, config }) to test individually' },
+        notification_channels: { type: 'array', description: 'Optional draft channels array to test all enabled channels concurrently' },
+        overrides: { type: 'object', additionalProperties: true, description: 'Optional temporary channel parameter overrides (supports draft & legacy fields)' }
       }
     }
   },
@@ -721,7 +724,12 @@ async function executeMcpTool(name, args = {}, { env, ctx, principal, request })
     case 'cfsmx_update_settings':
       return await patchSettingsForHarness(env, ctx, principal, args.settings || args, request);
     case 'cfsmx_send_test_notification':
-      return await sendTestNotificationForHarness(env, principal, args.overrides || {});
+      return await sendTestNotificationForHarness(env, principal, {
+        ...(args.overrides && typeof args.overrides === 'object' && !Array.isArray(args.overrides) ? args.overrides : {}),
+        ...(args.channel_id !== undefined ? { channel_id: args.channel_id } : {}),
+        ...(args.channel !== undefined ? { channel: args.channel } : {}),
+        ...(args.notification_channels !== undefined ? { notification_channels: args.notification_channels } : {})
+      });
     case 'cfsmx_get_cloudflare_usage':
       return await getCloudflareUsageForHarness(env, principal);
     case 'cfsmx_list_themes':

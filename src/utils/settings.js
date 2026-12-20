@@ -1,5 +1,6 @@
 import { normalizeSecuritySettings, SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
 import { REPORT_DEFAULTS, normalizeReportSettings } from '../shared/agentReport.js';
+import { normalizeStoredNotificationChannelsValue } from '../shared/notificationChannels.js';
 export {
   LEGACY_BUILTIN_EMERALD_OWNER,
   LEGACY_BUILTIN_EMERALD_REPO,
@@ -27,7 +28,7 @@ export const ADMIN_THEME_FOLLOW = 'follow';
 
 export const REPORT_FIELDS = Object.freeze(Object.keys(REPORT_DEFAULTS));
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', ...REPORT_FIELDS, ...SECURITY_FIELDS];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', ...REPORT_FIELDS, ...SECURITY_FIELDS];
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -39,6 +40,7 @@ export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_e
 // - csp_static/csp_api：CSP 白名单按域名配置，跨站点覆盖会拦掉本站静态资源与接口
 // - servers_optimized：历史分区迁移完成标记，跨库覆盖会让目标库重排 history_partition_id
 // - cloudflare_token/cf_dns_token/cf_waf_token：高权限 Cloudflare API 令牌不随便携 JSON 导出（D1 原生备份仍保留），避免密钥随迁移文件泄露；cloudflare_account_id 非密钥仍随迁移保留
+// - notification_channels：多渠道通知列表包含各渠道密钥与 Webhook Token，禁止随便携 JSON 导出泄露
 export const SETTINGS_EXCLUDED_FIELDS = [
   'username',
   'password',
@@ -52,6 +54,7 @@ export const SETTINGS_EXCLUDED_FIELDS = [
   'cloudflare_token',
   'cf_dns_token',
   'cf_waf_token',
+  'notification_channels',
   'resource_alert_rules',
   'csp_static',
   'csp_api',
@@ -163,6 +166,7 @@ const defaults = {
   tg_notify: '0',
   tg_bot_token: '',
   tg_chat_id: '',
+  notification_channels: '',
   notification_timezone: DEFAULT_NOTIFICATION_TIMEZONE,
   notification_language: DEFAULT_NOTIFICATION_LANGUAGE,
   expire_notification_time: DEFAULT_EXPIRE_NOTIFICATION_TIME,
@@ -777,7 +781,7 @@ export function isWssReportEnabled(settings = {}, now = Date.now()) {
 // 这些字段是在旧版「逐 key 存 settings」方案废弃之后才加入的，库里不可能存在对应的旧行，
 // 因此缺失时直接回退默认值即可。把它们排除在 hasMissingFields 之外，避免老部署每次
 // 刷新设置缓存都多做一次 SELECT * FROM settings 的兼容查询。
-const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password', ...REPORT_FIELDS, ...SECURITY_FIELDS]);
+const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password', 'notification_channels', ...REPORT_FIELDS, ...SECURITY_FIELDS]);
 
 function normalizeStoredReportFields(target) {
   for (const key of ['agent_report_host', 'agent_report_path']) {
@@ -906,6 +910,7 @@ async function fetchSiteSettingsFromDb(db, { skipJwtPersist = false } = {}) {
     result.notification_webhook_headers = normalizeNotificationWebhookHeaders(result.notification_webhook_headers);
     result.notification_webhook_body = normalizeNotificationWebhookBody(result.notification_webhook_body);
     result.notification_template = normalizeNotificationTemplate(result.notification_template);
+    result.notification_channels = normalizeStoredNotificationChannelsValue(result.notification_channels);
     result.notification_timezone = normalizeNotificationTimezone(result.notification_timezone);
     result.notification_language = normalizeNotificationLanguage(result.notification_language);
     result.expire_notification_time = normalizeExpireNotificationTime(result.expire_notification_time);
@@ -1144,6 +1149,7 @@ export async function saveSiteOptions(db, updates) {
   siteOptions.notification_webhook_headers = normalizeNotificationWebhookHeaders(siteOptions.notification_webhook_headers);
   siteOptions.notification_webhook_body = normalizeNotificationWebhookBody(siteOptions.notification_webhook_body);
   siteOptions.notification_template = normalizeNotificationTemplate(siteOptions.notification_template);
+  siteOptions.notification_channels = normalizeStoredNotificationChannelsValue(siteOptions.notification_channels);
   siteOptions.notification_timezone = normalizeNotificationTimezone(siteOptions.notification_timezone);
   siteOptions.notification_language = normalizeNotificationLanguage(siteOptions.notification_language);
   siteOptions.expire_notification_time = normalizeExpireNotificationTime(siteOptions.expire_notification_time);

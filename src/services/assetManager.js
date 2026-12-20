@@ -81,8 +81,8 @@ import {
 } from '../utils/agentConfig.js';
 import { scheduleAgentConfigChanged, scheduleAgentReportModeChanged } from '../utils/agentConfigNotify.js';
 import { normalizeBillingCycle } from '../utils/serverBilling.js';
-import { clearResourceAlertState, isSmtpNotificationTarget, sendNotification } from './notification.js';
-import { getNotificationMessages } from './notificationMessages.js';
+import { clearResourceAlertState, executeTestNotification, hasNotificationTarget, isSmtpNotificationTarget, resolveNotificationChannels } from './notification.js';
+import { maskNotificationChannels, prepareNotificationChannelsForSave } from '../shared/notificationChannels.js';
 import { hashPassword } from '../utils/common.js';
 import { HISTORY_ALL_QUERY_COLUMNS } from '../utils/historyFields.js';
 import { handleTheme } from '../handlers/theme.js';
@@ -1636,8 +1636,10 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
   const full = await loadSettings(env.DB);
   const { password, jwt_secret, ...rest } = full || {};
 
+  const resolvedChannels = resolveNotificationChannels(full);
   const settings = {
     ...rest,
+    notification_channels: wantSecrets ? resolvedChannels : maskNotificationChannels(resolvedChannels),
     password_configured: Boolean(String(password || '').trim())
   };
 
@@ -1730,6 +1732,13 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     }
   }
 
+  const preparedChannels = prepareNotificationChannelsForSave(patch.notification_channels, sys, {
+    validateEnabledOnly: true
+  });
+  if (!preparedChannels.ok) {
+    throw new ServiceError('invalid_notification_channels', preparedChannels.error, 400);
+  }
+
   const hasResourceAlertRulesInput = patch.resource_alert_rules !== undefined;
   const tgNotify = patch.tg_notify !== undefined ? normalizeTgNotify(patch.tg_notify) : normalizeTgNotify(sys.tg_notify);
   const expireReminder = patch.expire_reminder !== undefined
@@ -1741,20 +1750,29 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
   const resourceAlertEnabled = normalizedResourceAlertRules.length > 0;
 
   if (tgNotify !== '0' || expireReminder !== '0' || resourceAlertEnabled) {
-    const webhookEnabled = patch.notification_webhook_enabled !== undefined
-      ? normalizeBooleanSetting(patch.notification_webhook_enabled) === 'true'
-      : normalizeBooleanSetting(sys.notification_webhook_enabled) === 'true';
-    const effectiveWebhookUrl = patch.notification_webhook_url !== undefined
-      ? patch.notification_webhook_url
-      : sys.notification_webhook_url;
-    const effectiveTgBotToken = patch.tg_bot_token !== undefined ? patch.tg_bot_token : sys.tg_bot_token;
-
-    if (webhookEnabled) {
-      if (!effectiveWebhookUrl || !String(effectiveWebhookUrl).trim()) {
-        throw new ServiceError('webhook_url_required', 'notification_webhook_url is required when webhook alerts are enabled', 400);
+    const effectiveChannelsRaw = preparedChannels.provided
+      ? preparedChannels.storageValue
+      : (sys.notification_channels || '');
+    if (effectiveChannelsRaw) {
+      if (!hasNotificationTarget({ ...sys, notification_channels: effectiveChannelsRaw })) {
+        throw new ServiceError('notification_channel_required', 'At least one enabled and valid notification channel is required when alerts are enabled', 400);
       }
-    } else if (!isSmtpNotificationTarget(effectiveTgBotToken) && (!effectiveTgBotToken || !String(effectiveTgBotToken).trim())) {
-      throw new ServiceError('tg_bot_token_required', 'tg_bot_token (or smtp:// target) is required when alerts are enabled', 400);
+    } else {
+      const webhookEnabled = patch.notification_webhook_enabled !== undefined
+        ? normalizeBooleanSetting(patch.notification_webhook_enabled) === 'true'
+        : normalizeBooleanSetting(sys.notification_webhook_enabled) === 'true';
+      const effectiveWebhookUrl = patch.notification_webhook_url !== undefined
+        ? patch.notification_webhook_url
+        : sys.notification_webhook_url;
+      const effectiveTgBotToken = patch.tg_bot_token !== undefined ? patch.tg_bot_token : sys.tg_bot_token;
+
+      if (webhookEnabled) {
+        if (!effectiveWebhookUrl || !String(effectiveWebhookUrl).trim()) {
+          throw new ServiceError('webhook_url_required', 'notification_webhook_url is required when webhook alerts are enabled', 400);
+        }
+      } else if (!isSmtpNotificationTarget(effectiveTgBotToken) && (!effectiveTgBotToken || !String(effectiveTgBotToken).trim())) {
+        throw new ServiceError('tg_bot_token_required', 'tg_bot_token (or smtp:// target) is required when alerts are enabled', 400);
+      }
     }
   }
 
@@ -1867,6 +1885,8 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
       siteUpdates.cf_dns_zone_id = normalizedCfDnsZoneId;
     } else if (field === 'wss_report_hours') {
       siteUpdates.wss_report_hours = normalizeWssReportHours(patch[field]);
+    } else if (field === 'notification_channels') {
+      siteUpdates.notification_channels = preparedChannels.storageValue;
     } else if (field === 'notification_timezone') {
       siteUpdates.notification_timezone = normalizeNotificationTimezone(patch[field]);
     } else if (field === 'notification_language') {
@@ -1943,50 +1963,31 @@ export async function sendTestNotificationForHarness(env, principal, overrides =
   await initDatabase(env.DB);
   const sys = await loadSiteSettings(env.DB);
 
-  const effective = {
-    tg_bot_token: overrides.tg_bot_token ?? sys.tg_bot_token ?? '',
-    tg_chat_id: overrides.tg_chat_id ?? sys.tg_chat_id ?? '',
-    notification_webhook_enabled: normalizeBooleanSetting(overrides.notification_webhook_enabled ?? sys.notification_webhook_enabled),
-    notification_webhook_url: overrides.notification_webhook_url ?? sys.notification_webhook_url ?? '',
-    notification_webhook_method: normalizeNotificationWebhookMethod(overrides.notification_webhook_method ?? sys.notification_webhook_method),
-    notification_webhook_format: normalizeNotificationWebhookFormat(overrides.notification_webhook_format ?? sys.notification_webhook_format),
-    notification_webhook_headers: normalizeNotificationWebhookHeaders(overrides.notification_webhook_headers ?? sys.notification_webhook_headers),
-    notification_webhook_body: normalizeNotificationWebhookBody(overrides.notification_webhook_body ?? sys.notification_webhook_body),
-    notification_template: normalizeNotificationTemplate(overrides.notification_template ?? sys.notification_template),
-    notification_timezone: normalizeNotificationTimezone(overrides.notification_timezone ?? sys.notification_timezone),
-    notification_language: normalizeNotificationLanguage(overrides.notification_language ?? sys.notification_language),
-    expire_notification_time: normalizeExpireNotificationTime(overrides.expire_notification_time ?? sys.expire_notification_time)
-  };
-
-  if (effective.notification_webhook_enabled === 'true') {
-    if (!String(effective.notification_webhook_url).trim()) {
-      throw new ServiceError('webhook_url_required', 'notification_webhook_url is not configured', 400);
-    }
-  } else if (!isSmtpNotificationTarget(effective.tg_bot_token) && !String(effective.tg_bot_token).trim()) {
-    throw new ServiceError('tg_bot_token_required', 'tg_bot_token or smtp:// target is not configured', 400);
-  }
-
-  const messages = getNotificationMessages({ notification_language: effective.notification_language });
-  const err = await sendNotification(effective, messages.testMessage, {
-    event: messages.events.test,
-    emoji: '✅',
-    clients: ['CFSMX'],
-    count: 1,
-    message: messages.testMessage
-  });
-
-  if (err) {
-    throw new ServiceError('notification_failed', `Test notification failed: ${err}`, 502);
+  const outcome = await executeTestNotification(sys, overrides);
+  if (outcome.status !== 200) {
+    throw new ServiceError(
+      outcome.code || 'invalid_notification_channel',
+      outcome.error || outcome.message || 'Invalid notification channel configuration',
+      outcome.status
+    );
   }
 
   await auditMutation(env.DB, principal, {
     action: 'notification.test',
     targetType: 'notification',
     targetId: 'global',
-    summary: 'Triggered test notification'
+    summary: `Triggered test notification (${outcome.succeeded}/${outcome.total} succeeded)`
   });
 
-  return { sent: true };
+  return {
+    sent: outcome.success,
+    success: outcome.success,
+    message: outcome.message,
+    total: outcome.total,
+    succeeded: outcome.succeeded,
+    failed: outcome.failed,
+    results: outcome.results
+  };
 }
 
 export async function getCloudflareUsageForHarness(env, principal, overrides = {}) {

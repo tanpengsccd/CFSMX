@@ -9,6 +9,7 @@ import {
   loadSiteSettings,
   normalizeExpireNotificationTime,
   normalizeBooleanSetting,
+  normalizeNotificationLanguage,
   normalizeNotificationTemplate,
   normalizeNotificationTimezone,
   normalizeNotificationWebhookBody,
@@ -17,6 +18,35 @@ import {
   normalizeNotificationWebhookMethod,
   debug
 } from '../utils/settings.js';
+import {
+  NOTIFICATION_CHANNEL_DEFAULT_NAMES,
+  NOTIFICATION_SECRET_MASK,
+  backfillSingleChannelSecrets,
+  buildGotifyEndpoint,
+  buildOneBotEndpoint,
+  buildServerChanUrl,
+  buildSmtpUri,
+  hasChannelPrimaryTarget,
+  hasNotificationTarget,
+  isSmtpNotificationTarget,
+  normalizeNotificationChannel,
+  normalizeSmtpAddress,
+  parseSmtpUri,
+  prepareNotificationChannelsForSave,
+  resolveNotificationChannels,
+  resolveServerChanTarget,
+  sanitizeServerChanErrorMessage,
+  validateNotificationChannel
+} from '../shared/notificationChannels.js';
+export {
+  buildServerChanUrl,
+  buildSmtpUri,
+  hasNotificationTarget,
+  isSmtpNotificationTarget,
+  parseSmtpUri,
+  resolveNotificationChannels,
+  resolveServerChanTarget
+};
 import {
   GB,
   getTrafficUsageBytes,
@@ -605,8 +635,8 @@ function parseWebhookHeaders(rawHeaders, context) {
   return headers;
 }
 
-function buildWebhookQueryParams(settings, context) {
-  const rawBody = normalizeNotificationWebhookBody(settings.notification_webhook_body);
+function buildWebhookQueryParams(webhookConfig, context) {
+  const rawBody = normalizeNotificationWebhookBody(webhookConfig.body);
   try {
     const body = renderTemplate(rawBody, context, { jsonString: true });
     const parsed = JSON.parse(body);
@@ -619,14 +649,14 @@ function buildWebhookQueryParams(settings, context) {
   return Array.from(params.entries());
 }
 
-function buildWebhookUrl(settings, context, method) {
-  const rawUrl = settings.notification_webhook_url;
+function buildWebhookUrl(webhookConfig, context, method) {
+  const rawUrl = webhookConfig.url;
   const renderedUrl = renderTemplate(String(rawUrl || '').trim(), context);
   if (!renderedUrl) throw new Error('missing webhook url');
 
   const url = new URL(renderedUrl);
   if (method === 'GET') {
-    for (const [key, value] of buildWebhookQueryParams(settings, context)) {
+    for (const [key, value] of buildWebhookQueryParams(webhookConfig, context)) {
       if (!key) continue;
       url.searchParams.set(key, value);
     }
@@ -634,8 +664,8 @@ function buildWebhookUrl(settings, context, method) {
   return url.toString();
 }
 
-function buildWebhookBody(settings, context, format) {
-  const rawBody = normalizeNotificationWebhookBody(settings.notification_webhook_body);
+function buildWebhookBody(webhookConfig, context, format) {
+  const rawBody = normalizeNotificationWebhookBody(webhookConfig.body);
   if (format === 'json') {
     const body = renderTemplate(rawBody, context, { jsonString: true });
     return JSON.stringify(JSON.parse(body));
@@ -656,12 +686,12 @@ function buildWebhookBody(settings, context, format) {
   return renderTemplate(rawBody, context);
 }
 
-async function sendCustomWebhookNotification(settings, context) {
-  const method = normalizeNotificationWebhookMethod(settings.notification_webhook_method);
-  const format = normalizeNotificationWebhookFormat(settings.notification_webhook_format);
-  const endpoint = buildWebhookUrl(settings, context, method);
-  const headers = parseWebhookHeaders(settings.notification_webhook_headers, context);
-  const options = { method, headers };
+async function sendWebhookChannel(config, context, options = {}) {
+  const method = normalizeNotificationWebhookMethod(config.method);
+  const format = normalizeNotificationWebhookFormat(config.format);
+  const endpoint = buildWebhookUrl(config, context, method);
+  const headers = parseWebhookHeaders(config.headers, context);
+  const fetchOptions = { method, headers };
 
   if (method !== 'GET') {
     const contentTypeHeader = Object.keys(headers).find(key => key.toLowerCase() === 'content-type');
@@ -670,160 +700,10 @@ async function sendCustomWebhookNotification(settings, context) {
         ? 'application/json'
         : (format === 'form' ? 'application/x-www-form-urlencoded' : 'text/plain; charset=utf-8');
     }
-    options.body = buildWebhookBody(settings, context, format);
+    fetchOptions.body = buildWebhookBody(config, context, format);
   }
 
-  await fetchWithRetry(endpoint, options);
-}
-
-const SERVERCHAN_MAX_KEY_PATTERN = /^scx-([1-9][0-9]{0,19})-(.+)$/;
-const SERVERCHAN_SC3_KEY_PATTERN = /^sctp(\d+)t/;
-const SERVERCHAN_DIRECT_TURBO_KEY_PATTERN = /^SCT[^\s/:]+$/;
-
-export function buildServerChanUrl(sendkey) {
-  const key = String(sendkey ?? '').trim();
-  if (!key) {
-    throw new Error('缺少 Server酱 SendKey');
-  }
-  if (key.startsWith('scx-')) {
-    const match = key.match(SERVERCHAN_MAX_KEY_PATTERN);
-    if (!match) {
-      throw new Error('无效的 Server酱 Max SendKey 格式');
-    }
-    return `https://${match[1]}.max.ft07.com/${key}.send`;
-  }
-  if (key.startsWith('sctp')) {
-    const match = key.match(SERVERCHAN_SC3_KEY_PATTERN);
-    if (!match) {
-      throw new Error('无效的 Server酱³ SendKey 格式');
-    }
-    return `https://${match[1]}.push.ft07.com/send/${key}.send`;
-  }
-  return `https://sctapi.ftqq.com/${key}.send`;
-}
-
-function resolveOfficialServerChanUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch (_) {
-    return null;
-  }
-  const hostname = parsed.hostname.toLowerCase();
-  if (hostname === 'sctapi.ftqq.com') {
-    const sendMatch = parsed.pathname.match(/^\/([^/]+)\.send$/);
-    if (sendMatch && (sendMatch[1].startsWith('scx-') || sendMatch[1].startsWith('sctp'))) {
-      const canonical = buildServerChanUrl(sendMatch[1]);
-      return parsed.search ? `${canonical}${parsed.search}` : canonical;
-    }
-    return rawUrl;
-  }
-  if (hostname === 'max.ft07.com' || hostname.endsWith('.max.ft07.com')) {
-    const sendMatch = parsed.pathname.match(/^\/([^/]+)\.send$/);
-    if (!sendMatch || !sendMatch[1].startsWith('scx-')) {
-      throw new Error('无效的 Server酱 Max 推送地址');
-    }
-    const canonical = buildServerChanUrl(sendMatch[1]);
-    if (new URL(canonical).hostname !== hostname) {
-      throw new Error('无效的 Server酱 Max 推送地址');
-    }
-    return parsed.search ? `${canonical}${parsed.search}` : canonical;
-  }
-  if (hostname === 'push.ft07.com' || hostname.endsWith('.push.ft07.com')) {
-    const sendMatch = parsed.pathname.match(/^\/send\/([^/]+)\.send$/);
-    if (!sendMatch || !sendMatch[1].startsWith('sctp')) {
-      throw new Error('无效的 Server酱³ 推送地址');
-    }
-    const canonical = buildServerChanUrl(sendMatch[1]);
-    if (new URL(canonical).hostname !== hostname) {
-      throw new Error('无效的 Server酱³ 推送地址');
-    }
-    return parsed.search ? `${canonical}${parsed.search}` : canonical;
-  }
-  return null;
-}
-
-function isServerChanNotificationTarget(rawToken) {
-  const trimmed = String(rawToken ?? '').trim();
-  if (!trimmed) return false;
-  if (
-    trimmed.startsWith('server:') ||
-    trimmed.startsWith('scx-') ||
-    trimmed.startsWith('sctp') ||
-    SERVERCHAN_DIRECT_TURBO_KEY_PATTERN.test(trimmed)
-  ) {
-    return true;
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const hostname = new URL(trimmed).hostname.toLowerCase();
-      return (
-        hostname === 'sctapi.ftqq.com' ||
-        hostname === 'max.ft07.com' ||
-        hostname.endsWith('.max.ft07.com') ||
-        hostname === 'push.ft07.com' ||
-        hostname.endsWith('.push.ft07.com')
-      );
-    } catch (_) {
-      return false;
-    }
-  }
-  return false;
-}
-
-export function resolveServerChanTarget(rawToken) {
-  const trimmed = String(rawToken ?? '').trim();
-  if (!trimmed) return null;
-
-  if (trimmed.startsWith('server:')) {
-    const target = trimmed.slice('server:'.length).trim();
-    if (!target) {
-      throw new Error('缺少 Server酱推送地址或 SendKey');
-    }
-    if (/^https?:\/\//i.test(target)) {
-      return resolveOfficialServerChanUrl(target) || target;
-    }
-    return buildServerChanUrl(target);
-  }
-
-  if (
-    trimmed.startsWith('scx-') ||
-    trimmed.startsWith('sctp') ||
-    SERVERCHAN_DIRECT_TURBO_KEY_PATTERN.test(trimmed)
-  ) {
-    return buildServerChanUrl(trimmed);
-  }
-
-  if (/^https?:\/\//i.test(trimmed)) {
-    return resolveOfficialServerChanUrl(trimmed);
-  }
-
-  return null;
-}
-
-function sanitizeServerChanErrorMessage(message, sensitiveValues = []) {
-  let text = String(message || '请求失败');
-  for (const secret of sensitiveValues) {
-    if (secret) {
-      text = text.split(secret).join('[REDACTED]');
-    }
-  }
-  return text.replace(/\b(?:scx-[^\s/]+|sctp[^\s/]+|SCT[^\s/]+)/g, '[REDACTED]');
-}
-
-// SMTP 通知复用 tg_bot_token 字段，配置以 "smtp:" 前缀协议存储（方案 A）。
-// 格式: smtp://<user>:<password>@<host>:<port>?from=<from>&to=<to1,to2>&secure=<auto|tls|starttls>
-export function isSmtpNotificationTarget(token) {
-  // 与前端保持一致：协议头大小写不敏感（SMTP:// 同样识别）
-  return String(token || '').trim().toLowerCase().indexOf('smtp:') === 0;
-}
-
-function hasNotificationTarget(settings) {
-  if (normalizeBooleanSetting(settings?.notification_webhook_enabled) === 'true') {
-    return String(settings?.notification_webhook_url || '').trim().length > 0;
-  }
-  // 内置渠道（含 SMTP）只要 tg_bot_token 非空即视为已配置目标
-  return String(settings?.tg_bot_token || '').trim().length > 0;
+  await fetchWithRetry(endpoint, fetchOptions, undefined, options.fetchRetryOptions);
 }
 
 // ===== 月流量阈值告警（上报路径触发，账期重置=数值回落，状态={u,th,lim}）=====
@@ -913,60 +793,6 @@ export async function evaluateTrafficAlert(env, server, metrics, hooks = {}) {
   }
 }
 
-const SMTP_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// 信封地址防注入：剥离 CR/LF 并校验邮箱格式（subject/body 已有 sanitize，信封同样需要）
-function normalizeSmtpAddress(value) {
-  return String(value || '').replace(/[\r\n]/g, '').trim();
-}
-
-function parseSmtpNotificationConfig(rawToken) {
-  const url = new URL(String(rawToken).trim());
-  const host = url.hostname;
-  if (!host) throw new Error('缺少 SMTP 主机');
-
-  const secureParam = (url.searchParams.get('secure') || 'auto').toLowerCase();
-  // 不提供 'off'（明文传输），避免凭据被静默降级为明文发送
-  const allowedSecure = ['auto', 'tls', 'starttls'];
-  const secureTransport = allowedSecure.includes(secureParam) ? secureParam : 'auto';
-  const port = url.port ? Number(url.port) : (secureTransport === 'tls' ? 465 : 587);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error('SMTP 端口无效');
-  }
-  // Cloudflare Workers 永久封禁 25 端口出站
-  if (port === 25) {
-    throw new Error('Cloudflare Workers 不支持 25 端口，请使用 465(implicit TLS) 或 587(STARTTLS)');
-  }
-  // auto 模式下非 465/587 端口会被库推导为明文连接，必须显式指定加密方式
-  if (secureTransport === 'auto' && port !== 465 && port !== 587) {
-    throw new Error('非 465/587 端口必须显式指定加密方式 (secure=tls 或 secure=starttls)');
-  }
-
-  const decode = value => {
-    try {
-      return decodeURIComponent(value);
-    } catch (_) {
-      return value;
-    }
-  };
-  const username = decode(url.username || '');
-  const password = decode(url.password || '');
-  if (!username) throw new Error('缺少 SMTP 用户名');
-  if (!password) throw new Error('缺少 SMTP 密码');
-
-  const from = normalizeSmtpAddress(url.searchParams.get('from') || username);
-  if (!SMTP_EMAIL_PATTERN.test(from)) throw new Error('SMTP 发件人地址无效');
-  const to = (url.searchParams.get('to') || '')
-    .split(',')
-    .map(normalizeSmtpAddress)
-    .filter(Boolean);
-  if (to.length === 0) throw new Error('缺少收件人 (to)');
-  if (to.some(address => !SMTP_EMAIL_PATTERN.test(address))) {
-    throw new Error('SMTP 收件人地址无效');
-  }
-
-  return { host, port, username, password, from, to, secureTransport };
-}
-
 // 仅对临时性失败重试：连接类异常与 4xx（如 421/450 限流、暂时不可用）；
 // 5xx 为永久性拒绝（550 收件人拒绝等），454 为认证失败（部分邮箱如 QQ 使用 4xx 码），
 // 两者重试无意义且易触发邮箱风控
@@ -994,225 +820,683 @@ async function withSmtpRetry(task, retries = NOTIFICATION_MAX_RETRIES) {
   throw lastError || new Error('Max retries exceeded');
 }
 
-async function sendSmtpNotification(settings, context, formattedMsg) {
-  let config;
-  try {
-    config = parseSmtpNotificationConfig(settings.tg_bot_token);
-  } catch (e) {
-    return `SMTP 通知配置错误: ${e instanceof TypeError || e instanceof URIError ? '地址格式错误' : e.message}`;
+async function deliverSmtpChannel(channel, settings, context, formattedMsg, options = {}) {
+  const check = validateNotificationChannel(channel);
+  if (!check.valid) {
+    return `SMTP 通知配置错误: ${check.error}`;
   }
+  const cfg = channel.config;
+  const from = normalizeSmtpAddress(cfg.from || cfg.user);
+  const to = String(cfg.to || '').split(',').map(normalizeSmtpAddress).filter(Boolean);
   try {
-    // 动态导入：cloudflare-smtp 依赖 cloudflare:sockets，仅在运行时（Workers）加载
-    const { sendMail } = await import('cloudflare-smtp');
+    const sendMail = typeof options.smtpSendMail === 'function'
+      ? options.smtpSendMail
+      : (await import('cloudflare-smtp')).sendMail;
     const subject = `${context.emoji || ''} ${context.event || getNotificationMessages(settings).events.notification}`.trim();
     const text = String(formattedMsg || '').replace(/\*/g, '');
     await withSmtpRetry(() => sendMail(
       {
-        host: config.host,
-        port: config.port,
-        username: config.username,
-        password: config.password,
-        from: config.from,
-        to: config.to,
-        secureTransport: config.secureTransport
+        host: cfg.host,
+        port: Number(cfg.port),
+        username: cfg.user,
+        password: cfg.pass,
+        from,
+        to,
+        secureTransport: cfg.secure || 'auto'
       },
       { subject, text }
     ));
-    return;
-  } catch (e) {
-    return `SMTP 邮件通知发送失败，请检查连接与认证`;
+    return null;
+  } catch (_) {
+    return 'SMTP 邮件通知发送失败，请检查连接与认证';
   }
 }
 
-export async function sendNotification(settings, msg, notificationContext = {}) {
-  const context = buildNotificationContext(settings || {}, msg, notificationContext);
-  const formattedMsg = formatNotificationMessage(settings || {}, msg, context);
-  context.notification = formattedMsg;
-  const title = context.title;
-
-  if (normalizeBooleanSetting(settings?.notification_webhook_enabled) === 'true') {
-    if (!String(settings?.notification_webhook_url || '').trim()) return "自定义 Webhook 通知失败: 缺少 URL";
+const CHANNEL_DISPATCHERS = {
+  async telegram(channel, _settings, _context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `Telegram 通知配置错误: ${check.error}`;
     try {
-      await sendCustomWebhookNotification(settings, context);
-      return;
-    } catch (e) {
-      return "自定义 Webhook 通知发送失败: " + deliveryFailure(e);
-    }
-  }
-
-  if(!settings.tg_bot_token) return;
-  if (isSmtpNotificationTarget(settings.tg_bot_token)) {
-    // SMTP 邮件通知（前缀协议: smtp://...），置于内置渠道分发链最前
-    return await sendSmtpNotification(settings, context, formattedMsg);
-  }
-  if(settings.tg_bot_token.indexOf("onebot:") == 0) {
-    // OneBot 协议 (QQ 等)，私聊格式: onebot:http://127.0.0.1:3000/send_private_msg?access_token=xxx
-    // 群聊格式: onebot:http://127.0.0.1:3000/send_group_msg?access_token=xxx
-    let onebotUrl = settings.tg_bot_token.replace("onebot:", "");
-    const targetId = settings.tg_chat_id || '';
-    const isGroup = onebotUrl.indexOf("send_group_msg") != -1;
-    if (!targetId) {
-      return "OneBot 通知失败: 缺少 tg_chat_id（私人: QQ号，群: group:群号）";
-    }
-    try {
-      const endpoint = onebotUrl.trim();
-      const body = {
-        [isGroup ? 'group_id' : 'user_id']: targetId,
-        message: [
-          {
-            type: 'text',
-            data: {
-              text: `${title}\n${String(formattedMsg || '').replace(/\*/g, '')}\n`
-            }
-          }
-        ]
-      };
-      await fetchWithRetry(endpoint, {
+      await fetchWithRetry(`https://api.telegram.org/bot${channel.config.bot_token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
+        body: JSON.stringify({
+          chat_id: channel.config.chat_id,
+          text: formattedMsg
+        })
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "OneBot 通知发送失败: " + deliveryFailure(e);
+      return 'Telegram 通知发送失败: ' + deliveryFailure(e);
     }
-  }else if(settings.tg_bot_token.includes("open.feishu.cn")) {
-    // 飞书机器人 Webhook
+  },
+
+  async feishu(channel, _settings, context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `飞书通知配置错误: ${check.error}`;
     try {
-      await fetchWithRetry(settings.tg_bot_token, {
+      await fetchWithRetry(channel.config.webhook_url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json; charset=utf-8' },
         body: JSON.stringify({
-          msg_type: "interactive",
+          msg_type: 'interactive',
           card: {
-            schema: "2.0",
-            header: { template: "blue", title: { content: title, tag: "plain_text" } },
-            body: { elements: [{ tag: "markdown", content: formattedMsg }] }
+            schema: '2.0',
+            header: { template: 'blue', title: { content: context.title, tag: 'plain_text' } },
+            body: { elements: [{ tag: 'markdown', content: formattedMsg }] }
           }
         })
-      });
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "飞书通知发送失败: " + deliveryFailure(e);
+      return '飞书通知发送失败: ' + deliveryFailure(e);
     }
-  }else if(settings.tg_bot_token.includes("oapi.dingtalk.com") || settings.tg_bot_token.includes("api.dingtalk.com")) {
-    // 钉钉机器人 Webhook
+  },
+
+  async dingtalk(channel, _settings, context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `钉钉通知配置错误: ${check.error}`;
     try {
-      await fetchWithRetry(settings.tg_bot_token, {
+      await fetchWithRetry(channel.config.webhook_url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          msgtype: "markdown",
-          markdown: { title: title, text: formattedMsg }
+          msgtype: 'markdown',
+          markdown: { title: context.title, text: formattedMsg }
         })
-      });
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "钉钉通知发送失败: " + deliveryFailure(e);
+      return '钉钉通知发送失败: ' + deliveryFailure(e);
     }
-  }else if(settings.tg_bot_token.includes("https://api.day.app/") || settings.tg_bot_token.indexOf("bark:") == 0) {
-    let barkUrl = settings.tg_bot_token;
-    if(barkUrl.indexOf("bark:") == 0) {
-      barkUrl = barkUrl.replace("bark:", "");
-    }
+  },
+
+  async wecom(channel, _settings, _context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `企业微信通知配置错误: ${check.error}`;
     try {
-      await fetchWithRetry(barkUrl, {
+      await fetchWithRetry(channel.config.webhook_url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title,
-          markdown: formattedMsg,
-          group: "CFSMX"
-        })
-      });
-    } catch (e) {
-      return "Bark通知发送失败: " + deliveryFailure(e);
-    }
-  }else if(settings.tg_bot_token.includes("https://qyapi.weixin.qq.com")){
-    try {
-      await fetchWithRetry(settings.tg_bot_token, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          msgtype: "text",
+          msgtype: 'text',
           text: {
-            content: formattedMsg.replace(/\*/g, '')
+            content: String(formattedMsg || '').replace(/\*/g, '')
           }
         })
-      });
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "企业微信通知发送失败: " + deliveryFailure(e);
+      return '企业微信通知发送失败: ' + deliveryFailure(e);
     }
-  // Server 酱（支持 Max / Server酱³ / Turbo SendKey、官方推送 URL 及 server: 前缀）
-  }else if(isServerChanNotificationTarget(settings.tg_bot_token)) {
-    const trimmedToken = String(settings.tg_bot_token).trim();
+  },
+
+  async bark(channel, _settings, context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `Bark 通知配置错误: ${check.error}`;
+    try {
+      await fetchWithRetry(channel.config.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: context.title,
+          markdown: formattedMsg,
+          group: 'CFSMX'
+        })
+      }, undefined, options.fetchRetryOptions);
+      return null;
+    } catch (e) {
+      return 'Bark通知发送失败: ' + deliveryFailure(e);
+    }
+  },
+
+  async smtp(channel, settings, context, formattedMsg, options) {
+    return await deliverSmtpChannel(channel, settings, context, formattedMsg, options);
+  },
+
+  async serverchan(channel, _settings, context, formattedMsg, options) {
+    const rawKey = String(channel.config.send_key || '').trim();
     let serverUrl;
     try {
-      serverUrl = resolveServerChanTarget(trimmedToken);
+      serverUrl = resolveServerChanTarget(rawKey, { allowCustomUrl: true });
+      if (!serverUrl) throw new Error('无效的 Server酱推送地址或 SendKey');
     } catch (e) {
-      return "Server酱通知发送失败: " + sanitizeServerChanErrorMessage(e.message, [trimmedToken]);
+      return 'Server酱通知发送失败: ' + sanitizeServerChanErrorMessage(e?.message, [rawKey]);
     }
     try {
       await fetchWithRetry(serverUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title,
+          title: context.title,
           desp: formattedMsg
         })
-      });
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "Server酱通知发送失败: " + sanitizeServerChanErrorMessage(e.message, [serverUrl, trimmedToken]);
+      return 'Server酱通知发送失败: ' + sanitizeServerChanErrorMessage(e?.message || deliveryFailure(e), [serverUrl, rawKey]);
     }
-  }else if(settings.tg_bot_token.includes("https://wxpusher.zjiecode.com/api/send/message/SPT_")) {
-    const match = settings.tg_bot_token.match(/\/message\/([^/]+)/);
-    const spt = match ? match[1] : null;
-    if (!spt) return "WxPusher 通知失败: 无法提取 SPT";
+  },
+
+  async wxpusher(channel, _settings, context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `WxPusher 通知配置错误: ${check.error}`;
     try {
-      await fetchWithRetry("https://wxpusher.zjiecode.com/api/send/message/simple-push", {
+      await fetchWithRetry('https://wxpusher.zjiecode.com/api/send/message/simple-push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          "content": formattedMsg,
-          "summary": title,
-          "contentType":3,
-          "spt": spt,
+          content: formattedMsg,
+          summary: context.title,
+          contentType: 3,
+          spt: channel.config.spt
         })
-      });
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "WxPusher通知发送失败: " + deliveryFailure(e);
+      return 'WxPusher通知发送失败: ' + deliveryFailure(e);
     }
-  }else if(settings.tg_bot_token.includes("/message?token=")) {
+  },
+
+  async gotify(channel, _settings, context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `Gotify 通知配置错误: ${check.error}`;
     try {
-      await fetchWithRetry(settings.tg_bot_token, {
+      const endpoint = buildGotifyEndpoint(channel.config);
+      await fetchWithRetry(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: title,
+          title: context.title,
           message: formattedMsg,
           priority: 5,
           extras: {
-            "client::display": { "contentType": "text/markdown" }
+            'client::display': { contentType: 'text/markdown' }
           }
         })
-      });
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "Gotify通知发送失败: " + deliveryFailure(e);
+      return 'Gotify通知发送失败: ' + deliveryFailure(e);
     }
-  }else if(settings.tg_chat_id) {
-    // Telegram Bot (最后 fallback，通过 chat_id 判断)
+  },
+
+  async onebot(channel, _settings, context, formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `OneBot 通知配置错误: ${check.error}`;
     try {
-      await fetchWithRetry(`https://api.telegram.org/bot${settings.tg_bot_token}/sendMessage`, {
+      const endpoint = buildOneBotEndpoint(channel.config);
+      const isGroup = channel.config.target_type === 'group';
+      const headers = { 'Content-Type': 'application/json' };
+      if (channel.config.access_token) {
+        headers.Authorization = `Bearer ${channel.config.access_token}`;
+      }
+      const body = {
+        [isGroup ? 'group_id' : 'user_id']: channel.config.target_id,
+        message: [
+          {
+            type: 'text',
+            data: {
+              text: `${context.title}\n${String(formattedMsg || '').replace(/\*/g, '')}\n`
+            }
+          }
+        ]
+      };
+      await fetchWithRetry(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: settings.tg_chat_id,
-          text: formattedMsg
-        })
-      });
+        headers,
+        body: JSON.stringify(body)
+      }, undefined, options.fetchRetryOptions);
+      return null;
     } catch (e) {
-      return "Telegram 通知发送失败: " + deliveryFailure(e);
+      return 'OneBot 通知发送失败: ' + deliveryFailure(e);
     }
-  }else {
-    return "未知的通知方式";
+  },
+
+  async webhook(channel, _settings, context, _formattedMsg, options) {
+    const check = validateNotificationChannel(channel);
+    if (!check.valid) return `自定义 Webhook 通知失败: ${check.error}`;
+    try {
+      await sendWebhookChannel(channel.config, context, options);
+      return null;
+    } catch (e) {
+      return '自定义 Webhook 通知发送失败: ' + deliveryFailure(e);
+    }
   }
+};
+
+function unpackNotificationArgs(msgOrContext, notificationContext) {
+  if (msgOrContext && typeof msgOrContext === 'object' && !Array.isArray(msgOrContext)) {
+    const ctx = { ...msgOrContext };
+    const msg = ctx.message ?? ctx.text ?? '';
+    return { msg: String(msg), context: ctx };
+  }
+  return {
+    msg: String(msgOrContext ?? ''),
+    context: notificationContext && typeof notificationContext === 'object' ? notificationContext : {}
+  };
+}
+
+async function deliverSingleChannel(channel, settings, context, formattedMsg, options = {}) {
+  const name = channel.name || NOTIFICATION_CHANNEL_DEFAULT_NAMES[channel.type] || channel.type;
+  const dispatcher = CHANNEL_DISPATCHERS[channel.type];
+  if (!dispatcher) {
+    return { id: channel.id, type: channel.type, name, ok: false, error: `不支持的通知渠道类型: ${channel.type}` };
+  }
+  try {
+    const error = await dispatcher(channel, settings, context, formattedMsg, options);
+    if (error) {
+      return { id: channel.id, type: channel.type, name, ok: false, error };
+    }
+    return { id: channel.id, type: channel.type, name, ok: true };
+  } catch (e) {
+    return {
+      id: channel.id,
+      type: channel.type,
+      name,
+      ok: false,
+      error: deliveryFailure(e)
+    };
+  }
+}
+
+export async function sendNotificationDetailed(settings, msgOrContext, notificationContext = {}, options = {}) {
+  const safeSettings = settings && typeof settings === 'object' ? settings : {};
+  const { msg, context: rawContext } = unpackNotificationArgs(msgOrContext, notificationContext);
+  const context = buildNotificationContext(safeSettings, msg, rawContext);
+  const formattedMsg = formatNotificationMessage(safeSettings, msg, context);
+  context.notification = formattedMsg;
+
+  const resolvedChannels = resolveNotificationChannels(safeSettings);
+  const targetChannels = resolvedChannels.filter(ch => ch.enabled && hasChannelPrimaryTarget(ch));
+
+  if (targetChannels.length === 0) {
+    return {
+      ok: false,
+      total: 0,
+      succeeded: 0,
+      failed: 0,
+      results: [],
+      error: '未配置启用的通知渠道'
+    };
+  }
+
+  const settled = await Promise.allSettled(
+    targetChannels.map(ch => deliverSingleChannel(ch, safeSettings, context, formattedMsg, options))
+  );
+
+  const results = settled.map((item, idx) => {
+    const ch = targetChannels[idx];
+    const name = ch.name || NOTIFICATION_CHANNEL_DEFAULT_NAMES[ch.type] || ch.type;
+    if (item.status === 'fulfilled') {
+      return item.value;
+    }
+    return {
+      id: ch.id,
+      type: ch.type,
+      name,
+      ok: false,
+      error: deliveryFailure(item.reason)
+    };
+  });
+
+  const succeeded = results.filter(r => r.ok).length;
+  const failed = results.length - succeeded;
+  const ok = results.length > 0 && failed === 0;
+
+  let error;
+  if (!ok) {
+    const failedResults = results.filter(r => !r.ok);
+    error = results.length === 1 && failedResults.length === 1
+      ? failedResults[0].error
+      : failedResults.map(r => `[${r.name}] ${r.error}`).join('; ');
+  }
+
+  return {
+    ok,
+    total: results.length,
+    succeeded,
+    failed,
+    results,
+    ...(error ? { error } : {})
+  };
+}
+
+export async function sendNotification(settings, msgOrContext, notificationContext = {}, options = {}) {
+  const detailed = await sendNotificationDetailed(settings, msgOrContext, notificationContext, options);
+  if (detailed.ok) return undefined;
+  return detailed.error || '未配置启用的通知渠道';
+}
+
+const LEGACY_TEST_FIELDS = [
+  'tg_bot_token',
+  'tg_chat_id',
+  'notification_webhook_enabled',
+  'notification_webhook_url',
+  'notification_webhook_method',
+  'notification_webhook_format',
+  'notification_webhook_headers',
+  'notification_webhook_body'
+];
+
+function formatTestOutcome(detailed) {
+  if (detailed.ok) {
+    return {
+      ok: true,
+      status: 200,
+      success: true,
+      message: 'testNotificationSent',
+      total: detailed.total,
+      succeeded: detailed.succeeded,
+      failed: detailed.failed,
+      results: detailed.results
+    };
+  }
+  const summary = detailed.error
+    || detailed.results.filter(r => !r.ok).map(r => `[${r.name}] ${r.error || '发送失败'}`).join('; ')
+    || '未配置启用的通知渠道';
+  return {
+    ok: false,
+    status: detailed.total > 0 ? 200 : 400,
+    success: false,
+    code: detailed.total > 0 ? 'notification_failed' : 'notification_channel_required',
+    error: `testNotificationFailed: ${summary}`,
+    message: `testNotificationFailed: ${summary}`,
+    total: detailed.total,
+    succeeded: detailed.succeeded,
+    failed: detailed.failed,
+    results: detailed.results
+  };
+}
+
+export async function executeTestNotification(savedSettings = {}, input = {}, options = {}) {
+  const safeSaved = savedSettings && typeof savedSettings === 'object' ? savedSettings : {};
+  const data = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+
+  const notificationLanguage = normalizeNotificationLanguage(
+    data.notification_language !== undefined ? data.notification_language : safeSaved.notification_language
+  );
+  const renderSettings = {
+    ...safeSaved,
+    notification_template: normalizeNotificationTemplate(
+      data.notification_template !== undefined ? data.notification_template : safeSaved.notification_template
+    ),
+    notification_timezone: normalizeNotificationTimezone(
+      data.notification_timezone !== undefined ? data.notification_timezone : safeSaved.notification_timezone
+    ),
+    notification_language: notificationLanguage,
+    expire_notification_time: normalizeExpireNotificationTime(
+      data.expire_notification_time !== undefined ? data.expire_notification_time : safeSaved.expire_notification_time
+    )
+  };
+
+  const messages = getNotificationMessages({ notification_language: notificationLanguage });
+  const testContext = {
+    event: messages.events.test,
+    emoji: '✅',
+    clients: ['CFSMX'],
+    count: 1,
+    message: messages.testMessage
+  };
+
+  const existingChannels = resolveNotificationChannels(safeSaved);
+  const existingById = new Map(existingChannels.map(ch => [ch.id, ch]));
+
+  // 1. 单渠道草稿对象测试（channel）
+  if (data.channel !== undefined && data.channel !== null) {
+    if (typeof data.channel !== 'object' || Array.isArray(data.channel)) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'invalid_notification_channel',
+        error: 'channel 必须为对象',
+        message: 'channel 必须为对象',
+        results: []
+      };
+    }
+    const backfilled = backfillSingleChannelSecrets(data.channel, existingById);
+    if (!backfilled.ok) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'invalid_notification_channel',
+        error: backfilled.error,
+        message: backfilled.error,
+        results: []
+      };
+    }
+    const normalized = normalizeNotificationChannel({ ...backfilled.channel, enabled: true }, 0);
+    if (!normalized) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'invalid_notification_channel',
+        error: '通知渠道格式无效',
+        message: '通知渠道格式无效',
+        results: []
+      };
+    }
+    const check = validateNotificationChannel(normalized);
+    if (!check.valid) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'invalid_notification_channel',
+        error: check.error,
+        message: check.error,
+        results: []
+      };
+    }
+    const detailed = await sendNotificationDetailed(
+      { ...renderSettings, notification_channels: [normalized] },
+      messages.testMessage,
+      testContext,
+      options
+    );
+    return formatTestOutcome(detailed);
+  }
+
+  // 2. 指定渠道 ID 单通道测试（channel_id）
+  if (data.channel_id !== undefined && String(data.channel_id).trim() !== '') {
+    const targetId = String(data.channel_id).trim();
+    let pool = existingChannels;
+    if (data.notification_channels !== undefined) {
+      const parsedPool = Array.isArray(data.notification_channels)
+        ? data.notification_channels
+        : (typeof data.notification_channels === 'string' && data.notification_channels.trim()
+          ? (() => {
+              try {
+                const p = JSON.parse(data.notification_channels);
+                return Array.isArray(p) ? p : null;
+              } catch (_) {
+                return null;
+              }
+            })()
+          : null);
+      if (parsedPool === null) {
+        return {
+          ok: false,
+          status: 400,
+          success: false,
+          code: 'invalid_notification_channel',
+          error: 'notification_channels 格式无效',
+          message: 'notification_channels 格式无效',
+          results: []
+        };
+      }
+      pool = [];
+      for (let i = 0; i < parsedPool.length; i += 1) {
+        const rawItem = parsedPool[i];
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        if (String(rawItem.id || '').trim() !== targetId) continue;
+        const backfilled = backfillSingleChannelSecrets(rawItem, existingById);
+        if (!backfilled.ok) {
+          return {
+            ok: false,
+            status: 400,
+            success: false,
+            code: 'invalid_notification_channel',
+            error: backfilled.error,
+            message: backfilled.error,
+            results: []
+          };
+        }
+        const normalized = normalizeNotificationChannel(backfilled.channel, i);
+        if (normalized) pool.push(normalized);
+      }
+    }
+
+    const found = pool.find(ch => ch.id === targetId);
+    if (!found) {
+      return {
+        ok: false,
+        status: 404,
+        success: false,
+        code: 'notification_channel_not_found',
+        error: `未找到指定通知渠道: ${targetId}`,
+        message: `未找到指定通知渠道: ${targetId}`,
+        results: []
+      };
+    }
+
+    const targetChannel = { ...found, enabled: true };
+    const check = validateNotificationChannel(targetChannel);
+    if (!check.valid) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'invalid_notification_channel',
+        error: check.error,
+        message: check.error,
+        results: []
+      };
+    }
+    const detailed = await sendNotificationDetailed(
+      { ...renderSettings, notification_channels: [targetChannel] },
+      messages.testMessage,
+      testContext,
+      options
+    );
+    return formatTestOutcome(detailed);
+  }
+
+  // 3. 草稿多渠道列表并发测试（notification_channels）
+  if (data.notification_channels !== undefined) {
+    const prepared = prepareNotificationChannelsForSave(data.notification_channels, safeSaved, {
+      validateEnabledOnly: true
+    });
+    if (!prepared.ok) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'invalid_notification_channel',
+        error: prepared.error,
+        message: prepared.error,
+        results: []
+      };
+    }
+    const enabledChannels = prepared.channels.filter(ch => ch.enabled);
+    if (enabledChannels.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'notification_channel_required',
+        error: '未配置启用的通知渠道',
+        message: '未配置启用的通知渠道',
+        results: []
+      };
+    }
+    const detailed = await sendNotificationDetailed(
+      { ...renderSettings, notification_channels: prepared.channels },
+      messages.testMessage,
+      testContext,
+      options
+    );
+    return formatTestOutcome(detailed);
+  }
+
+  // 4. 兼容旧请求体仅传 tg_bot_token / notification_webhook_* 的场景
+  const hasLegacyOverride = LEGACY_TEST_FIELDS.some(key => Object.prototype.hasOwnProperty.call(data, key));
+  if (hasLegacyOverride) {
+    const rawToken = data.tg_bot_token !== undefined
+      ? (String(data.tg_bot_token).trim() === NOTIFICATION_SECRET_MASK ? (safeSaved.tg_bot_token || '') : data.tg_bot_token)
+      : (safeSaved.tg_bot_token || '');
+    const legacySettings = {
+      ...renderSettings,
+      notification_channels: '',
+      tg_bot_token: rawToken,
+      tg_chat_id: data.tg_chat_id !== undefined ? data.tg_chat_id : (safeSaved.tg_chat_id || ''),
+      notification_webhook_enabled: normalizeBooleanSetting(
+        data.notification_webhook_enabled !== undefined ? data.notification_webhook_enabled : safeSaved.notification_webhook_enabled
+      ),
+      notification_webhook_url: data.notification_webhook_url !== undefined
+        ? data.notification_webhook_url
+        : (safeSaved.notification_webhook_url || ''),
+      notification_webhook_method: normalizeNotificationWebhookMethod(
+        data.notification_webhook_method !== undefined ? data.notification_webhook_method : safeSaved.notification_webhook_method
+      ),
+      notification_webhook_format: normalizeNotificationWebhookFormat(
+        data.notification_webhook_format !== undefined ? data.notification_webhook_format : safeSaved.notification_webhook_format
+      ),
+      notification_webhook_headers: normalizeNotificationWebhookHeaders(
+        data.notification_webhook_headers !== undefined ? data.notification_webhook_headers : safeSaved.notification_webhook_headers
+      ),
+      notification_webhook_body: normalizeNotificationWebhookBody(
+        data.notification_webhook_body !== undefined ? data.notification_webhook_body : safeSaved.notification_webhook_body
+      )
+    };
+
+    const webhookEnabled = legacySettings.notification_webhook_enabled === 'true';
+    if (webhookEnabled) {
+      if (!String(legacySettings.notification_webhook_url || '').trim()) {
+        return {
+          ok: false,
+          status: 400,
+          success: false,
+          code: 'webhook_url_required',
+          error: 'notificationWebhookUrlRequired',
+          message: 'notificationWebhookUrlRequired',
+          results: []
+        };
+      }
+    } else if (!isSmtpNotificationTarget(legacySettings.tg_bot_token) && !String(legacySettings.tg_bot_token || '').trim()) {
+      return {
+        ok: false,
+        status: 400,
+        success: false,
+        code: 'tg_bot_token_required',
+        error: 'tgBotTokenRequired',
+        message: 'tgBotTokenRequired',
+        results: []
+      };
+    }
+
+    const detailed = await sendNotificationDetailed(legacySettings, messages.testMessage, testContext, options);
+    return formatTestOutcome(detailed);
+  }
+
+  // 5. 省略所有渠道参数时：自动回退 D1 当前全部已启用渠道并发测试
+  const enabledSaved = existingChannels.filter(ch => ch.enabled);
+  if (enabledSaved.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      success: false,
+      code: 'notification_channel_required',
+      error: '未配置启用的通知渠道',
+      message: '未配置启用的通知渠道',
+      results: []
+    };
+  }
+  const detailed = await sendNotificationDetailed(renderSettings, messages.testMessage, testContext, options);
+  return formatTestOutcome(detailed);
 }
 
 export async function checkOfflineNodes(db, options = {}) {

@@ -19,8 +19,8 @@ import { normalizePctOrNull, normalizeTrafficOveragePolicy } from '../utils/traf
 import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
 import { AppError, createSuccessResponse, createBadRequestResponse, createUnauthorizedResponse, createNotFoundResponse, createErrorResponse } from '../utils/errors.js';
 import { addServerColumns } from '../database/updateDatabase.js';
-import { clearResourceAlertState, isSmtpNotificationTarget, sendNotification } from '../services/notification.js';
-import { getNotificationMessages } from '../services/notificationMessages.js';
+import { clearResourceAlertState, executeTestNotification, hasNotificationTarget, isSmtpNotificationTarget, resolveNotificationChannels } from '../services/notification.js';
+import { prepareNotificationChannelsForSave } from '../shared/notificationChannels.js';
 import { HISTORY_PARTITION_PICK_SQL, insertServerWithPartition } from '../database/indexOptimization.js';
 import { agentProtocolState, normalizeConnectionMode, normalizePingMode, normalizeWssReportInterval, validatePingNode, validateNetworkInterfaces } from '../utils/agentConfig.js';
 import { scheduleAgentReportModeChanged } from '../utils/agentConfigNotify.js';
@@ -530,6 +530,7 @@ export function sanitizeAdminSettings(fullSettings = {}) {
   const { jwt_secret, password, ...safeSettings } = fullSettings || {};
   return {
     ...safeSettings,
+    notification_channels: resolveNotificationChannels(fullSettings),
     password_configured: Boolean(String(password || '').trim())
   };
 }
@@ -738,60 +739,36 @@ async function handleD1UsageAction({ data, sys }) {
   }
 }
 
-async function handleSendTestNotificationAction({ data }) {
-  const {
-    tg_bot_token,
-    tg_chat_id,
-    notification_webhook_enabled,
-    notification_webhook_url,
-    notification_webhook_method,
-    notification_webhook_format,
-    notification_webhook_headers,
-    notification_webhook_body,
-    notification_template,
-    notification_timezone,
-    notification_language,
-    expire_notification_time
-  } = data;
-  const webhookEnabled = normalizeBooleanSetting(notification_webhook_enabled) === 'true';
-  if (webhookEnabled) {
-    if (!notification_webhook_url || String(notification_webhook_url).trim().length === 0) {
-      return createBadRequestResponse('notificationWebhookUrlRequired');
-    }
-  } else if (isSmtpNotificationTarget(tg_bot_token)) {
-    // SMTP 邮件渠道（smtp:// 前缀）视为有效的内置通知目标
-  } else if (!tg_bot_token || tg_bot_token.trim().length === 0) {
-    return createBadRequestResponse('tgBotTokenRequired');
-  }
+async function handleSendTestNotificationAction({ data, env, sys }) {
   try {
-    const notificationLanguage = normalizeNotificationLanguage(notification_language);
-    const messages = getNotificationMessages({ notification_language: notificationLanguage });
-    const result = await sendNotification({
-      tg_bot_token,
-      tg_chat_id: tg_chat_id || '',
-      notification_webhook_enabled: normalizeBooleanSetting(notification_webhook_enabled),
-      notification_webhook_url: notification_webhook_url || '',
-      notification_webhook_method: normalizeNotificationWebhookMethod(notification_webhook_method),
-      notification_webhook_format: normalizeNotificationWebhookFormat(notification_webhook_format),
-      notification_webhook_headers: normalizeNotificationWebhookHeaders(notification_webhook_headers),
-      notification_webhook_body: normalizeNotificationWebhookBody(notification_webhook_body),
-      notification_template: normalizeNotificationTemplate(notification_template),
-      notification_timezone: normalizeNotificationTimezone(notification_timezone),
-      notification_language: notificationLanguage,
-      expire_notification_time: normalizeExpireNotificationTime(expire_notification_time)
-    }, messages.testMessage, {
-      event: messages.events.test,
-      emoji: '✅',
-      clients: ['CFSMX'],
-      count: 1,
-      message: messages.testMessage
-    });
-    if(result) {
-      console.warn('Test notification failed:', result);
-      // 附带具体失败原因，前端 i18n 未命中时会原样展示（不含密码等敏感信息）
-      return createBadRequestResponse(`testNotificationFailed: ${result}`);
+    const savedSettings = sys && Object.keys(sys).length > 0
+      ? sys
+      : (env?.DB ? await loadSiteSettings(env.DB) : {});
+    const outcome = await executeTestNotification(savedSettings, data);
+    if (outcome.status === 200) {
+      if (!outcome.success) {
+        console.warn('Test notification failed:', outcome.error);
+      }
+      return createSuccessResponse({
+        success: outcome.success,
+        message: outcome.message,
+        ...(outcome.error ? { error: outcome.error } : {}),
+        total: outcome.total,
+        succeeded: outcome.succeeded,
+        failed: outcome.failed,
+        results: outcome.results
+      });
     }
-    return createSuccessResponse({ success: true, message: 'testNotificationSent' });
+    return new Response(JSON.stringify({
+      success: false,
+      error: outcome.error,
+      message: outcome.message,
+      code: outcome.status,
+      results: outcome.results || []
+    }), {
+      status: outcome.status,
+      headers: { 'Content-Type': 'application/json' }
+    });
   } catch (e) {
     return createBadRequestResponse(`testNotificationFailed: ${e?.message || e}`);
   }
@@ -1111,7 +1088,15 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         }
       }
 
-      // 如果 tg_notify 或 expire_reminder 开启，验证 tg_bot_token 不为空
+      // 预处理并校验多渠道通知列表（含掩码原值回填与已启用渠道合法性校验）
+      const preparedChannels = prepareNotificationChannelsForSave(settings.notification_channels, sys, {
+        validateEnabledOnly: true
+      });
+      if (!preparedChannels.ok) {
+        return createBadRequestResponse(preparedChannels.error);
+      }
+
+      // 如果 tg_notify、expire_reminder 或 resource_alert_rules 开启，验证至少存在有效通知目标
       const hasResourceAlertRulesInput = settings.resource_alert_rules !== undefined;
       const tgNotify = settings.tg_notify !== undefined
         ? normalizeTgNotify(settings.tg_notify)
@@ -1125,23 +1110,32 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         : currentResourceAlertRules;
       const resourceAlertEnabled = normalizedResourceAlertRules.length > 0;
       if (tgNotify !== '0' || expireReminder !== '0' || resourceAlertEnabled) {
-        const webhookEnabled = settings.notification_webhook_enabled !== undefined
-          ? normalizeBooleanSetting(settings.notification_webhook_enabled) === 'true'
-          : normalizeBooleanSetting(sys?.notification_webhook_enabled) === 'true';
-        const effectiveWebhookUrl = settings.notification_webhook_url !== undefined
-          ? settings.notification_webhook_url
-          : sys?.notification_webhook_url;
-        const effectiveTgBotToken = settings.tg_bot_token !== undefined
-          ? settings.tg_bot_token
-          : sys?.tg_bot_token;
-        if (webhookEnabled) {
-          if (!effectiveWebhookUrl || String(effectiveWebhookUrl).trim().length === 0) {
-            return createBadRequestResponse('notificationWebhookUrlRequired');
+        const effectiveChannelsRaw = preparedChannels.provided
+          ? preparedChannels.storageValue
+          : (sys?.notification_channels || '');
+        if (effectiveChannelsRaw) {
+          if (!hasNotificationTarget({ ...sys, notification_channels: effectiveChannelsRaw })) {
+            return createBadRequestResponse('notificationChannelRequired');
           }
-        } else if (isSmtpNotificationTarget(effectiveTgBotToken)) {
-          // SMTP 邮件渠道（smtp:// 前缀）视为有效的内置通知目标，允许通过告警门槛校验
-        } else if (!effectiveTgBotToken || String(effectiveTgBotToken).trim().length === 0) {
-          return createBadRequestResponse('tgBotTokenRequired');
+        } else {
+          const webhookEnabled = settings.notification_webhook_enabled !== undefined
+            ? normalizeBooleanSetting(settings.notification_webhook_enabled) === 'true'
+            : normalizeBooleanSetting(sys?.notification_webhook_enabled) === 'true';
+          const effectiveWebhookUrl = settings.notification_webhook_url !== undefined
+            ? settings.notification_webhook_url
+            : sys?.notification_webhook_url;
+          const effectiveTgBotToken = settings.tg_bot_token !== undefined
+            ? settings.tg_bot_token
+            : sys?.tg_bot_token;
+          if (webhookEnabled) {
+            if (!effectiveWebhookUrl || String(effectiveWebhookUrl).trim().length === 0) {
+              return createBadRequestResponse('notificationWebhookUrlRequired');
+            }
+          } else if (isSmtpNotificationTarget(effectiveTgBotToken)) {
+            // SMTP 邮件渠道（smtp:// 前缀）视为有效的内置通知目标，允许通过告警门槛校验
+          } else if (!effectiveTgBotToken || String(effectiveTgBotToken).trim().length === 0) {
+            return createBadRequestResponse('tgBotTokenRequired');
+          }
         }
       }
 
@@ -1243,6 +1237,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
           } else if (field === 'show_three_net_details') {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
+          } else if (field === 'notification_channels') {
+            siteOptions[field] = preparedChannels.storageValue;
           } else if (field === 'notification_timezone') {
             siteOptions[field] = normalizeNotificationTimezone(settings[field]);
           } else if (field === 'notification_language') {

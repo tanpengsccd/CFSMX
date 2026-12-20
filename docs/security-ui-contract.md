@@ -736,3 +736,96 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 | Cloudflare 基础设施 | `wrangler.toml`：`name = "cf-server-monitor"`、`database_name = "server-monitor-db"`、DO `METRICS_BROADCASTER`、仅三绑定（无 KV / 无全局 `run_worker_first` / `workers_dev = false` / `preview_urls = false`）；`cfEdgeProtection.js` 默认 script `'cf-server-monitor'` | 避免重部署产生孤立 Worker/D1/DO 实例或破坏现网 Workers Route |
 | WebAuthn Passkey `userID` | `new TextEncoder().encode('cfsm-admin')` | 变更会导致现网已注册 Passkey 无法匹配同一用户实体 |
 | 上游第三方主题商店 URL | `https://raw.githubusercontent.com/huilang-me/CFSM-Theme-Store/refs/heads/main/themes.json` | 保持社区主题商店清单可读 |
+
+---
+
+## Item 103 阶段 1：多渠道并行通知后端契约
+
+共享单源模块：`src/shared/notificationChannels.js`（零外部依赖，前后端共用常量、归一化、校验、掩码与回填逻辑）；调度与并发引擎：`src/services/notification.js`。
+
+### 1. 存储模型与 11 种显式渠道 Schema（`notification_channels`）
+
+- 持久化于 D1 `settings.site_options.notification_channels`（JSON 字符串，默认 `""` 表示尚未迁移的老站点，按老字段自动合成；新 UI / API 保存后为 JSON 数组字符串，如 `"[]"` 或 `"[{...}]"`，上限 **20 条**）。
+- 已加入 `SETTINGS_EXCLUDED_FIELDS`（不随便携 JSON 导入导出泄露密钥）与 `LEGACY_FALLBACK_EXEMPT_FIELDS`（避免老站每次刷新设置多一次兼容查询）。
+- 公开接口 `GET /api/config` **绝对不暴露 `notification_channels`**。
+
+单条渠道对象结构：
+
+```json
+{
+  "id": "ch_telegram_1",
+  "type": "telegram",
+  "name": "主告警群",
+  "enabled": true,
+  "config": {
+    "bot_token": "demo_token_placeholder",
+    "chat_id": "-1001234567890"
+  }
+}
+```
+
+11 种显式通道 `config` 字段、校验规则与敏感子字段清单：
+
+| `type` | 默认名称 | `config` 字段 | 敏感子字段（REST/MCP 掩码） | 归一化与 Layer 1 校验规则 |
+| --- | --- | --- | --- | --- |
+| `telegram` | `Telegram` | `bot_token`, `chat_id` | `bot_token` | 两者必填，禁止空白与控制字符 |
+| `feishu` | `飞书` | `webhook_url` | `webhook_url` | 须为 `http(s)://`，域名限定 `open.feishu.cn` / `*.feishu.cn` / `*.larksuite.com` |
+| `dingtalk` | `钉钉` | `webhook_url` | `webhook_url` | 须为 `http(s)://`，域名限定 `oapi.dingtalk.com` / `api.dingtalk.com` |
+| `wecom` | `企业微信` | `webhook_url` | `webhook_url` | 须为 `http(s)://`，域名限定 `qyapi.weixin.qq.com` |
+| `bark` | `Bark` | `url` | `url` | 自动剥离 `bark:` 前缀；纯 `<key>` 自动拼 `https://api.day.app/<key>`；支持自建 `https://host/<key>` |
+| `smtp` | `SMTP 邮件` | `host`, `port`, `secure`, `user`, `pass`, `from`, `to` | `pass` | `secure` 限定 `auto\|tls\|starttls`；**硬禁止 25 端口**；非 `465`/`587` 须显式 `tls`/`starttls`；`from` 留空回退 `user`；`to` 支持逗号分隔或数组，均须合法邮箱；兼容 `parseSmtpUri` / `buildSmtpUri` |
+| `serverchan` | `Server酱` | `send_key` | `send_key` | 自动剥离 `server:` 前缀；支持 `SCT...` / `sctp...` / `scx-...`、官方推送 URL 及自定义 `https://...`；所有报错自动脱敏不回显 Key |
+| `wxpusher` | `WxPusher` | `spt` | `spt` | 支持纯 `SPT_...` 或完整 `https://wxpusher.zjiecode.com/api/send/message/SPT_...` 自动提取 `SPT_...` |
+| `gotify` | `Gotify` | `server_url`, `app_token` | `app_token` | 粘贴完整 `https://host/message?token=xxx` 进 `server_url` 时自动拆分为干净 `server_url` + `app_token` |
+| `onebot` | `OneBot` | `api_url`, `access_token`, `target_type`, `target_id` | `access_token` | `target_type` 为 `private\|group`；自动剥离 `onebot:` 前缀并拆分 `?access_token=`；**自动剥离 `target_id` 中历史 `group:`/`private:` 前缀**并按 `target_type` 拼 `/send_group_msg` 或 `/send_private_msg` |
+| `webhook` | `Webhook` | `url`, `method`, `format`, `headers`, `body` | `url`, `headers` | `method` 为 `POST\|GET`，`format` 为 `json\|form\|text`，保留全部 `{{var}}` 模板渲染；JSON 格式 `headers` 必须为对象 |
+
+### 2. 向后兼容合成、脱敏与掩码回填规则
+
+1. **老 D1 零中断合成（`resolveNotificationChannels(settings)`）**：
+   - 当 `settings.notification_channels` 为有效 JSON 数组（含显式清空保存的 `"[]"`）时，直接以该数组为准，不再回退老字段。
+   - 当 `settings.notification_channels` 为空串/未定义时，自动从 `tg_bot_token`/`tg_chat_id` 与 `notification_webhook_*` 精准识别通道类型并合成结构化数组（固定 `id` 为 `legacy_<type>` / `legacy_webhook`）。
+   - **防升级后意外群发**：若 `notification_webhook_enabled === "true"`，合成的 `legacy_webhook` 为 `enabled: true`，残留的内置渠道为 `enabled: false`；反之内置渠道为 `enabled: true`，残留 `legacy_webhook` 为 `enabled: false`。
+2. **`get_settings` / `GET /api/v1/settings` / MCP `cfsmx_get_settings`**：
+   - 均在 `settings.notification_channels` 中返回规范化后的**渠道数组**（老站未保存过也可直接渲染对应卡片，无需重填）。
+   - 管理员 `POST /admin/api`（`get_settings`）返回实际值；REST `/api/v1/settings` 与 MCP `cfsmx_get_settings` 在 `include_secrets !== true` 时将上述敏感子字段（非空项）掩码为 `"***configured***"`，保留 `id`、`type`、`name`、`enabled`、`chat_id`、`host`、`port`、`secure`、`user`、`from`、`to`、`server_url`、`api_url`、`target_type`、`target_id`、`method`、`format`、`body` 等非敏感项。
+3. **`save_settings` / `PATCH /api/v1/settings` 保存与掩码回填**：
+   - `notification_channels` 接受 JSON 数组或 JSON 数组字符串；超过 20 条或 JSON 非法返回 HTTP 400。
+   - 若某条渠道的敏感子字段传入 `"***configured***"`，按渠道 `id`（且 `type` 一致）自动从 D1 当前已解析渠道（含老站自动合成的 `legacy_*` 渠道）回填原值；找不到原值时拒绝保存（HTTP 400），杜绝将占位符写入 D1。
+   - 对所有 `enabled === true` 的渠道执行上述 Layer 1 合法性校验（如 SMTP 端口 25、非 465/587 `auto`、非法域名、缺 `chat_id`/`target_id` 等），不合法直接返回 HTTP 400。
+   - 开启离线通知（`tg_notify`）、到期提醒（`expire_reminder`）或资源负载告警（`resource_alert_rules`）时，在多渠道模式下至少须存在 1 条 `enabled === true` 且合法的渠道（否则返回 `notificationChannelRequired` / `notification_channel_required`）。
+
+### 3. 并发投递与测试通知接口（单通道 / 全通道）
+
+- **并发投递**：`sendNotificationDetailed(settings, msgOrContext, context)` 通过 `Promise.allSettled()` 并发向全部 `enabled === true` 的渠道投递，单渠道超时/异常绝不阻断其余渠道，返回 `{ ok, total, succeeded, failed, results: [{ id, type, name, ok, error? }], error? }`；`sendNotification(...)` 保持原有约定（全成功返回 `undefined`，部分或全部失败返回逐渠道汇总错误文本）。
+- **测试入口**：`POST /admin/api`（`action: "send_test_notification"`）、REST `POST /api/v1/notifications/test`（`full` scope，响应包在 `{"ok":true,"data":{...}}` 内）、MCP `cfsmx_send_test_notification`。支持 5 种请求模式：
+  1. **单通道草稿测试**：传 `channel` 对象（强制临时启用测试，支持按 `id` 回填 `"***configured***"`）：
+     ```json
+     {"action":"send_test_notification","channel":{"id":"ch_bark_1","type":"bark","name":"iPhone","config":{"url":"***configured***"}}}
+     ```
+  2. **按 ID 测试单通道**：传 `channel_id`（可配草稿 `notification_channels`，省略则查 D1 已保存渠道；不存在返回 HTTP 404）：
+     ```json
+     {"action":"send_test_notification","channel_id":"ch_bark_1"}
+     ```
+  3. **全部已启用草稿并发测试**：传 `notification_channels` 数组（自动回填 `"***configured***"`）：
+     ```json
+     {"action":"send_test_notification","notification_channels":[{"id":"ch_1","type":"telegram","enabled":true,"config":{"bot_token":"***configured***","chat_id":"123456"}}]}
+     ```
+  4. **省略渠道参数（回退 D1）**：仅传 `{"action":"send_test_notification"}`（或 REST `{}`）即直接读取 D1 全部已启用渠道并发测试。
+  5. **兼容老请求体**：仅传 `tg_bot_token` / `tg_chat_id` / `notification_webhook_*` 时保持 100% 向后兼容。
+- **测试响应结构**（参数/配置校验失败返回 HTTP 400/404；实际投递后无论全成功、部分失败或全失败均返回 HTTP 200 及完整 `results` 逐通道回执，REST/MCP 同时附带兼容字段 `sent: boolean`）：
+
+```json
+{
+  "success": false,
+  "message": "testNotificationFailed: [飞书] 飞书通知发送失败: HTTP 500",
+  "error": "testNotificationFailed: [飞书] 飞书通知发送失败: HTTP 500",
+  "total": 2,
+  "succeeded": 1,
+  "failed": 1,
+  "results": [
+    { "id": "ch_tg_1", "type": "telegram", "name": "主告警群", "ok": true },
+    { "id": "ch_fs_1", "type": "feishu", "name": "飞书", "ok": false, "error": "飞书通知发送失败: HTTP 500" }
+  ]
+}
+```

@@ -364,9 +364,9 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       '/api/v1/notifications/test': {
         post: {
           operationId: 'sendTestNotification',
-          summary: 'Send a test notification using saved or overridden channel settings',
+          summary: 'Send a test notification to a single channel (channel/channel_id) or concurrently to all enabled channels',
           requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Notification sent' } }
+          responses: { '200': { description: 'Per-channel delivery results' } }
         }
       },
       '/api/v1/usage': {
