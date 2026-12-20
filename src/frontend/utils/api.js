@@ -1,17 +1,76 @@
-import { getTurnstileState } from './turnstileStorage.js'
-import { safeStorage } from './safeStorage.js'
 import { subscriptionFrame } from '../../utils/liveSubscription.js'
-import { http, isVerificationFailure } from './http.js'
-import { getApiBases, getWsBase, hasMultipleApiBases, getTitle } from './config.js'
-import { DEFAULT_SITE_TITLE, FRONTEND_WS_TIMEOUT_MINUTES_MAX, LATENCY_WINDOW, STORAGE } from './constants.js'
-import { ref } from 'vue'
+import { safeStorage } from './safeStorage.js'
+import { observeShield, shieldEpoch, shields } from './shieldMonitor.js'
+import { getApiBases, getInitialTitle, getWsBaseByIndex, hasMultipleApiBases } from './config.js'
+import {
+  ALLOWED_HISTORY_HOURS,
+  DEFAULT_HISTORY_HOURS,
+  DEFAULT_SITE_TITLE,
+  FRONTEND_WS_TIMEOUT_MINUTES_MAX,
+  LATENCY_WINDOW,
+  STORAGE,
+  TIME
+} from './constants.js'
+import { http, setTurnstileEnabled } from './http.js'
+import { extractSampleMetrics } from './sampleMerge.js'
 import { normalizeTimestamp } from './time.js'
-import { TIME } from './constants.js'
-import { resolveDisplayMode } from './displayMode.js'
+import {
+  exchanges,
+  clearStoredTurnstile,
+  getStoredTurnstileToken,
+  getStoredTurnstileVerified,
+  isTruthyConfig,
+  setStoredTurnstileToken,
+  setStoredTurnstileVerified,
+  turnstileScope
+} from './turnstile.js'
 
-export const VERSION = ref('')
-export const LAST_WORKERS_VERSION = ref('')
-export const LAST_AGENT_VERSION = ref('')
+/**
+ * STRICT COMPLIANCE WITH theme-ai-prompt.md:
+ * This module ONLY calls the 6 approved public endpoints:
+ *   1. GET  /api/config        (fetched ONCE per page lifecycle, cached in memory)
+ *   2. GET  /api/servers       (entry, visibility restore, Shield snapshots and handshake probes)
+ *   3. GET  /api/server?id=    (standalone /#/server/:id detail page only)
+ *   4. GET  /api/history/all   (shared dedup cache across LoadCharts + PingLossChart)
+ *   5. WSS  /api/ws            (subscribe=all on Dashboard, subscribe=<id> on ServerDetail)
+ *   6. POST /api/theme_options (logged-in theme_options write only)
+ */
+
+const listConfig = new Map()
+export function displayConfig(index, single = {}) {
+  const base = cachedSiteConfigs?.[index]?.data || {}
+  const config = { ...(listConfig.get(index) || {}), ...single }
+  // Pick public keys explicitly. Never project the full account configuration.
+  for (const key of ['show_tf', 'show_price', 'show_expire', 'show_three_net_details']) {
+    config[key] = isTruthyConfig(config[key] ?? base[key] ?? false)
+  }
+  for (const key of ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']) {
+    config[key + '_name'] ||= base[key + '_name']
+  }
+  if (Number(base.theme_options?.three_net_panel_count ?? config.three_net_panel_count ?? 3) === 0) {
+    config.show_three_net_details = false
+  }
+  return config
+}
+
+let cachedSiteConfigs = null
+let pendingConfigPromise = null
+
+// Short-lived shared cache + in-flight deduplication for /api/history/all so LoadCharts
+// and PingLossChart inside the same Detail view NEVER send two requests for the same server+hours.
+const HISTORY_CACHE_TTL_MS = 15_000
+const historyCache = new Map()
+const historyInFlight = new Map()
+let historyGeneration = 0
+
+export const resetConfigCache = () => {
+  listConfig.clear()
+  clearHistoryCache()
+  cachedSiteConfigs = null
+  pendingConfigPromise = null
+}
+
+export const getCachedSiteConfigs = () => cachedSiteConfigs
 
 export const normalizeLiveSocketTimeoutMinutes = (value) => {
   const minutes = Number(value)
@@ -20,14 +79,366 @@ export const normalizeLiveSocketTimeoutMinutes = (value) => {
     : 0
 }
 
+export const normalizeAllowedHours = (hours) => {
+  const num = Number(hours)
+  if (ALLOWED_HISTORY_HOURS.includes(num)) return num
+  return DEFAULT_HISTORY_HOURS
+}
+
+export const isServerOnline = (server, now = Date.now()) => {
+  const lastUpdated = normalizeTimestamp(server?.report_timestamp ?? server?.last_updated, 0)
+  return lastUpdated > 0 && ((server?.snapshotAt ?? now) - lastUpdated) < TIME.ONLINE_THRESHOLD_MS
+}
+
+export const getFlagRegionCode = (region) => {
+  const code = String(region || '').trim().toUpperCase()
+  if (!code) return ''
+  if (code === 'TW') return 'cn'
+  return code.toLowerCase()
+}
+
+export const buildServerKey = (id, apiIndex = 0) => `${apiIndex}:${id}`
+
+// Config handles stale tickets before route-specific challenge handling, including /admin.
+const requestConfig = (baseUrl, apiIndex, extraHeaders = null) =>
+  http.getByIndex('/api/config', apiIndex, {
+    baseUrl,
+    autoRedirect: false,
+    triggerTurnstileHandler: false,
+    includeTurnstileVerified: false,
+    extraHeaders
+  })
+
+const fetchConfig = async (baseUrl, apiIndex) => {
+  // Never replay an interrupted widget exchange on page load.
+  setStoredTurnstileToken('', baseUrl)
+  const verified = getStoredTurnstileVerified(baseUrl)
+  let result = await requestConfig(baseUrl, apiIndex, verified ? { 'X-Turnstile-Verified': verified } : null)
+  if (verified && result.status === 403) {
+    if (getStoredTurnstileVerified(baseUrl) === verified) setStoredTurnstileVerified('', baseUrl)
+    result = await requestConfig(baseUrl, apiIndex)
+  }
+  const { data = null, status, error = null } = result
+  if (data) {
+    const enabled = isTruthyConfig(data.turnstile_enabled)
+    setTurnstileEnabled(baseUrl, enabled)
+    if (!enabled && !data.turnstile_verified && getStoredTurnstileVerified(baseUrl) === verified) clearStoredTurnstile(baseUrl)
+    else if (verified && data.verified === false && !data.turnstile_verified && getStoredTurnstileVerified(baseUrl) === verified) {
+      setStoredTurnstileVerified('', baseUrl)
+    }
+  }
+  return { baseUrl, apiIndex, data, status, error }
+}
+
+export const loadSiteConfigsOnce = async () => {
+  if (cachedSiteConfigs) return cachedSiteConfigs
+  if (!pendingConfigPromise) {
+    const pending = Promise.all(getApiBases().map(fetchConfig)).then(results => {
+      if (pendingConfigPromise === pending) {
+        for (const { apiIndex, data } of results) {
+          if (data?.shield?.active || data?.authorization) observeShield(apiIndex, data.shield)
+        }
+        cachedSiteConfigs = results
+        pendingConfigPromise = null
+      }
+      return results
+    })
+    pendingConfigPromise = pending
+  }
+  return pendingConfigPromise
+}
+
+
+// Claim the one-shot token synchronously. Only the originating site may redeem it,
+// and concurrent callbacks for the same challenge share the response.
+export const exchangeTurnstileToken = (apiIndex, token) => {
+  const target = cachedSiteConfigs?.[apiIndex]
+  const baseUrl = target?.baseUrl || getApiBases()[apiIndex]
+  if (!baseUrl || !token) return Promise.resolve(false)
+  const scope = turnstileScope(baseUrl)
+  const pending = exchanges.get(scope)
+  if (pending?.token === token) return pending.promise
+  if (pending || getStoredTurnstileToken(baseUrl) !== token) return Promise.resolve(false)
+  setStoredTurnstileToken('', baseUrl)
+  const promise = requestConfig(baseUrl, apiIndex, { 'X-Turnstile-Token': token })
+    .then(({ data }) => {
+      if (cachedSiteConfigs?.[apiIndex] !== target) return false
+      if (!data?.turnstile_verified && data?.verified !== true) return false
+      if (data.shield?.active) observeShield(apiIndex, data.shield)
+      if (target) target.data = { ...target.data, ...data, verified: true }
+      return true
+    })
+    .finally(() => exchanges.delete(scope))
+  exchanges.set(scope, { token, promise })
+  return promise
+}
+
+export const updateCachedThemeOptions = (nextThemeOptions, apiIndex = 0) => {
+  if (!cachedSiteConfigs) return
+  const target = cachedSiteConfigs[apiIndex]
+  if (target?.data) {
+    target.data = {
+      ...target.data,
+      theme_options: nextThemeOptions
+    }
+  }
+}
+
+/**
+ * 6. POST /api/theme_options — write theme's own runtime configuration (JWT required).
+ */
+export const saveThemeOptions = async (themeOptions, apiIndex = 0) => {
+  if (!themeOptions || typeof themeOptions !== 'object' || Array.isArray(themeOptions)) {
+    throw new Error('invalidThemeOptionsFormat')
+  }
+  const result = await http.postByIndex(
+    '/api/theme_options',
+    { theme_options: themeOptions },
+    apiIndex,
+    { includeAuth: true, autoRedirect: false }
+  )
+  if (result.error) {
+    const err = new Error(result.error)
+    err.status = result.status
+    err.code = result.code
+    throw err
+  }
+  const saved = result.data?.theme_options ?? themeOptions
+  updateCachedThemeOptions(saved, apiIndex)
+  return saved
+}
+
+/**
+ * 2. GET /api/servers — Shield refreshes are scoped to the affected site.
+ */
+export const fetchServersAll = async (index) => {
+  const options = { includeAuth: true, autoRedirect: true }
+  const results = index === undefined
+    ? await http.getAll('/api/servers', options)
+    : [await http.getByIndex('/api/servers', index, options)]
+
+  const multiSite = hasMultipleApiBases()
+  const localTitle = getInitialTitle() || DEFAULT_SITE_TITLE
+  const merged = {
+    servers: [],
+    latestReportUpdates: [],
+    stats: {
+      total: 0,
+      online: 0,
+      offline: 0,
+      globalSpeedIn: 0,
+      globalSpeedOut: 0,
+      globalNetTx: 0,
+      globalNetRx: 0
+    },
+    regionStats: {},
+    sysConfig: {
+      show_price: true,
+      show_expire: true,
+      show_tf: true,
+      show_three_net_details: true,
+      custom_ct_name: '电信',
+      custom_cu_name: '联通',
+      custom_cm_name: '移动',
+      custom_bd_name: 'BGP',
+      node_1_name: 'Node 1',
+      node_2_name: 'Node 2',
+      node_3_name: 'Node 3',
+      node_4_name: 'Node 4',
+      site_title: multiSite ? localTitle : DEFAULT_SITE_TITLE,
+      latency_window: { ...LATENCY_WINDOW }
+    },
+    loadedSites: [],
+    failedSites: [],
+    errors: [],
+    shields: new Map(),
+    serverIdsByApiIndex: new Map()
+  }
+
+  for (const res of results) {
+    if (res.data?.shield?.active === true || res.shield?.active === true) {
+      merged.shields.set(res.apiIndex, res.data?.shield || res.shield)
+    }
+    if (res.error || res.data?.error || res.data?.success === false || !Array.isArray(res.data?.servers)) {
+      merged.failedSites.push({ source: res.baseUrl, reason: res.error || 'Failed to load servers' })
+      merged.errors.push({
+        apiIndex: res.apiIndex,
+        baseUrl: res.baseUrl,
+        error: res.error || 'Failed to load servers',
+        status: res.status || 0,
+        corsError: Boolean(res.corsError),
+        needsTurnstile: Boolean(res.needsTurnstile)
+      })
+      continue
+    }
+
+    merged.loadedSites.push(res.baseUrl)
+    const data = res.data
+    merged.shields.set(res.apiIndex, data.shield)
+    listConfig.set(res.apiIndex, data.sysConfig || {})
+    const ids = []
+    const rawServers = Array.isArray(data.servers) ? data.servers : []
+    for (const srv of rawServers) {
+      if (!srv?.id) continue
+      ids.push(String(srv.id))
+      merged.servers.push({
+        ...srv,
+        _adminHydrated: false,
+        created_timestamp: normalizeTimestamp(srv.timestamp, 0),
+        apiIndex: res.apiIndex,
+        source: res.baseUrl,
+        _key: buildServerKey(srv.id, res.apiIndex)
+      })
+    }
+    merged.serverIdsByApiIndex.set(res.apiIndex, ids)
+
+    if (Array.isArray(data.latestReportUpdates)) {
+      for (const upd of data.latestReportUpdates) {
+        if (!upd?.serverId || !Array.isArray(upd.samples)) continue
+        merged.latestReportUpdates.push({ ...upd, apiIndex: res.apiIndex })
+      }
+    }
+
+    if (data.stats) {
+      merged.stats.total += Number(data.stats.total) || 0
+      merged.stats.online += Number(data.stats.online) || 0
+      merged.stats.offline += Number(data.stats.offline) || 0
+      merged.stats.globalSpeedIn += Number(data.stats.globalSpeedIn) || 0
+      merged.stats.globalSpeedOut += Number(data.stats.globalSpeedOut) || 0
+      merged.stats.globalNetTx += Number(data.stats.globalNetTx) || 0
+      merged.stats.globalNetRx += Number(data.stats.globalNetRx) || 0
+    }
+
+    if (data.regionStats && typeof data.regionStats === 'object') {
+      for (const [code, count] of Object.entries(data.regionStats)) {
+        merged.regionStats[code] = (merged.regionStats[code] || 0) + (Number(count) || 0)
+      }
+    }
+
+    if (data.sysConfig && typeof data.sysConfig === 'object') {
+      merged.sysConfig = {
+        ...merged.sysConfig,
+        show_price: data.sysConfig.show_price ?? merged.sysConfig.show_price,
+        show_expire: data.sysConfig.show_expire ?? merged.sysConfig.show_expire,
+        show_tf: data.sysConfig.show_tf ?? merged.sysConfig.show_tf,
+        show_three_net_details: data.sysConfig.show_three_net_details ?? merged.sysConfig.show_three_net_details,
+        custom_ct_name: data.sysConfig.custom_ct_name || merged.sysConfig.custom_ct_name,
+        custom_cu_name: data.sysConfig.custom_cu_name || merged.sysConfig.custom_cu_name,
+        custom_cm_name: data.sysConfig.custom_cm_name || merged.sysConfig.custom_cm_name,
+        custom_bd_name: data.sysConfig.custom_bd_name || merged.sysConfig.custom_bd_name,
+        node_1_name: data.sysConfig.node_1_name || merged.sysConfig.node_1_name,
+        node_2_name: data.sysConfig.node_2_name || merged.sysConfig.node_2_name,
+        node_3_name: data.sysConfig.node_3_name || merged.sysConfig.node_3_name,
+        node_4_name: data.sysConfig.node_4_name || merged.sysConfig.node_4_name,
+        latency_window: data.sysConfig.latency_window || merged.sysConfig.latency_window
+      }
+    }
+  }
+
+  return merged
+}
+
+/**
+ * 3. GET /api/server?id=<id> — standalone detail page only.
+ */
+export const fetchServerDetail = async (id, apiIndex = 0) => {
+  const result = await http.getByIndex(`/api/server?id=${encodeURIComponent(id)}`, apiIndex, {
+    includeAuth: true,
+    autoRedirect: true
+  })
+  if (result.error || result.data?.error || result.data?.success === false || String(result.data?.id) !== String(id)) {
+    const err = new Error(result.error || 'Server not found')
+    err.status = result.status
+    err.shield = result.data?.shield || result.shield
+    err.needsTurnstile = Boolean(result.needsTurnstile)
+    throw err
+  }
+  return {
+    ...result.data,
+    sysConfig: displayConfig(apiIndex, result.data.sysConfig),
+    created_timestamp: normalizeTimestamp(result.data.timestamp, 0),
+    apiIndex,
+    source: result.baseUrl,
+    _key: buildServerKey(result.data.id || id, apiIndex)
+  }
+}
+
+/**
+ * 4. GET /api/history/all?id=<id>&hours=<hours>
+ * Shared deduplicated history fetch: LoadCharts & PingLossChart receive the exact same rows
+ * from ONE network request per (apiIndex, id, hours).
+ */
+export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiIndex = 0, { force = false } = {}) => {
+  const safeHours = normalizeAllowedHours(hours)
+  const generation = historyGeneration
+  const epoch = shieldEpoch(apiIndex)
+  const key = () => `${generation}:${apiIndex}:${shieldEpoch(apiIndex)}:${id}:${safeHours}`
+  const cacheKey = key()
+  const now = Date.now()
+
+  if (!force) {
+    const cached = historyCache.get(cacheKey)
+    if (cached && (cached.degraded || (now - cached.at) < HISTORY_CACHE_TTL_MS)) {
+      return cached
+    }
+    if (historyInFlight.has(cacheKey)) {
+      return historyInFlight.get(cacheKey)
+    }
+  }
+
+  const promise = (async () => {
+    const result = await http.getByIndex(
+      `/api/history/all?id=${encodeURIComponent(id)}&hours=${safeHours}`,
+      apiIndex,
+      { includeAuth: true, autoRedirect: false }
+    )
+    if (result.error) {
+      const err = new Error(result.message || result.error)
+      err.status = result.status
+      err.code = result.code
+      err.needsTurnstile = Boolean(result.needsTurnstile)
+      throw err
+    }
+    const body = result.data
+    const rows = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : []
+    const degraded = body?.shieldDegraded === true && rows.length === 0
+    const entry = { rows, degraded, at: Date.now() }
+    if (generation === historyGeneration && epoch === shieldEpoch(apiIndex)) {
+      if (body?.shield?.active === true && !shields.has(apiIndex)) observeShield(apiIndex, body.shield)
+      historyCache.set(key(), entry)
+    }
+    if (historyCache.size > 30) {
+      const oldestKey = historyCache.keys().next().value
+      if (oldestKey !== undefined) historyCache.delete(oldestKey)
+    }
+    return entry
+  })().finally(() => {
+    historyInFlight.delete(cacheKey)
+  })
+
+  historyInFlight.set(cacheKey, promise)
+  return promise
+}
+
+export const clearHistoryCache = () => {
+  historyGeneration++
+  historyCache.clear()
+}
+
+/**
+ * 5. WSS /api/ws — realtime push client with:
+ * - subscribe=all (scoped to per-apiBase IDs) OR subscribe=<id>
+ * - same-origin Cookie cfsmx_auth, cross-origin ?token=<jwt>
+ * - exponential backoff with cap and max attempts
+ * - frontend_ws_timeout_minutes enforcement (no silent reconnect if user declines)
+ */
 export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverIds = []) => {
-  const { onUpdate, onStatus, onMessage, onTimeout } = handlers
+  const { onBatchSample, onStatus, onMessage, onTimeout } = handlers
   const timeoutMinutes = normalizeLiveSocketTimeoutMinutes(handlers.timeoutMinutes)
   const maxConnectionDurationMs = timeoutMinutes * 60 * 1000
-  const shouldReplay = handlers.replay !== false
   const requested = String(subscribe || 'all').trim()
   const scope = requested.toLowerCase() === 'all' ? 'all' : requested
-  const frame = subscriptionFrame(scope, Array.isArray(serverIds) ? serverIds : [])
+  let frame = subscriptionFrame(scope, Array.isArray(serverIds) ? serverIds : [])
   let heartbeat = null
   let ws = null
   let manualClose = false
@@ -37,23 +448,7 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
   const hidden = () => typeof document !== 'undefined' && document.hidden
   let reconnectAttempts = 0
   let connectionLifetimeTimer = null
-  const MAX_REPLAY_DELAY = 120000
   let isConnected = false
-  const replayTimers = new Set()
-
-  const getWsBaseByIndex = (index) => {
-    const bases = getApiBases()
-    if (bases.length > 0 && bases[index]) {
-      try {
-        const u = new URL(bases[index])
-        const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:'
-        return `${wsProto}//${u.host}`
-      } catch (_) {
-        return `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
-      }
-    }
-    return getWsBase()
-  }
 
   const getJwtToken = () => safeStorage.getItem(STORAGE.JWT_TOKEN) || ''
 
@@ -67,80 +462,10 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
     onStatus?.({ state, connected: isConnected, reason, nextAttemptAt })
   }
 
-  const clearReplayTimers = () => {
-    replayTimers.forEach(timer => clearTimeout(timer))
-    replayTimers.clear()
-  }
-
   const clearConnectionLifetimeTimer = () => {
     if (connectionLifetimeTimer === null) return
     clearTimeout(connectionLifetimeTimer)
     connectionLifetimeTimer = null
-  }
-
-  const normalizeReplayTimestamp = (value, fallback = Date.now()) => {
-    return normalizeTimestamp(value, fallback)
-  }
-
-  const emitUpdate = ({ serverId, data, ts }) => {
-    if (serverId && data && typeof onUpdate === 'function') {
-      const receiveTs = Date.now()
-      const sampleTs = normalizeReplayTimestamp(data.sample_timestamp || data.last_updated || data.timestamp || ts, receiveTs)
-      onUpdate({
-        serverId,
-        data: {
-          ...data,
-          sample_timestamp: sampleTs,
-          last_updated: receiveTs,
-          timestamp: receiveTs
-        }
-      })
-    }
-  }
-
-  const collectBatchEventGroups = (msg) => {
-    const groups = []
-    const updates = Array.isArray(msg.updates) ? msg.updates : []
-
-    for (const update of updates) {
-      if (!update || !update.serverId) continue
-      const events = []
-      const samples = Array.isArray(update.samples) ? update.samples : []
-
-      for (const sample of samples) {
-        if (!sample || typeof sample !== 'object') continue
-        const data = sample.data || sample.payload || sample.metrics
-        if (!data) continue
-        events.push({
-          serverId: update.serverId,
-          ts: normalizeReplayTimestamp(sample.ts || sample.timestamp || data.last_updated || msg.ts),
-          data
-        })
-      }
-
-      events.sort((a, b) => a.ts - b.ts)
-      if (events.length > 0) groups.push(events)
-    }
-
-    return groups
-  }
-
-  const replayBatch = (msg) => {
-    const epoch = generation
-    const groups = collectBatchEventGroups(msg)
-    if (groups.length === 0) return
-
-    for (const events of groups) {
-      const firstTs = events[0].ts
-      for (const event of events) {
-        const delay = Math.max(0, Math.min(event.ts - firstTs, MAX_REPLAY_DELAY))
-        const timer = setTimeout(() => {
-          replayTimers.delete(timer)
-          if (epoch === generation && !manualClose && !hidden()) emitUpdate(event)
-        }, delay)
-        replayTimers.add(timer)
-      }
-    }
   }
 
   const invalidate = (reason) => {
@@ -148,8 +473,7 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
     clearTimeout(reconnectTimer)
     reconnectTimer = null
     clearConnectionLifetimeTimer()
-    clearReplayTimers()
-    clearInterval(heartbeat)
+    clearTimeout(heartbeat)
     heartbeat = null
     const previous = ws
     ws = null
@@ -167,7 +491,7 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
     setStatus(state, reason)
   }
 
-  const scheduleReconnect = (reason) => {
+  const scheduleReconnect = (reason, verify = false) => {
     if (manualClose || hidden() || reconnectTimer !== null) return
     if (reconnectAttempts >= TIME.MAX_RECONNECT_ATTEMPTS) {
       stop('disconnected', reason)
@@ -176,9 +500,14 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
     const epoch = generation
     const cap = Math.min(TIME.RECONNECT_INITIAL_DELAY_MS * 2 ** reconnectAttempts, TIME.RECONNECT_MAX_DELAY_MS)
     const delay = Math.floor(Math.random() * cap)
-    reconnectTimer = setTimeout(() => {
+    reconnectTimer = setTimeout(async () => {
       if (epoch !== generation || manualClose || hidden()) return
       reconnectTimer = null
+      if (verify && handlers.probe && !await handlers.probe()) {
+        if (epoch === generation) scheduleReconnect(reason, true)
+        return
+      }
+      if (epoch !== generation) return
       reconnectAttempts++
       connect()
     }, delay)
@@ -199,9 +528,9 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
         url.searchParams.set('token', token)
       }
       // Cross-site dashboards cannot rely on SameSite cookies. Keep the ticket out of URLs.
-      const ticket = !isSameHostWebSocket(url) && getTurnstileState(getApiBases()[apiIndex]).verified
+      const ticket = getStoredTurnstileVerified(getApiBases()[apiIndex])
       socket = ticket
-        ? new WebSocket(url.toString(), ['cfsm-v1', 'cfsm-ts.' + ticket.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')])
+        ? new WebSocket(url.toString(), ['cfsmx-v1', 'cfsmx-ts.' + ticket.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')])
         : new WebSocket(url.toString())
       ws = socket
     } catch (e) {
@@ -220,15 +549,20 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
         return
       }
       // The server checks the session lifetime before replying.
-      heartbeat = setInterval(() => {
+      const ping = () => {
         if (!active()) return
         if (!awaitingPong) {
           awaitingPong = true
-          try { socket.send('ping'); return } catch {}
+          try {
+            socket.send('ping')
+            heartbeat = setTimeout(ping, 30000)
+            return
+          } catch {}
         }
         invalidate('heartbeat timeout')
         scheduleReconnect('heartbeat timeout')
-      }, 30000)
+      }
+      heartbeat = setTimeout(ping, 30000)
       setStatus('live', 'connected')
       if (!active() || !maxConnectionDurationMs) return
       connectionLifetimeTimer = setTimeout(() => {
@@ -267,10 +601,24 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
         return
       }
 
-      if (shouldReplay && msg.type === 'batchUpdate') {
-        replayBatch(msg)
+      onMessage?.(msg)
+      if (msg.type !== 'batchUpdate' || !Array.isArray(msg.updates)) return
+      for (const update of msg.updates) {
+        if (!update?.serverId || !Array.isArray(update.samples)) continue
+        for (const sample of update.samples) {
+          const metrics = extractSampleMetrics(sample)
+          if (!metrics) continue
+          const ts = normalizeTimestamp(sample.ts ?? sample.timestamp ?? metrics.last_updated ?? msg.ts, Date.now())
+          if (typeof onBatchSample === 'function') {
+            onBatchSample({
+              apiIndex,
+              serverId: String(update.serverId),
+              ts,
+              metrics
+            })
+          }
+        }
       }
-      if (typeof onMessage === 'function') onMessage(msg)
     })
 
     socket.addEventListener('close', async (event) => {
@@ -280,15 +628,6 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
         handlers.onShield?.({ active: true, snapshotTtlSec: 45 })
         return
       }
-      if (openedAt === null && handlers.probeShield) {
-        const shield = await handlers.probeShield()
-        if (!active()) return
-        if (shield?.active) {
-          stop('shield', 'shield_mode')
-          handlers.onShield?.(shield)
-          return
-        }
-      }
       if (event.code === 4002) {
         stop('snapshot', 'connection lifetime exceeded')
         onTimeout?.({ durationMs: maxConnectionDurationMs })
@@ -297,7 +636,7 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
       if (openedAt !== null && Date.now() - openedAt >= TIME.RECONNECT_STABLE_MS) reconnectAttempts = 0
       ws = null
       invalidate()
-      scheduleReconnect(event.reason || 'disconnected')
+      scheduleReconnect(event.reason || 'disconnected', event.code === 1006)
     })
     socket.addEventListener('error', () => {
       if (active()) socket.close()
@@ -318,6 +657,11 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
   }
   start()
   return {
+    updateIds(ids) {
+      if (scope !== 'all') return
+      frame = subscriptionFrame(scope, ids)
+      if (isConnected && ws) ws.send(JSON.stringify(frame))
+    },
     close() { stop('snapshot', 'closed') },
     reconnect() {
       invalidate('reconnecting')
@@ -331,203 +675,4 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
   }
 }
 
-export const getFlagRegionCode = (region) => {
-  const code = (region || '').toUpperCase()
-  if (code === 'TW') return 'cn'
-  return code.toLowerCase()
-}
-
-export const formatBytes = (bytes) => {
-  bytes = parseFloat(bytes) || 0
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  const safeIndex = Math.max(0, Math.min(i, sizes.length - 1))
-  return parseFloat((bytes / Math.pow(k, safeIndex)).toFixed(1)) + ' ' + sizes[safeIndex]
-}
-
-export const isServerOnline = (server, now = Date.now()) => {
-  const lastUpdated = normalizeTimestamp(server?.report_timestamp ?? server?.last_updated)
-  // A disconnected viewer only knows the status at its last observation.
-  const observedAt = server?.snapshotAt ?? now
-  return !!lastUpdated && (observedAt - lastUpdated) < TIME.ONLINE_THRESHOLD_MS
-}
-
-export const fetchServersAll = async (options) => {
-  const results = await http.getAll('/api/servers', options)
-  const multiSite = hasMultipleApiBases()
-  const localTitle = getTitle() || DEFAULT_SITE_TITLE
-
-  const mergedData = createEmptyMergedData()
-  mergedData.sysConfig.site_title = multiSite ? localTitle : DEFAULT_SITE_TITLE
-
-  for (const result of results) {
-    mergeSiteResult(mergedData, result, multiSite, localTitle)
-  }
-
-  return mergedData
-}
-
-const createEmptyMergedData = () => ({
-  failedSites: [],
-  loadedSites: [],
-  shields: new Map(),
-  servers: [],
-  latestReportUpdates: [],
-  stats: { total: 0, online: 0, offline: 0, globalNetRx: 0, globalNetTx: 0, globalSpeedIn: 0, globalSpeedOut: 0 },
-  regionStats: {},
-  sysConfig: {
-    show_price: true,
-    show_expire: true,
-    show_tf: true,
-    show_three_net_details: true,
-    display_mode: 'bar',
-    site_title: DEFAULT_SITE_TITLE,
-    latency_window: {
-      points: LATENCY_WINDOW.POINTS,
-      hours: LATENCY_WINDOW.HOURS
-    }
-  }
-})
-
-const mergeSiteResult = (mergedData, result, multiSite, localTitle) => {
-  const { data, error, baseUrl } = result
-  if (error || !data || data.error || (!Array.isArray(data.servers) && !data.latestMetricsMap)) {
-    const reason = isVerificationFailure(result) ? 'verificationFailed' : error || data?.error || 'empty response'
-    mergedData.failedSites.push({ source: baseUrl, reason })
-    return
-  }
-  mergedData.loadedSites.push(baseUrl)
-  if (data.shield?.active) mergedData.shields.set(baseUrl, data.shield)
-
-  const rawServers = Array.isArray(data.servers)
-    ? data.servers
-    : Object.entries(data.latestMetricsMap || {}).map(([id, metrics]) => ({ id, ...metrics }))
-
-  for (const server of rawServers) {
-    mergedData.servers.push({ ...server, source: baseUrl })
-  }
-
-  const latestReportUpdates = Array.isArray(data.latestReportUpdates) ? data.latestReportUpdates : []
-  for (const update of latestReportUpdates) {
-    if (!update || !update.serverId || !Array.isArray(update.samples)) continue
-    mergedData.latestReportUpdates.push({ ...update, source: baseUrl })
-  }
-
-  if (data.stats) {
-    mergedData.stats.total += data.stats.total || 0
-    mergedData.stats.online += data.stats.online || 0
-    mergedData.stats.offline += data.stats.offline || 0
-    mergedData.stats.globalNetRx += data.stats.globalNetRx || 0
-    mergedData.stats.globalNetTx += data.stats.globalNetTx || 0
-    mergedData.stats.globalSpeedIn += data.stats.globalSpeedIn || 0
-    mergedData.stats.globalSpeedOut += data.stats.globalSpeedOut || 0
-  }
-
-  if (data.regionStats) {
-    for (const code in data.regionStats) {
-      mergedData.regionStats[code] = (mergedData.regionStats[code] || 0) + data.regionStats[code]
-    }
-  }
-
-  if (data.sysConfig) {
-    mergedData.sysConfig = {
-      show_price: data.sysConfig.show_price ?? mergedData.sysConfig.show_price,
-      show_expire: data.sysConfig.show_expire ?? mergedData.sysConfig.show_expire,
-      show_tf: data.sysConfig.show_tf ?? mergedData.sysConfig.show_tf,
-      show_three_net_details: data.sysConfig.show_three_net_details ?? mergedData.sysConfig.show_three_net_details,
-      display_mode: resolveDisplayMode(data.sysConfig, mergedData.sysConfig.display_mode),
-      site_title: multiSite ? localTitle : mergedData.sysConfig.site_title,
-      latency_window: data.sysConfig.latency_window ?? mergedData.sysConfig.latency_window
-    }
-  }
-}
-
-export const fetchServersAllWithProgress = async (onResult, options) => {
-  const multiSite = hasMultipleApiBases()
-  const localTitle = getTitle() || DEFAULT_SITE_TITLE
-
-  const mergedData = createEmptyMergedData()
-  mergedData.sysConfig.site_title = multiSite ? localTitle : DEFAULT_SITE_TITLE
-
-  let corsErrorSites = []
-
-  await http.getAllWithProgress('/api/servers', (result) => {
-    mergeSiteResult(mergedData, result, multiSite, localTitle)
-    if (result.corsError && !corsErrorSites.includes(result.baseUrl)) corsErrorSites.push(result.baseUrl)
-    onResult({ ...mergedData, corsErrorSites })
-  }, options)
-
-  return mergedData
-}
-
-export const fetchServerDetail = async (id, apiIndex = 0, options) => {
-  const result = await http.getByIndex(`/api/server?id=${encodeURIComponent(id)}`, apiIndex, options)
-  if (result.error) return null
-  return result.data
-}
-
-export const fetchAllHistory = async (id, hours, apiIndex = 0, options) => {
-  const result = await http.getByIndex(`/api/history/all?id=${encodeURIComponent(id)}&hours=${hours}`, apiIndex, { ...options, autoRedirect: false })
-  if (result.error) {
-    const error = new Error(result.error)
-    error.code = result.code
-    error.status = result.status
-    error.message = result.message || result.error
-    throw error
-  }
-  if (result.data?.shieldDegraded) options?.onDegraded?.()
-  return Array.isArray(result.data) ? result.data : (Array.isArray(result.data?.data) ? result.data.data : [])
-}
-
-export const adminApi = async (data, apiIndex = 0, options) => {
-  const result = await http.postByIndex('/admin/api', data, apiIndex, options)
-  return result
-}
-
-export const login = async (username, password, turnstileToken = '', apiIndex = 0, current = () => true) => {
-  const result = await http.postByIndex('/admin/api', { action: 'login', username, password }, apiIndex, { turnstileToken, autoRedirect: false, timeoutMs: 15000 })
-  
-  if (current() && !result.error && result.data && result.data.token) {
-    safeStorage.setItem(STORAGE.JWT_TOKEN, result.data.token)
-  }
-  return result
-}
-
-export const logout = () => {
-  safeStorage.removeItem(STORAGE.JWT_TOKEN)
-}
-
-export const fetchConfig = async (apiIndex = 0, options) => {
-  const result = await http.getByIndex('/api/config', apiIndex, { ...options, includeAuth: true })
-  if (result.error) return null
-  if (result.data && result.data.version) {
-    VERSION.value = result.data.version
-  }
-  LAST_WORKERS_VERSION.value = result.data?.last_workers_version || ''
-  LAST_AGENT_VERSION.value = result.data?.last_agent_version || ''
-  return result.data
-}
-
-export const upgradeDatabase = async (apiIndex = 0) => {
-  const result = await http.postByIndex('/updateDatabase', {}, apiIndex, { autoRedirect: false })
-  if (result.error) {
-    if (result.status === 401) {
-      return { success: false, error: 'Unauthorized' }
-    }
-    return { success: false, error: 'Request failed' }
-  }
-  return result.data
-}
-
-export const clearHistory = async (apiIndex = 0) => {
-  const result = await http.postByIndex('/clearHistory', {}, apiIndex, { autoRedirect: false })
-  if (result.error) {
-    if (result.status === 401) {
-      return { success: false, error: 'Unauthorized' }
-    }
-    return { success: false, error: 'Request failed' }
-  }
-  return result.data
-}
+export const getConfiguredApiBaseCount = () => getApiBases().length

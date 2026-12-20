@@ -1,0 +1,45 @@
+<script setup>
+import { computed } from 'vue'
+import { t } from '../utils/i18n.js'
+import { hostActivation } from '../utils/viewport.js'
+import NodeExpansion from './NodeExpansion.vue'
+import NodeMetrics from './NodeMetrics.vue'
+
+const props = defineProps({
+  server: { type: Object, required: true },
+  isLoggedIn: Boolean,
+  latencyWindow: String
+})
+const expandedKey = defineModel('expandedKey', { type: String, default: '' })
+const emit = defineEmits(['select-node', 'edit-server', 'open-ping', 'change-latency-window'])
+const activation = hostActivation()
+const expanded = computed(() => expandedKey.value === props.server._key)
+const m = computed(() => props.server._metrics)
+</script>
+
+<template>
+  <article v-on="activation" :data-node="server._key" :data-tone="m.tone"
+    class="cf-unit cf-card min-w-0 rounded-xl border border-border text-xs">
+    <div class="flex min-w-0 items-center gap-1">
+      <button type="button" data-host class="min-w-0 flex-1 text-left" @click="emit('select-node', server)">
+        <strong class="line-clamp-2 wrap-anywhere text-base leading-5">{{ server.name }}</strong>
+        <span class="block truncate">{{ [server.region, server.server_group].filter(Boolean).join(' · ') }}</span>
+      </button>
+      <div class="text-right">
+        <span class="cf-status">● {{ t(m.state) }}</span>
+        <span v-if="!m.online && m.report" class="mt-1 block">{{ t('lastSeenMinutes', { n: m.age }) }}</span>
+      </div>
+    </div>
+    <NodeMetrics :server="server" @open-ping="emit('open-ping', server)" />
+    <div class="cf-card-actions flex flex-wrap items-center justify-between gap-1 border-t border-border">
+      <button type="button" data-host @click="emit('select-node', server)">{{ t('rowDetail') }} ↗</button>
+      <button v-if="isLoggedIn" type="button" @click="emit('edit-server', server)">{{ t('editNode') }}</button>
+      <button type="button" :aria-expanded="expanded" :aria-controls="'more-' + server._key"
+        @click="expandedKey = expanded ? '' : server._key">
+        {{ expanded ? t('close') + ' ▴' : t('moreMetrics') + ' ▾' }}
+      </button>
+    </div>
+    <NodeExpansion v-if="expanded" :id="'more-' + server._key" :server="server" :latency-window="latencyWindow"
+      @change-latency-window="emit('change-latency-window', $event)" @open-ping="emit('open-ping', server)" />
+  </article>
+</template>

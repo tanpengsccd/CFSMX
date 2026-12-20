@@ -3,7 +3,7 @@ import test, { after } from 'node:test';
 import { Miniflare } from 'miniflare';
 
 import { handleAdminAPI } from '../src/handlers/admin.js';
-import { parseServerBackup } from '../src/frontend/utils/backup.js';
+import { parseServerBackup } from '../src/shared/backup.js';
 import { generateToken } from '../src/middleware/auth.js';
 import {
   clearSiteSettingsCache,

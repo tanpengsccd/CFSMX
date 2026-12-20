@@ -6,7 +6,7 @@ import worker from '../src/index.js';
 import { handleAdminAPI } from '../src/handlers/admin.js';
 import { generateToken } from '../src/middleware/auth.js';
 import { buildReportUrl, generateReportPath, matchAgentReportRoute, normalizeReportSettings, REPORT_DEFAULTS } from '../src/shared/agentReport.js';
-import { buildAutoDiscoveryInstallCommand, buildCustomInstallCommand } from '../src/frontend/utils/install-command.js';
+import { buildAutoDiscoveryInstallCommand, buildCustomInstallCommand } from '../src/shared/installCommand.js';
 import { clearSiteSettingsCache, loadSiteSettings } from '../src/utils/settings.js';
 
 const panel = 'https://panel.example.com';

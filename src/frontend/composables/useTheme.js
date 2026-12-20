@@ -1,146 +1,122 @@
-import { ref, getCurrentScope, onScopeDispose } from "vue";
-import { STORAGE } from "../utils/constants";
+import { computed, ref } from 'vue'
+import { STORAGE } from '../utils/constants.js'
 
-const STORAGE_KEY = STORAGE.THEME_PREFERENCE;
-const themeChangeCallbacks = new Set();
+const STORAGE_KEY = STORAGE.THEME_PREFERENCE
 
-const currentTheme = ref("auto");
-let defaultTheme = "auto";
+const normalizeTheme = (value, fallback = 'auto') => {
+  const v = String(value || '').trim().toLowerCase()
+  if (v === 'auto' || v === 'light' || v === 'dark') return v
+  return fallback === 'light' || fallback === 'dark' ? fallback : 'auto'
+}
 
-const normalizeTheme = (theme, fallback = "auto") => {
-  const value = String(theme || "").trim().toLowerCase();
-  if (value === "dark" || value === "light" || value === "auto") {
-    return value;
+const readStored = () => {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null
+  } catch {
+    return null
   }
-  return fallback === "dark" || fallback === "light" ? fallback : "auto";
-};
+}
 
-// 跟随系统明暗偏好:浏览器/系统为暗色时返回 dark,否则返回 light
-const getSystemTheme = () => {
-  if (typeof window !== "undefined" && window.matchMedia) {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  }
-  return "dark";
-};
+const getSystemDark = () => {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
 
-const resolveTheme = (theme) => {
-  if (theme === "auto") {
-    return getSystemTheme();
-  }
-  return theme;
-};
+let serverDefaultTheme = 'auto'
+const themeMode = ref(normalizeTheme(readStored(), serverDefaultTheme))
+const embedThemeOverride = ref('')
+const systemDark = ref(getSystemDark())
 
-const applyTheme = (theme) => {
-  const resolved = resolveTheme(theme);
-  document.documentElement.style.colorScheme = resolved;
-  const lock = document.head.querySelector('meta[name="darkreader-lock"]');
-  if (resolved === "dark" && !lock) {
-    const meta = document.createElement("meta");
-    meta.name = "darkreader-lock";
-    document.head.appendChild(meta);
-  } else if (resolved === "light") lock?.remove();
-  document.body.classList.remove("dark", "light");
-  if (resolved !== "dark") {
-    document.body.classList.add(resolved);
-  }
-  themeChangeCallbacks.forEach((cb) => cb(resolved));
-};
+const isDark = computed(() => {
+  if (embedThemeOverride.value === 'dark') return true
+  if (embedThemeOverride.value === 'light') return false
+  if (themeMode.value === 'dark') return true
+  if (themeMode.value === 'light') return false
+  return systemDark.value
+})
 
-// 模块级媒体查询监听器:仅注册一次,系统明暗变化且处于 auto 模式时实时切换
-let systemThemeMediaQuery = null;
-let systemThemeListener = null;
-const ensureSystemThemeListener = () => {
-  if (
-    systemThemeMediaQuery ||
-    typeof window === "undefined" ||
-    !window.matchMedia
-  ) {
-    return;
+const syncDarkReaderMeta = (dark) => {
+  if (typeof document === 'undefined' || !document.head) return
+  const resolved = dark ? 'dark' : 'light'
+  document.documentElement.style.colorScheme = resolved
+
+  let cs = document.querySelector('meta[name="color-scheme"]')
+  if (!cs) {
+    cs = document.createElement('meta')
+    cs.setAttribute('name', 'color-scheme')
+    document.head.appendChild(cs)
   }
-  systemThemeMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-  systemThemeListener = () => {
-    if (currentTheme.value === "auto") {
-      applyTheme("auto");
+  cs.setAttribute('content', resolved)
+
+  const locks = document.querySelectorAll('meta[name="darkreader-lock"]')
+  if (dark) {
+    Array.from(locks).slice(1).forEach(el => el.remove())
+    if (locks.length === 0) {
+      const lock = document.createElement('meta')
+      lock.setAttribute('name', 'darkreader-lock')
+      document.head.appendChild(lock)
     }
-  };
-  // 兼容旧版 Safari:addListener 已废弃但部分浏览器仍需
-  if (systemThemeMediaQuery.addEventListener) {
-    systemThemeMediaQuery.addEventListener("change", systemThemeListener);
-  } else if (systemThemeMediaQuery.addListener) {
-    systemThemeMediaQuery.addListener(systemThemeListener);
+  } else {
+    locks.forEach((el) => el.remove())
   }
-};
-ensureSystemThemeListener();
+}
 
-const readPreference = () => {
-  try { return normalizeTheme(localStorage.getItem(STORAGE_KEY), defaultTheme); }
-  catch { return defaultTheme; }
-};
+const syncDomTheme = () => {
+  if (typeof document === 'undefined') return
+  const dark = isDark.value
+  document.documentElement.classList.toggle('dark', dark)
+  document.body.classList.toggle('dark', dark)
+  document.body.classList.toggle('light', !dark)
+  syncDarkReaderMeta(dark)
+}
 
-const syncPreference = () => {
-  currentTheme.value = readPreference();
-  applyTheme(currentTheme.value);
-};
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)')
+  const listener = (e) => {
+    systemDark.value = Boolean(e.matches)
+    syncDomTheme()
+  }
+  if (mq.addEventListener) mq.addEventListener('change', listener)
+  else if (mq.addListener) mq.addListener(listener)
+}
 
-if (typeof window !== "undefined" && typeof document !== "undefined") {
-  if (document.body) syncPreference();
-  else document.addEventListener("DOMContentLoaded", syncPreference, { once: true });
-  window.addEventListener("storage", event => {
-    if (event.key === STORAGE_KEY || event.key === null) syncPreference();
-  });
+export const applyDefaultTheme = (preferredTheme) => {
+  serverDefaultTheme = normalizeTheme(preferredTheme, 'auto')
+  const stored = readStored()
+  themeMode.value = normalizeTheme(stored, serverDefaultTheme)
+  syncDomTheme()
+}
+
+export const applyEmbedThemeOverride = (next) => {
+  const normalized = next === 'dark' || next === 'light' ? next : ''
+  embedThemeOverride.value = normalized
+  syncDomTheme()
+}
+
+export const setThemeMode = (next) => {
+  const normalized = normalizeTheme(next, 'auto')
+  embedThemeOverride.value = ''
+  themeMode.value = normalized
+  try {
+    localStorage.setItem(STORAGE_KEY, normalized)
+  } catch {
+    // ignore
+  }
+  syncDomTheme()
+}
+
+export const cycleThemeMode = () => {
+  const order = ['auto', 'light', 'dark']
+  const idx = order.indexOf(themeMode.value)
+  setThemeMode(order[(idx + 1) % order.length])
 }
 
 export const useTheme = () => {
-  const getPreferredTheme = () => {
-    return readPreference();
-  };
-
-  const setTheme = (theme) => {
-    const normalizedTheme = normalizeTheme(theme);
-    try { localStorage.setItem(STORAGE_KEY, normalizedTheme); } catch {}
-    currentTheme.value = normalizedTheme;
-    applyTheme(normalizedTheme);
-  };
-
-  const toggleTheme = () => {
-    const themes = ["dark", "light", "auto"];
-    const currentIndex = themes.indexOf(currentTheme.value);
-    const nextIndex = (currentIndex + 1) % themes.length;
-    setTheme(themes[nextIndex]);
-    return themes[nextIndex];
-  };
-
-  const initTheme = () => {
-    const saved = getPreferredTheme();
-    currentTheme.value = saved;
-    applyTheme(saved);
-  };
-
-  const onThemeChange = (callback) => {
-    themeChangeCallbacks.add(callback);
-    const dispose = () => themeChangeCallbacks.delete(callback);
-    if (getCurrentScope()) onScopeDispose(dispose);
-    return dispose;
-  };
-
+  syncDomTheme()
   return {
-    currentTheme,
-    setTheme,
-    getPreferredTheme,
-    applyTheme,
-    toggleTheme,
-    initTheme,
-    onThemeChange,
-  };
-};
-
-export const applyDefaultTheme = (theme) => {
-  defaultTheme = normalizeTheme(theme);
-  const effectiveTheme = readPreference();
-  currentTheme.value = effectiveTheme;
-  applyTheme(effectiveTheme);
-};
-
-export default useTheme;
+    themeMode,
+    isDark,
+    setThemeMode,
+    cycleThemeMode
+  }
+}

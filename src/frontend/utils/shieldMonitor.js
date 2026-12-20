@@ -1,59 +1,83 @@
-// One timer per site, shared by all subscription groups. A failed read cannot
-// be taken as evidence that live service has recovered.
-export function monitorSite({ initial, load, connect, onPause, onResume }) {
-  let closed = false
-  let sockets = []
-  let timer
-  let shield
-  let pending
-  const read = () => {
-    pending ??= Promise.resolve().then(load).catch(() => null).finally(() => { pending = null })
-    return pending
+import { shallowReactive, watch } from 'vue'
+
+// Only the active route owns subscriptions. Retain protection across route changes,
+// but never keep a transport or a polling timer alive after its owner unmounts.
+export const shields = shallowReactive(new Map())
+const epochs = new Map()
+export const shieldEpoch = index => epochs.get(index) || 0
+
+export function observeShield(index, shield) {
+  const previous = shields.get(index)
+  const active = shield?.active === true
+  if (active !== Boolean(previous)) epochs.set(index, shieldEpoch(index) + 1)
+  if (!active) {
+    shields.delete(index)
+    return
   }
-  const stopSockets = () => {
-    for (const socket of sockets) socket.close()
-    sockets = []
+  const ttl = Math.min(300, Math.max(10, Number(shield.snapshotTtlSec) || 45))
+  shields.set(index, { ...shield, snapshotTtlSec: ttl })
+}
+
+// One controller per API base. Dashboard modals reuse its all-node subscription.
+export function monitorSite(index, { read, onSnapshot, onPause, connect }) {
+  let socket
+  let timer
+  let closed = false
+  let pending
+  const current = () => shields.get(index)
+  const stop = () => {
+    clearTimeout(timer)
+    socket?.close()
+    socket = null
   }
   const schedule = () => {
     clearTimeout(timer)
-    const ttl = Math.min(300, Math.max(10, Number(shield.snapshotTtlSec) || 45))
-    timer = setTimeout(poll, ttl * 1000)
+    if (!closed && current() && !globalThis.document?.hidden) {
+      timer = setTimeout(probe, current().snapshotTtlSec * 1000)
+    }
   }
-  const pause = value => {
-    if (closed) return
-    shield = value
-    stopSockets()
-    onPause(shield)
-    schedule()
+  // The browser hides a failed upgrade's HTTP status. Never start another
+  // handshake until a credentialed business read has established live mode.
+  async function probe() {
+    if (closed || globalThis.document?.hidden) return false
+    if (pending) return pending
+    const epoch = shieldEpoch(index)
+    pending = (async () => {
+      try {
+        const snapshot = await read()
+        if (!snapshot || closed || globalThis.document?.hidden || epoch !== shieldEpoch(index)) return false
+        if (current() || snapshot.shield?.active === true) onSnapshot(snapshot)
+        observeShield(index, snapshot.shield)
+        return !current()
+      } catch {
+        return false
+      } finally {
+        pending = null
+        schedule()
+      }
+    })()
+    return pending
   }
-  const start = () => {
-    // Browser WebSocket errors hide the handshake HTTP status and body.
-    // On a failed handshake use the ordinary data endpoint before retrying.
-    sockets = connect({
-      onShield: pause,
-      probeShield: async () => (await read())?.shield
-    })
-  }
-  async function poll() {
-    if (closed) return
-    if (typeof document !== 'undefined' && document.hidden) return schedule()
-    const data = await read()
-    if (closed) return
-    if (!data || data.shield?.active) return pause(data?.shield || shield)
-    shield = null
-    onResume?.()
-    start()
-  }
-  if (initial?.active) pause(initial)
-  else start()
+  const unwatch = watch(current, shield => {
+    stop()
+    if (closed || globalThis.document?.hidden) return
+    if (shield) {
+      onPause()
+      schedule()
+    } else {
+      socket = connect({
+        onShield: value => observeShield(index, value),
+        probe
+      })
+    }
+  }, { immediate: true, flush: 'sync' })
   return {
     close() {
       closed = true
-      clearTimeout(timer)
-      stopSockets()
+      unwatch()
+      stop()
     },
-    reconnect() {
-      if (!closed && !shield) sockets.forEach(socket => socket.reconnect())
-    }
+    updateIds(ids) { socket?.updateIds(ids) },
+    get isConnected() { return Boolean(socket?.isConnected) }
   }
 }

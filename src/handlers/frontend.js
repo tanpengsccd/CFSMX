@@ -135,6 +135,18 @@ function injectAppearanceSettings(html, settings, env = {}, { isAdmin = false } 
 
   modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);
   modifiedHtml = injectFavicon(modifiedHtml, settings.favicon);
+  // 旧版 Gen-2 外置主题继续保留原标记，给新客户端同时提供新版标记。
+  if (isAdmin) {
+    const gen2 = /<meta\b(?=[^>]*\bname=["']cfsmx?-theme-gen["'])(?=[^>]*\bcontent=["']2["'])[^>]*>/i.exec(modifiedHtml);
+    if (gen2) {
+      if (!/cfsmx-theme-gen/i.test(gen2[0])) {
+        modifiedHtml = insertBeforeHeadClose(modifiedHtml, '<meta name="cfsmx-theme-gen" content="2">');
+      }
+      if (!/<meta\b[^>]*\bname=["']cfsmx-admin-entry["']/i.test(modifiedHtml)) {
+        modifiedHtml = insertBeforeHeadClose(modifiedHtml, '<meta name="cfsmx-admin-entry" content="1">');
+      }
+    }
+  }
 
   const envApiBases = getEnvApiBases(env);
   modifiedHtml = injectApiBase(modifiedHtml, envApiBases);

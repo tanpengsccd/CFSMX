@@ -1,0 +1,85 @@
+import { zh, en } from './i18n.js'
+import { adminTabs, settingsSections } from './navigation.js'
+
+// 只记录导航目的地。搜索结果不能直接执行写操作。
+const catalog = []
+function add(tab, section, entries) {
+  const group = settingsSections[section] || adminTabs[tab]
+  for (const [id, label, keywords = '', badgeType = 'input'] of entries) {
+    catalog.push({
+      id, tab, section, badgeType,
+      titleZh: zh[label] || label, titleEn: en[label] || label,
+      groupZh: zh[group], groupEn: en[group],
+      pathZh: section ? zh.navSettings + ' / ' + zh[group] : zh[group],
+      pathEn: section ? en.navSettings + ' / ' + en[group] : en[group],
+      keywords: id + ' ' + keywords
+    })
+  }
+}
+
+for (const [tab, label] of Object.entries(adminTabs)) {
+  const aliases = {
+    servers: '节点 域名 批量 排序 node ddns batch sort',
+    settings: 'settings preferences 配置',
+    account: '登录 账户 account sign in credentials',
+    apiMcp: 'oauth api tokens audit log openapi 令牌 审计',
+    database: 'backup export import upgrade history 备份 导入 导出 升级 清空历史',
+    themeStore: 'theme store preview 预览 后台主题'
+  }
+  add(tab, '', [['nav_' + tab, label, aliases[tab], 'page']])
+}
+for (const [section, label] of Object.entries(settingsSections)) {
+  add('settings', section, [['nav_' + section, label, section, 'page']])
+}
+add('settings', 'display', [
+  ['display_basic', 'displayBasic', '站点 标题 时区 title timezone'],
+  ['display_modes', 'settingsDisplayMode', 'table card theme light dark language 语言 主题 卡片 表格'],
+  ['display_switches', 'settingsAutoDiscovery', 'price expire traffic three net 价格 到期 流量 三网 自动发现'],
+  ['display_wss', 'displayAdvanced', 'websocket wss hours timeout history points 时段 超时 历史 采样'],
+  ['display_assets', 'displayAssets', 'background favicon custom head css script 图标 背景 白名单 脚本'],
+  ['theme_options', 'settingsThemeOptionsJson', 'json 主题参数'],
+  ['csp_frame_ancestors', 'settingsCspFrameAncestors', 'iframe embed frame-ancestors csp admin 嵌入 白名单 后台']
+])
+add('settings', 'notifications', [
+  ['notif_channels', 'notifStep1Title', 'telegram tg bot token chat id smtp webhook 邮件 渠道'],
+  ['webhook_template', 'webhookTemplate', 'headers body json 回调 请求头'],
+  ['alert_policy', 'notifStep2Title', 'rules 策略 规则'],
+  ['notif_rules', 'settingsTrafficThreshold', 'offline delay expire reminder 离线 到期 时间 提醒 流量 阈值'],
+  ['notif_lang_template', 'settingsNotifyTemplate', 'language test 语言 测试通知'],
+  ['resource_alert_rules', 'resourceTitle', 'cpu ram disk tcp udp 内存 磁盘 带宽 连接']
+])
+add('settings', 'cloudflare', [
+  ['cf_token_template', 'cfUnifiedCredTitle', '凭证 创建 模板 权限 template cfsmx cfsm'],
+  ['cloudflare_account_id', 'Cloudflare Account ID', '账户 账号'],
+  ['cloudflare_token', 'Cloudflare API Token', '主令牌 凭据'],
+  ['cf_dns_zone_id', 'cfDdnsZoneIdLabel', '区域 默认 zone'],
+  ['cf_token_check', 'resolve_check', '权限体检 permission check tokens'],
+  ['cf_quota_test', 'cfVerifyQuotaTitle', 'd1 workers durable objects quota 免费额度 配额 用量 测试 连接 dns test'],
+  ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关'],
+  ['cf_dns_notify', 'cfDdnsNotifyGlobal', 'ddns notifications 变动 通知'],
+  ['sec_turnstile', 'secTurnstileSectionTitle', 'captcha site key secret key scope managed 一键配置 自动配置 校验 验证码 防护 范围 三种模式'],
+  ['sec_edge', 'edgeTitle', 'rate limit 10s 限流 预览 规则 diff 撤销 合并 同步'],
+  ['cf_waf_panel_hosts', 'protectedHosts', 'waf host 面板域名'],
+  ['cf_ingest_route', 'routeTitle', 'dns workers route 脚本名 独立 隐藏 零 CT 建路']
+])
+add('settings', 'security', [
+  ['sec_surge', 'surgeTitle', 'surge shield auto 静态 熔断 强制 解除'],
+  ['surge_thresholds', 'thresholds', 'surge shield cooldown snapshot ttl req ws 并发 建连 冷却 周期'],
+  ['sec_report', 'reportTitle', 'agent ws 握手 鉴权 过渡 旧入口 /update'],
+  ['agent_report_host', 'reportHost', '隐藏域 私有 域名 host only'],
+  ['agent_report_path', 'reportPath', '高熵 随机 路径 path'],
+  ['ua', 'secCustomUa', 'user agent'],
+  ['report_guide', 'migrationTitle', 'guide 迁移 指引']
+])
+add('account', '', [
+  ['sec_credentials', 'secAdminUserTitle', 'login admin 登录 管理员'],
+  ['username', 'adminUsername', 'username login admin 用户名 登录 管理员'],
+  ['password', 'secChangePasswordBtn', 'change password 确认密码'],
+  ['sec_passkey', 'secPasskeyTitle', 'webauthn touch id face id 通行密钥 生物识别'],
+  ['sec_advanced', 'secAdvancedTitle', 'public private is_public 公开 访客 私有'],
+  ['app_password', 'secAppPassword', '只读 access'],
+  ['jwt_secret', 'secJwtSecret', '签名 session 会话']
+])
+add('settings', 'ping', [['ping_nodes', 'pingNodesTitle', 'ct cu cm bgp node 电信 联通 移动 测速 延迟 节点']])
+
+export const settingsCatalog = catalog

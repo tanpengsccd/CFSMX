@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseServerBackup } from '../src/frontend/utils/backup.js';
+import { parseServerBackup } from '../src/shared/backup.js';
 
 test('旧版纯服务器数组备份仍按服务器列表解析', () => {
   const legacy = [{ id: 'a', name: 'HK-01' }, { id: 'b', name: 'JP-01' }];

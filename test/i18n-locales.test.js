@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
-import { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_CODES } from '../src/frontend/locales/index.js'
+import { DEFAULT_LANGUAGE, LANGUAGE_CODES as SERVER_LANGUAGES } from '../src/shared/languages.js'
+const LANGUAGE_CODES = ['zh', 'en']
 import { normalizeDefaultLanguage } from '../src/utils/settings.js'
 
 const localesDir = fileURLToPath(new URL('../src/frontend/locales/', import.meta.url))
@@ -56,22 +57,17 @@ test('locales do not leave values empty when the default locale has text', () =>
   }
 })
 
-test('language registry covers every locale file and defines loaders', () => {
+test('frontend registry covers both locales', () => {
   const localeFiles = readdirSync(localesDir)
     .filter((file) => file.endsWith('.js') && file !== 'index.js')
     .map((file) => file.replace(/\.js$/, ''))
     .sort()
   assert.deepEqual(localeFiles, [...LANGUAGE_CODES].sort())
   assert.ok(LANGUAGE_CODES.includes(DEFAULT_LANGUAGE))
-  for (const language of LANGUAGES) {
-    assert.equal(typeof language.load, 'function', `language "${language.code}" is missing a loader`)
-    assert.ok(language.nativeLabel, `language "${language.code}" is missing nativeLabel`)
-    assert.ok(language.browserAliases?.length, `language "${language.code}" is missing browserAliases`)
-  }
 })
 
 test('backend accepts every registered language', () => {
-  for (const code of LANGUAGE_CODES) {
+  for (const code of SERVER_LANGUAGES) {
     assert.equal(normalizeDefaultLanguage(code), code)
   }
   assert.equal(normalizeDefaultLanguage(' auto '), 'auto')

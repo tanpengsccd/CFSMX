@@ -1,138 +1,88 @@
+import { computed, ref } from 'vue'
+import en from '../locales/en.js'
+import zh from '../locales/zh.js'
 import { safeStorage } from './safeStorage.js'
-import { ref, reactive, computed } from 'vue'
 import { STORAGE } from './constants.js'
-import {
-  AUTO_LANGUAGE,
-  DEFAULT_LANGUAGE,
-  LANGUAGES,
-  LANGUAGE_CODES,
-  LANGUAGE_MAP,
-  en as defaultLocale
-} from '../locales/index.js'
-import { isSupportedLanguage, normalizeLanguagePreference, normalizeNotificationLanguagePreference } from '../../shared/languages.js'
 
-const LANGUAGE_STORAGE_KEY = STORAGE.LANGUAGE_PREFERENCE
-let defaultLanguage = AUTO_LANGUAGE
+const LOCALES = { zh, en }
+let defaultLangSetting = 'auto'
 
-// 默认语言随主包一起加载，其余语言在切换或启动命中时按需加载。
-export const translations = reactive({ [DEFAULT_LANGUAGE]: defaultLocale })
-const loadedLanguages = new Set([DEFAULT_LANGUAGE])
-const pendingLoads = new Map()
-
-const matchesBrowserLanguage = (browserLang, language) => {
-  if (!language) return false
-  const value = String(browserLang || '').trim().toLowerCase().replace(/_/g, '-')
-  if (!value) return false
-  const aliases = language.browserAliases?.length ? language.browserAliases : [language.code]
-  return aliases.some((alias) => value === alias || value.startsWith(`${alias}-`))
+const normalizeLangPref = (val, fallback = 'auto') => {
+  const s = String(val || '').trim().toLowerCase()
+  if (s === 'auto') return 'auto'
+  if (s === 'zh' || s.startsWith('zh-')) return 'zh'
+  if (s === 'en' || s.startsWith('en-')) return 'en'
+  return fallback
 }
 
-// 同一浏览器标签可能命中多个语言（如 zh-TW 同时命中 zh 与 zh-TW），取别名最长的那个。
-const findBrowserLanguage = (browserLang) => {
-  const value = String(browserLang || '').trim().toLowerCase().replace(/_/g, '-')
-  if (!value) return null
-  let matched = null
-  let matchedLength = 0
-  for (const language of LANGUAGES) {
-    const aliases = language.browserAliases?.length ? language.browserAliases : [language.code.toLowerCase()]
-    for (const alias of aliases) {
-      if (alias.length > matchedLength && (value === alias || value.startsWith(`${alias}-`))) {
-        matched = language
-        matchedLength = alias.length
-      }
-    }
-  }
-  return matched
-}
-
-export const isChineseBrowserLanguage = (lang) => matchesBrowserLanguage(lang, LANGUAGE_MAP.zh)
-
-export const isSpanishBrowserLanguage = (lang) => matchesBrowserLanguage(lang, LANGUAGE_MAP.es)
-
-export const getBrowserLanguage = () => {
-  if (typeof navigator === 'undefined') return DEFAULT_LANGUAGE
-  const languages = Array.isArray(navigator.languages) && navigator.languages.length > 0
+const detectBrowserLang = () => {
+  if (typeof navigator === 'undefined') return 'zh'
+  const langs = Array.isArray(navigator.languages) && navigator.languages.length
     ? navigator.languages
     : [navigator.language]
-  for (const lang of languages) {
-    const matched = findBrowserLanguage(lang)
-    if (matched) return matched.code
+  for (const lang of langs) {
+    const low = String(lang || '').toLowerCase()
+    if (low.startsWith('zh')) return 'zh'
+    if (low.startsWith('en')) return 'en'
   }
-  return DEFAULT_LANGUAGE
+  return 'en'
 }
 
-export const resolveLanguagePreference = (lang) => {
-  const value = normalizeLanguagePreference(lang)
-  return value === AUTO_LANGUAGE ? getBrowserLanguage() : value
+const resolveLang = (pref) => {
+  const normalized = normalizeLangPref(pref, 'auto')
+  return normalized === 'auto' ? detectBrowserLang() : normalized
 }
 
-const currentLang = ref(resolveLanguagePreference(safeStorage.getItem(LANGUAGE_STORAGE_KEY) || defaultLanguage))
-
-const loadLanguage = (code) => {
-  if (loadedLanguages.has(code)) return Promise.resolve(true)
-  if (pendingLoads.has(code)) return pendingLoads.get(code)
-  const language = LANGUAGES.find((item) => item.code === code)
-  if (!language || typeof language.load !== 'function') return Promise.resolve(false)
-  const promise = language.load()
-    .then((module) => {
-      const locale = module?.default
-      if (!locale || typeof locale !== 'object') return false
-      translations[code] = locale
-      loadedLanguages.add(code)
-      return true
-    })
-    .catch((error) => {
-      console.error(`Failed to load language: ${code}`, error)
-      return false
-    })
-    .finally(() => {
-      pendingLoads.delete(code)
-    })
-  pendingLoads.set(code, promise)
-  return promise
+const readStoredLang = () => {
+  try {
+    return normalizeLangPref(safeStorage.getItem(STORAGE.LANGUAGE_PREFERENCE), null)
+  } catch {
+    return null
+  }
 }
 
-export const t = (key) => {
-  return translations[currentLang.value]?.[key] || translations[DEFAULT_LANGUAGE]?.[key] || key
+export const currentLang = ref(resolveLang(readStoredLang() || defaultLangSetting))
+
+export const applyDefaultLanguage = (serverDefaultLang) => {
+  defaultLangSetting = normalizeLangPref(serverDefaultLang, 'auto')
+  const stored = readStoredLang()
+  currentLang.value = resolveLang(stored || defaultLangSetting)
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = currentLang.value === 'zh' ? 'zh-CN' : 'en'
+  }
+  return currentLang.value
 }
 
-export const setLanguage = async (lang) => {
-  const resolvedLang = normalizeLanguagePreference(lang, '')
-  const loaded = await loadLanguage(resolvedLang)
-  if (!loaded) return false
-  currentLang.value = resolvedLang
-  safeStorage.setItem(LANGUAGE_STORAGE_KEY, resolvedLang)
-  window.dispatchEvent(new CustomEvent('languageChanged', { detail: { lang: resolvedLang } }))
+export const setLanguage = (lang) => {
+  if (!normalizeLangPref(lang, null)) return false
+  const resolved = resolveLang(lang)
+  currentLang.value = resolved
+  try {
+    safeStorage.setItem(STORAGE.LANGUAGE_PREFERENCE, resolved)
+  } catch {
+    // ignore
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = resolved === 'zh' ? 'zh-CN' : 'en'
+  }
   return true
 }
 
-export const getLanguage = () => currentLang.value
-
-export const applyDefaultLanguage = async (lang) => {
-  defaultLanguage = normalizeLanguagePreference(lang)
-  // 没有有效的本地偏好时使用站点默认语言，再将 auto 解析为浏览器语言。
-  const storedLanguage = normalizeLanguagePreference(safeStorage.getItem(LANGUAGE_STORAGE_KEY), defaultLanguage)
-  const resolvedLang = resolveLanguagePreference(storedLanguage)
-  const loaded = await loadLanguage(resolvedLang)
-  const nextLang = loaded ? resolvedLang : DEFAULT_LANGUAGE
-  currentLang.value = nextLang
-  window.dispatchEvent(new CustomEvent('languageChanged', { detail: { lang: nextLang } }))
-  return nextLang
+export const toggleLanguage = () => {
+  setLanguage(currentLang.value === 'zh' ? 'en' : 'zh')
 }
 
-export const useTranslation = () => {
-  const trans = computed(() => translations[currentLang.value] || translations[DEFAULT_LANGUAGE])
-  return trans
+export const createTranslator = locales => (key, params = null) => {
+  const dict = locales[currentLang.value] || locales.en
+  let text = dict[key] ?? locales.en[key] ?? key
+  if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replace(`{${k}}`, String(v))
+    }
+  }
+  return text
 }
 
-export {
-  AUTO_LANGUAGE,
-  DEFAULT_LANGUAGE,
-  LANGUAGES,
-  LANGUAGE_CODES,
-  LANGUAGE_MAP,
-  currentLang,
-  isSupportedLanguage,
-  normalizeLanguagePreference,
-  normalizeNotificationLanguagePreference
-}
+export const t = createTranslator(LOCALES)
+
+export const useTranslation = () => computed(() => LOCALES[currentLang.value] || LOCALES.en)

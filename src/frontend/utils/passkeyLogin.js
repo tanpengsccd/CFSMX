@@ -40,3 +40,9 @@ export function createPasskeyLoginOptions(fetchOptions, now = Date.now) {
 
   return { prepare, take, clear }
 }
+
+// 只允许配置完整且明确关闭两类验证的站点提前准备挑战。
+export function canPreparePasskey(config) {
+  return ['turnstile_enabled', 'turnstile_login_enabled'].every(key =>
+    [false, 'false', 0, '0'].includes(config?.[key]))
+}

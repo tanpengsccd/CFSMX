@@ -1,220 +1,196 @@
-import { getApiBases } from './config.js'
-import { STORAGE } from './constants.js'
+import { buildAdminEntryUrl, getApiBaseByIndex, getApiBases } from './config.js'
 import { safeStorage } from './safeStorage.js'
-import { clearVerified, getTurnstileState, saveVerified } from './turnstileStorage.js'
+import { STORAGE } from './constants.js'
+import {
+  exchanges,
+  clearStoredTurnstile,
+  getStoredTurnstileVerified,
+  setStoredTurnstileVerified,
+  turnstileScope
+} from './turnstile.js'
+
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 
 const DEFAULT_ERROR_MESSAGES = {
   401: 'Unauthorized',
   403: 'Forbidden',
   404: 'Not Found',
+  409: 'Database upgrade required',
   500: 'Internal Server Error'
 }
 
-// 启动路径等关键请求的超时时长，需通过 options.timeoutMs 显式启用；
-// 未启用的请求（如 /updateDatabase、长历史查询）保持无超时，避免误伤合法慢接口
-export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
+const gatedSites = new Set()
+let turnstileChallengeHandler = null
+let unauthorizedRedirectInFlight = false
 
-const getAdminPath = () => {
-  return '/admin'
+export const setTurnstileEnabled = (baseUrl, enabled) => {
+  const scope = turnstileScope(baseUrl)
+  if (enabled) gatedSites.add(scope)
+  else gatedSites.delete(scope)
 }
 
-const redirectToAdminLogin = () => {
-  if (typeof window === 'undefined') return
+export const registerTurnstileChallengeHandler = (handler) => {
+  turnstileChallengeHandler = typeof handler === 'function' ? handler : null
+}
 
-  const adminPath = getAdminPath()
-  if (window.location.pathname === adminPath || window.location.pathname.startsWith(`${adminPath}/`)) {
-    // 401 时 handleResponse 已清除 jwt_token，reload 后后台落到登录页，不会再次触发 401
-    window.location.reload()
-    return
+export const redirectToAdminLogin = (apiIndex = 0) => {
+  if (typeof window === 'undefined' || unauthorizedRedirectInFlight) return
+  unauthorizedRedirectInFlight = true
+  window.location.assign(buildAdminEntryUrl({ apiIndex }))
+}
+
+const createHeaders = ({
+  includeAuth = true,
+  includeTurnstileVerified = true,
+  baseUrl
+} = {}) => {
+  const headers = {
+    'Content-Type': 'application/json'
   }
 
-  window.location.assign(adminPath)
-}
-
-const createHeaders = (site, turnstileToken, { includeAuth = true, includeTurnstileVerified = true }) => {
-  const headers = { 'Content-Type': 'application/json' }
   if (includeAuth) {
     const token = safeStorage.getItem(STORAGE.JWT_TOKEN)
-    if (token) headers.Authorization = 'Bearer ' + token
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    }
   }
-  if (turnstileToken) {
-    headers['X-Turnstile-Token'] = turnstileToken
-  } else if (includeTurnstileVerified && site.verified) {
-    headers['X-Turnstile-Verified'] = site.verified
-  }
+
+  // Single-use tokens are passed explicitly by the requesting widget only.
+  const verified = includeTurnstileVerified && getStoredTurnstileVerified(baseUrl)
+  if (verified) headers['X-Turnstile-Verified'] = verified
+
   return headers
 }
 
-const handleResponse = async (res, { autoRedirect = true }) => {
-  let payload
-  try { payload = await res.json() } catch { payload = null }
-  if (res.ok) return { data: payload, status: res.status }
-
-  const code = payload?.code ?? res.status
-  const message = payload?.message ?? null
-  const error = payload?.error || (typeof code === 'string' && code) || message ||
-    DEFAULT_ERROR_MESSAGES[res.status] || 'Request failed'
-  if (res.status === 401) {
-    safeStorage.removeItem(STORAGE.JWT_TOKEN)
-    if (autoRedirect) redirectToAdminLogin()
-  }
-  return { error, code, status: res.status, message }
-}
-
-export const isVerificationFailure = (result) => result.status === 403 &&
-  [result.error, result.code, result.message].some(value =>
-    value === 'Turnstile verification failed' || value === 'verificationFailed')
-
-const doFetch = async (url, init, timeoutMs = null) => {
+const doFetch = async (url, init, timeoutMs, signal) => {
   if (!timeoutMs) {
-    return fetch(url, init)
+    return fetch(url, { ...init, signal })
   }
   const controller = new AbortController()
-  const abort = () => controller.abort()
-  if (init.signal?.aborted) abort()
-  init.signal?.addEventListener('abort', abort)
-  const timer = setTimeout(abort, timeoutMs)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await fetch(url, { ...init, signal: controller.signal })
+    return await fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal })
   } finally {
-    init.signal?.removeEventListener('abort', abort)
     clearTimeout(timer)
   }
 }
 
-// Only single-target requests may supply a challenge, never getAll/postAll.
-const fetchWithBase = async (baseUrl, url, options, method = 'GET', body = null, turnstileToken = '') => {
-  const site = getTurnstileState(baseUrl)
-  if (site.exchange && !turnstileToken && options.includeTurnstileVerified !== false) {
-    await site.exchange.promise
-  }
-
-  const headers = createHeaders(site, turnstileToken, options)
-  const sent = headers['X-Turnstile-Verified']
-  const fetchOnce = async (requestHeaders) => {
-    const res = await doFetch(`${baseUrl.replace(/\/+$/, '')}${url}`, {
-      method, headers: requestHeaders, body, signal: options.signal, credentials: 'include'
-    }, options.timeoutMs)
-    return handleResponse(res, options)
+const handleResponse = async (res, { autoRedirect, apiIndex, baseUrl, triggerTurnstileHandler, headers, method }) => {
+  if (!res.ok) {
+    const status = res.status
+    const payload = await res.json().catch(() => null)
+    const errObj = payload?.error && typeof payload.error === 'object' ? payload.error : null
+    const result = {
+      error: errObj
+        ? (errObj.message || errObj.code || DEFAULT_ERROR_MESSAGES[status] || 'Request failed')
+        : (payload?.error || DEFAULT_ERROR_MESSAGES[status] || 'Request failed'),
+      code: errObj?.code || payload?.code || status,
+      shield: payload?.shield,
+      message: errObj?.message || payload?.message || null,
+      status
+    }
+    if (status === 401) {
+      safeStorage.removeItem(STORAGE.JWT_TOKEN)
+      if (autoRedirect) redirectToAdminLogin(apiIndex)
+    }
+    if (status === 403) {
+      const sent = headers['X-Turnstile-Verified'] || ''
+      const explicit = payload?.needsTurnstile || [result.error, result.code].some(
+        value => ['verificationFailed', 'turnstileRequired', 'verificationRequired'].includes(value)
+      )
+      const generic = result.error === DEFAULT_ERROR_MESSAGES[403] && Number(result.code) === 403
+      const gatedRead = method === 'GET' && (sent || gatedSites.has(turnstileScope(baseUrl)))
+      result.needsTurnstile = Boolean(explicit || (generic && (!triggerTurnstileHandler || gatedRead)))
+      // Ignore late failures from requests sent before a newer ticket was issued.
+      if (triggerTurnstileHandler && result.needsTurnstile && sent === getStoredTurnstileVerified(baseUrl)) {
+        clearStoredTurnstile(baseUrl)
+        turnstileChallengeHandler?.(apiIndex)
+      }
+    }
+    return result
   }
 
   try {
-    let result = await fetchOnce(headers)
-    const isConfig = method === 'GET' && url === '/api/config'
-    // Old Workers reject stale config tickets. Never replay a challenge, a
-    // write, or an unrelated permission denial.
-    if (sent && method === 'GET' && (isVerificationFailure(result) ||
-        (isConfig && result.status === 403 && result.error === 'Forbidden'))) {
-      clearVerified(site, sent)
-      result = await fetchOnce(createHeaders(site, '', options))
+    const data = await res.json()
+    if (data && typeof data === 'object' && data.turnstile_verified) {
+      setStoredTurnstileVerified(String(data.turnstile_verified), baseUrl)
     }
-    if (isConfig && result.data?.verified === false) clearVerified(site, sent)
-    if (isConfig && result.data?.verified === true && result.data.turnstile_verified) {
-      saveVerified(site, result.data.turnstile_verified)
-    }
-    return { ...result, baseUrl }
-  } catch (e) {
-    if (e.name === 'AbortError') {
-      return { error: 'timeout', status: 0, baseUrl, timeout: true }
-    }
-    throw e
+    return { data, status: res.status }
+  } catch {
+    return { data: null, status: res.status }
   }
 }
 
-const request = async (method, url, body, options = {}) => {
-  const baseUrl = options.baseUrl || getApiBases()[0]
+const request = async (method, url, body = null, options = {}) => {
+  const {
+    includeAuth = true,
+    includeTurnstileVerified = true,
+    autoRedirect = true,
+    triggerTurnstileHandler = true,
+    extraHeaders = null,
+    apiIndex = 0,
+    baseUrl = null,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
+  } = options
+
+  const base = baseUrl ?? getApiBaseByIndex(apiIndex)
+  const pending = exchanges.get(turnstileScope(base))
+  if (pending && method === 'GET' && includeTurnstileVerified) await pending.promise
+  const headers = {
+    ...createHeaders({
+      includeAuth,
+      includeTurnstileVerified,
+      baseUrl: base
+    }),
+    ...(extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {})
+  }
+
   try {
-    const payload = body != null ? JSON.stringify(body) : null
-    return await fetchWithBase(baseUrl, url, options, method, payload, options.turnstileToken)
-  } catch (e) {
-    return { error: e.message || 'Network error', status: 0, baseUrl }
+    const res = await doFetch(`${base}${url}`, {
+      method,
+      headers,
+      body: body != null ? JSON.stringify(body) : undefined,
+      credentials: 'include'
+    }, timeoutMs, options.signal)
+    const result = await handleResponse(res, { autoRedirect, apiIndex, baseUrl: base, triggerTurnstileHandler, headers, method })
+    if (res.status === 403 && method === 'GET' && triggerTurnstileHandler &&
+        result.error === 'Turnstile verification failed' && headers['X-Turnstile-Verified'] &&
+        headers['X-Turnstile-Verified'] === getStoredTurnstileVerified(base)) {
+      clearStoredTurnstile(base)
+      return request(method, url, body, { ...options, includeTurnstileVerified: false, triggerTurnstileHandler: false })
+    }
+    return {
+      ...result,
+      baseUrl: base,
+      apiIndex
+    }
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      return { error: 'Request timeout', status: 0, baseUrl: base, apiIndex, timeout: true }
+    }
+    return {
+      error: error?.message || 'Network error',
+      status: 0,
+      baseUrl: base,
+      apiIndex,
+      corsError: true
+    }
   }
 }
 
 export const http = {
-  get(url, options = {}) {
-    return request('GET', url, null, options)
-  },
-
-  post(url, body = {}, options = {}) {
-    return request('POST', url, body, options)
-  },
-
-  put(url, body = {}, options = {}) {
-    return request('PUT', url, body, options)
-  },
-
-  delete(url, options = {}) {
-    return request('DELETE', url, null, options)
-  },
-
-  async getAll(url, options = {}) {
+  getByIndex: (url, apiIndex = 0, options = {}) =>
+    request('GET', url, null, { ...options, apiIndex }),
+  patchByIndex: (url, body, apiIndex = 0, options = {}) =>
+    request('PATCH', url, body, { ...options, apiIndex }),
+  postByIndex: (url, body, apiIndex = 0, options = {}) =>
+    request('POST', url, body, { ...options, apiIndex }),
+  getAll: async (url, options = {}) => {
     const bases = getApiBases()
-    if (bases.length === 0) {
-      const result = await this.get(url, options)
-      return [{ ...result, baseUrl: getApiBases()[0] }]
-    }
-
-    const promises = bases.map(baseUrl =>
-      fetchWithBase(baseUrl, url, options, 'GET', null)
+    return Promise.all(
+      bases.map((base, idx) =>
+        request('GET', url, null, { ...options, baseUrl: base, apiIndex: idx })
+      )
     )
-
-    const settled = await Promise.allSettled(promises)
-    return settled.map((r, i) => r.status === 'fulfilled' ? r.value : { error: r.reason?.message || 'Request failed', status: 0, baseUrl: bases[i] })
-  },
-
-  async getAllWithProgress(url, onResult, options = {}) {
-    const bases = getApiBases()
-    if (bases.length === 0) {
-      const result = await this.get(url, options)
-      onResult({ ...result, baseUrl: getApiBases()[0] })
-      return
-    }
-
-    const promises = bases.map(baseUrl =>
-      fetchWithBase(baseUrl, url, options, 'GET', null)
-        .then(result => {
-          onResult({ ...result, baseUrl })
-        })
-        .catch(e => {
-          const isCors = /failed to fetch|networkerror|cors/i.test(e.message)
-          onResult({ error: e.message, status: 0, baseUrl, corsError: isCors })
-        })
-    )
-
-    await Promise.allSettled(promises)
-  },
-
-  async postAll(url, body = {}, options = {}) {
-    const bases = getApiBases()
-    if (bases.length === 0) {
-      const result = await this.post(url, body, options)
-      return [{ ...result, baseUrl: getApiBases()[0] }]
-    }
-
-    const promises = bases.map(baseUrl =>
-      fetchWithBase(baseUrl, url, options, 'POST', JSON.stringify(body))
-    )
-
-    const settled = await Promise.allSettled(promises)
-    return settled.map(r => r.status === 'fulfilled' ? r.value : { error: r.reason?.message || 'Request failed', status: 0, baseUrl: '' })
-  },
-
-  getByIndex(url, index = 0, options = {}) {
-    const bases = getApiBases()
-    const base = (bases.length > 0 && bases[index] !== undefined) ? bases[index] : getApiBases()[0]
-    return this.get(url, { ...options, baseUrl: base })
-  },
-
-  postByIndex(url, body = {}, index = 0, options = {}) {
-    const bases = getApiBases()
-    const base = (bases.length > 0 && bases[index] !== undefined) ? bases[index] : getApiBases()[0]
-    return this.post(url, body, { ...options, baseUrl: base })
   }
 }
-
-export const isAdminLoggedIn = () => {
-  return !!safeStorage.getItem(STORAGE.JWT_TOKEN)
-}
-
-export default http

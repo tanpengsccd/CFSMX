@@ -159,5 +159,5 @@ export function buildBackgroundStyle(url, mobileUrl = '') {
   if (mobileBackground) {
     rules.push(`@media (max-width: 767px){${buildMobileFixedBackgroundRules(mobileBackground)}}`);
   }
-  return `<style>${rules.join('')}</style>`;
+  return `<style data-cfsmx-bg="true">${rules.join('')}</style>`;
 }

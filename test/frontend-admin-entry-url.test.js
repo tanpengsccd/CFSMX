@@ -6,7 +6,7 @@ import {
   isAdminPath,
   normalizeAdminEntryUrl,
   resolveAdminEntryUrl
-} from '../src/frontend/router/adminEntryUrl.js'
+} from '../src/frontend/utils/adminEntryUrl.js'
 
 // 复刻 vue-router createCurrentLocation 的 hash 分支（vue-router.mjs:16-26、283-288），
 // 用来断言归一化后的地址确实被 hash history 解析成后台路由 —— 这正是本次修复依赖的机制。
@@ -49,13 +49,10 @@ test('/admin 与带查询参数的回跳都归一化为标准后台地址', () =
   assert.equal(resolveAdminEntryUrl({ pathname: '/admin', hash: '#/' }), '/admin#/admin')
 })
 
-test('/admin 下的非后台 hash 一律收敛到后台首页', () => {
-  // 详情页只有域名根路径入口 /#/server/:id（见 theme-develop.md）；挂在 /admin 下的
-  // #/server/:id 不是合法入口，刷新时收回到后台，登录后由列表重新点开
-  assert.equal(resolveAdminEntryUrl({ pathname: '/admin', hash: '#/server/1' }), '/admin#/admin')
-  assert.equal(resolveAdminEntryUrl({ pathname: '/admin', hash: '#/server/1?apiIndex=1' }), '/admin#/admin')
-  assert.equal(resolveAdminEntryUrl({ pathname: '/admin', search: '?apiIndex=1', hash: '#/server/2' }), '/admin#/admin?apiIndex=1')
-  assert.equal(resolveAdminEntryUrl({ pathname: '/admin/', hash: '#/server/2' }), '/admin#/admin')
+test('/admin 刷新保留可用的详情路由，未知路由回后台', () => {
+  for (const hash of ['#/server/1', '#/server/1?apiIndex=1']) {
+    assert.equal(resolveAdminEntryUrl({ pathname: '/admin', hash }), null)
+  }
   assert.equal(resolveAdminEntryUrl({ pathname: '/admin', hash: '#/server' }), '/admin#/admin')
   assert.equal(resolveAdminEntryUrl({ pathname: '/admin', hash: '#/serverx/1' }), '/admin#/admin')
 })
@@ -121,7 +118,7 @@ test('normalizeAdminEntryUrl 只在需要改写时 replaceState，且保留 null
   assert.deepEqual(run({ pathname: '/admin', search: '?foo=1' }), [{ state: null, url: '/admin#/admin?foo=1' }])
   assert.deepEqual(run({ pathname: '/admin', hash: '#admin' }), [{ state: null, url: '/admin#/admin' }])
   assert.deepEqual(run({ pathname: '/admin', hash: '#/admin' }), [])
-  assert.deepEqual(run({ pathname: '/admin', hash: '#/server/1' }), [{ state: null, url: '/admin#/admin' }])
+  assert.deepEqual(run({ pathname: '/admin', hash: '#/server/1' }), [])
   assert.deepEqual(run({ pathname: '/', hash: '#/' }), [])
 })
 

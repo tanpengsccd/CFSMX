@@ -1,1405 +1,1657 @@
-<template>
-  <div class="container" :class="{ 'mikus-dashboard': isMikusTheme }">
-    <TerminalHeader :title="sysConfig.site_title || DEFAULT_SITE_TITLE" />
-    
-    <div v-if="isLoading" class="loading-state" :class="{ 'mikus-loading-state': isMikusTheme }">
-      <template v-if="isMikusTheme">
-        <div class="mikus-loading-inner">
-          <img class="mikus-loading-gif" :src="mikusAsset('loli.gif')" alt="Loading">
-          <div class="mikus-loading-brand">
-            <img class="mikus-loading-logo" :src="mikusAsset('miku.png')" alt="">
-            <span>{{ sysConfig.site_title || 'CF Server Monitor' }}</span>
-          </div>
-          <div class="mikus-loading-progress" aria-hidden="true">
-            <div class="mikus-loading-progress-fill"></div>
-          </div>
-          <div class="mikus-loading-status">$ {{ trans.loading }}</div>
-        </div>
-      </template>
-      <template v-else>
-        <div class="loading-spinner"></div>
-        <div class="loading-text">$ {{ trans.loading }}</div>
-      </template>
-    </div>
-
-    <template v-else>
-    <div class="nav-area">
-      <div class="header-row">
-        <div class="site-title">$ {{ sysConfig.site_title || DEFAULT_SITE_TITLE }}</div>
-        <div class="controls-group">
-          <div class="view-toggle">
-            <button
-              class="toggle-btn"
-              :class="{ active: currentView === 'bar' }"
-              @click="switchView('bar')"
-            >▤ {{ trans.barChart }}</button>
-            <button
-              class="toggle-btn"
-              :class="{ active: currentView === 'ring' }"
-              @click="switchView('ring')"
-            >◌ {{ trans.ringChart }}</button>
-            <button
-              class="toggle-btn"
-              :class="{ active: currentView === 'table' }"
-              @click="switchView('table')"
-            >≡ {{ trans.table }}</button>
-            <button
-              class="toggle-btn"
-              :class="{ active: currentView === 'map' }"
-              @click="switchView('map')"
-            >◉ {{ trans.map }}</button>
-          </div>
-        </div>
-      </div>
-      <div class="filter-wrap" ref="filterWrap">
-        <div class="filter-bar" id="ajax-filters">
-          <button
-            v-for="item in visibleFilterOptions"
-            :key="item.code"
-            type="button"
-            class="filter-tag"
-            :class="{ active: currentFilter === item.code, 'filter-tag-unknown': item.code === 'unknown' }"
-            :data-filter="item.code"
-            @click="setFilter(item.code)"
-          >
-            <span v-if="item.code === 'unknown'" class="filter-tag-icon">🏳️</span>
-            <img v-else-if="item.flagCode" :src="getPublicAssetUrl('flags/' + item.flagCode + '.svg')" :alt="item.code">
-            <span class="filter-tag-label">{{ item.label }}</span>
-            <span class="filter-tag-count">{{ item.count }}</span>
-          </button>
-          <div v-if="overflowFilterOptions.length > 0" class="filter-more" :class="{ active: isOverflowFilterActive }">
-            <button
-              type="button"
-              class="filter-tag filter-more-btn"
-              :class="{ active: isOverflowFilterActive }"
-              @click.stop="toggleFilterMore"
-            >
-              <span class="filter-tag-label">{{ filterMoreLabel }}</span>
-              <span class="filter-tag-count">{{ overflowFilterOptions.length }}</span>
-            </button>
-            <div v-if="filterMoreOpen" class="filter-more-menu">
-              <button
-                v-for="item in overflowFilterOptions"
-                :key="item.code"
-                type="button"
-                class="filter-tag filter-more-item"
-                :class="{ active: currentFilter === item.code, 'filter-tag-unknown': item.code === 'unknown' }"
-                :data-filter="item.code"
-                @click="setFilter(item.code)"
-              >
-                <span v-if="item.code === 'unknown'" class="filter-tag-icon">🏳️</span>
-                <img v-else-if="item.flagCode" :src="getPublicAssetUrl('flags/' + item.flagCode + '.svg')" :alt="item.code">
-                <span class="filter-tag-label">{{ item.label }}</span>
-                <span class="filter-tag-count">{{ item.count }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-        <div ref="filterMeasure" class="filter-measure" aria-hidden="true">
-          <button
-            v-for="item in filterOptionEntries"
-            :key="item.code"
-            type="button"
-            class="filter-tag filter-measure-tag"
-          >
-            <span v-if="item.code === 'unknown'" class="filter-tag-icon">🏳️</span>
-            <img v-else-if="item.flagCode" :src="getPublicAssetUrl('flags/' + item.flagCode + '.svg')" :alt="item.code">
-            <span class="filter-tag-label">{{ item.label }}</span>
-            <span class="filter-tag-count">{{ item.count }}</span>
-          </button>
-          <button ref="filterMoreMeasure" type="button" class="filter-tag filter-more-btn">
-            <span class="filter-tag-label">{{ filterMoreLabel }}</span>
-            <span class="filter-tag-count">{{ filterOptionEntries.length }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <ConnectionBar :statuses="statuses" :total="getApiBases().length" :now="now" :sample="lastSample" @retry="retry" />
-    <div v-if="failedSites.length" class="fleet-tools" role="alert">
-      {{ failedSites.length === getApiBases().length ? '全部站点请求失败' : '部分站点请求失败' }} · {{ failedSites.length }} 站
-      <span v-for="detail in failedDetails" :key="detail">{{ detail }}</span>
-      <span v-if="servers.length">已保留最近成功数据</span>
-      <a v-if="needsVerification" :href="pageUrl" target="_blank" rel="noopener noreferrer">{{ trans.refreshToRetry }} ↗</a>
-      <button class="btn" @click="retry">重试</button>
-    </div>
-    <div class="global-stats" :class="{ 'mikus-global-stats': isMikusTheme }">
-      <div v-if="isMikusTheme" class="mikus-stats-mascot" aria-hidden="true">
-        <img class="mikus-stats-mascot-img" :src="mikusAsset('QWQ.webp')" alt="">
-      </div>
-      <div class="stat-item">
-        <div class="stat-label">{{ trans.servers }}</div>
-        <div class="stat-main-value stat-main-value-sm stat-sub-info">
-          <span class="stat-online-color">{{ trans.online }}:{{ stats.online }}</span>
-          <span class="stat-sep">|</span>
-          <button class="stat-offline-color fleet-count" @click="showOffline">{{ trans.offline }}:{{ stats.offline }}</button>
-        </div>
-      </div>
-      <div class="stat-item">
-        <div class="stat-label">{{ trans.totalTraffic }}</div>
-        <div class="stat-main-value stat-main-value-sm">
-          <span>↓ {{ formatBytes(stats.globalNetRx) }}</span>
-          <span class="stat-sep">|</span>
-          <span>↑ {{ formatBytes(stats.globalNetTx) }}</span>
-        </div>
-      </div>
-      <div class="stat-item" :class="{ 'stat-item-full': !sysConfig.show_price }">
-        <div class="stat-label">{{ trans.realtimeSpeed }}</div>
-        <div class="stat-main-value stat-main-value-sm">
-          <span class="stat-net-down-color">↓ {{ formatBytes(stats.globalSpeedIn) }}/s</span>
-          <span class="stat-sep">|</span>
-          <span class="stat-net-up-color">↑ {{ formatBytes(stats.globalSpeedOut) }}/s</span>
-        </div>
-      </div>
-      <div
-        v-if="sysConfig.show_price"
-        class="stat-item stat-action-item"
-        @click="financeModalOpen = true"
-      >
-        <div class="stat-label">{{ trans.remainingValue }}</div>
-        <div class="stat-main-value stat-main-value-sm">
-          {{ formattedRemainingValue.symbol }}{{ formattedRemainingValue.value }}
-          <span class="finance-currency-code">{{ formattedRemainingValue.currency }}</span>
-        </div>
-      </div>
-    </div>
-
-    <FleetFilters v-model="text" :options="options" :filter="filter" @select="select" />
-    <div class="empty-state" v-if="!filteredServers.length && !sitesRemaining">
-      {{ servers.length ? '筛选无结果' : failedSites.length ? '无法获取主机列表' : '尚未添加主机' }}
-      <button v-if="servers.length" class="btn" @click="clearFilters">清除筛选</button>
-    </div>
-    <div v-if="isCardView" id="view-card" class="view-panel active" :class="{ 'high-density': filteredServers.length > 12 }">
-      <div>
-        <div v-for="group in groupedServers" :key="group.name" class="group-section">
-          <div class="group-header" :data-group="group.name">
-            <span class="prompt-sign">#</span> {{ group.name }} <span class="group-count">[{{ group.servers.length }}]</span>
-          </div>
-          <div class="servers-grid">
-            <component
-              :is="currentCardComponent"
-              v-for="server in group.servers"
-              :key="serverKey(server) + '-' + currentView"
-              :server="server"
-              :sys-config="sysConfig"
-              :to="getServerLink(server)"
-            />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="currentView === 'table' && filteredServers.length" id="view-table" class="view-panel" :class="{ active: currentView === 'table' }">
-      <div class="table-container">
-        <table class="terminal-table fleet-table">
-          <thead>
-            <tr>
-              <th></th>
-              <th class="fleet-name">{{ trans.hostname }}</th>
-              <th>{{ trans.region }}</th>
-              <th>{{ trans.osArch }}</th>
-              <th>CPU</th>
-              <th>{{ trans.ram }}</th>
-              <th>{{ trans.disk }}</th>
-              <th>{{ trans.use }}</th>
-              <th class="table-col-conn">TCP/UDP</th>
-              <th width="95">{{ trans.dl }}</th>
-              <th width="95">{{ trans.ul }}</th>
-              <th width="70">{{ trans.update }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr 
-              v-for="server in filteredServers" 
-              :key="serverKey(server)"
-              @click="goToServer(server)"
-              class="table-cursor-pointer" :class="{ 'show-metrics': expanded.has(serverKey(server)) }"
-              :data-region="(server.region || 'xx').toLowerCase()"
-            >
-              <td v-if="compact" class="summary-cell">
-                <ServerSummary :server="server" :now="now" :online="!!isServerOnline(server, now)"
-                  :href="router.resolve(getServerLink(server)).href" :expanded="expanded.has(serverKey(server))"
-                  @toggle="toggleRow(serverKey(server))" />
-              </td>
-            <template v-if="!compact || expanded.has(serverKey(server))">
-              <td class="table-center-cell compact-duplicate">
-                <div class="status-indicator table-status-indicator-inline" :style="{ background: getStatusColor(server) }"></div>
-              </td>
-              <td class="fleet-name compact-duplicate"><b class="table-server-name">{{ server.name }}</b></td>
-              <td data-label="地区">
-                <span v-if="server.region && server.region !== 'xx'" class="country-os-icons">
-                  <img :src="getPublicAssetUrl('flags/' + getFlagRegionCode(server.region) + '.svg')" :alt="server.region" class="flag-img">
-                </span>
-                <span v-else class="country-os-icons">
-                  <span class="flag-fallback">🏳️</span>
-                </span>
-                {{ (server.region || 'XX').toUpperCase() }}
-              </td>
-              <td data-label="系统">
-                <span class="table-system-info">
-                  <OsIcon :os="server.os" />
-                  <span class="os-label">{{ formatSystemOs(server.os) }} / {{ server.arch || 'N/A' }} </span>
-                </span>
-              </td>
-              <td data-label="CPU">
-                <div class="table-stat">
-                  <div class="stat-bar-container stat-bar-small table-usage-bar">
-                  <div class="stat-bar-fill" :style="{ width: (parseFloat(server.cpu) || 0) + '%', background: getUsageColor(parseFloat(server.cpu) || 0) }"></div>
-                </div>
-                  <span>{{ (parseFloat(server.cpu) || 0).toFixed(1) }}%</span>
-                </div>
-              </td>
-              <td data-label="内存">
-                <div class="table-stat">
-                  <div class="stat-bar-container table-usage-bar">
-                    <div class="stat-bar-fill" :style="{ width: (server.ram_total > 0 ? ((server.ram_used / server.ram_total) * 100).toFixed(2) : 0) + '%', background: getUsageColor(server.ram_total > 0 ? ((server.ram_used / server.ram_total) * 100) : 0) }"></div>
-                  </div>
-                  <span>{{ server.ram_total > 0 ? ((server.ram_used / server.ram_total) * 100).toFixed(2) : '0.00' }}%</span>
-                </div>
-              </td>
-              <td data-label="磁盘">
-                <div class="table-stat">
-                  <div class="stat-bar-container table-usage-bar">
-                    <div class="stat-bar-fill" :style="{ width: (server.disk_total > 0 ? ((server.disk_used / server.disk_total) * 100).toFixed(2) : 0) + '%', background: getUsageColor(server.disk_total > 0 ? ((server.disk_used / server.disk_total) * 100) : 0) }"></div>
-                  </div>
-                  <span>{{ server.disk_total > 0 ? ((server.disk_used / server.disk_total) * 100).toFixed(2) : '0.00' }}%</span>
-                </div>
-              </td>
-              <td data-label="流量" v-if="sysConfig.show_tf && server.traffic_limit">
-                <div class="table-stat">
-                    <div class="stat-bar-container stat-bar-small table-usage-bar">
-                    <div class="stat-bar-fill" :style="{ width: Math.min(100, calcTrafficUsagePercent(server)) + '%', background: getUsageColor(calcTrafficUsagePercent(server)) }"></div>
-                  </div>
-                  <span>{{ calcTrafficUsagePercent(server).toFixed(1) }}%</span>
-                </div>
-              </td>
-              <td data-label="流量" v-else>-</td>
-              <td data-label="TCP / UDP" class="table-conn-cell">
-                <span class="conn-pair">{{ formatConnPair(server) }}</span>
-              </td>
-              <td data-label="下载">{{ formatBytes(server.net_in_speed) }}/s</td>
-              <td data-label="上传">{{ formatBytes(server.net_out_speed) }}/s</td>
-              <td data-label="上报" class="update-time label-small">{{ getUpdateTime(server.last_updated) }}</td>
-            </template>
-          </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <div v-if="currentView === 'map'" id="view-map" class="view-panel" :class="{ active: currentView === 'map' }">
-      <div class="map-wrapper">
-        <div ref="mapContainer" id="map-container"></div>
-      </div>
-    </div>
-    </template>
-
-    <div v-if="!isLoading && sitesRemaining > 0" class="loading-more">
-      <div class="loading-spinner-small"></div>
-      <span>Loading remaining sites... ({{ sitesRemaining }})</span>
-    </div>
-
-    <div v-if="hasCorsError" class="modal-overlay active">
-      <div class="modal-dialog">
-        <div class="modal-header">
-          <div class="modal-title">$ cors --error</div>
-          <button class="modal-close" @click="hasCorsError = null">✕</button>
-        </div>
-        <div v-for="site in hasCorsError" :key="site" class="danger-box mb-4">
-          <div class="flex-center-gap-sm">
-            <span class="danger-label">❌ {{ site }} {{ trans.corsBlocked }}</span>
-          </div>
-        </div>
-        <div class="modal-footer flex-justify-end">
-          <button @click="hasCorsError = null" class="btn">OK</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="financeModalOpen" class="modal-overlay active" @click.self="financeModalOpen = false">
-      <div class="modal-dialog finance-modal-dialog">
-        <div class="modal-header">
-          <div class="modal-title">$ finance --summary</div>
-          <button class="modal-close" @click="financeModalOpen = false">✕</button>
-        </div>
-
-        <div class="finance-summary-grid">
-          <div v-for="item in financeSummaryItems" :key="item.label" class="finance-summary-card">
-            <div class="finance-summary-label">{{ item.label }}</div>
-            <div class="finance-summary-value">
-              <span class="finance-summary-symbol">{{ item.symbol }}</span>{{ item.value }}
-            </div>
-          </div>
-        </div>
-
-        <div class="finance-rate-toolbar">
-          <div>
-            <div class="finance-section-label">{{ trans.todayExchangeRates }}</div>
-            <div class="finance-source-text">{{ trans.exchangeRateSource }}: {{ financeRateSourceText }}</div>
-          </div>
-          <label class="finance-currency-picker">
-            <span>{{ trans.exchangeRateBase }}</span>
-            <select :value="financeCurrency" class="form-select" @change="setFinanceCurrency">
-              <option v-for="currency in financeRateCurrencies" :key="currency" :value="currency">
-                {{ currency }}
-              </option>
-            </select>
-          </label>
-        </div>
-
-        <div class="finance-rate-grid">
-          <div v-for="row in exchangeRateRows" :key="row.currency" class="finance-rate-row">
-            <span>{{ row.currency }}</span>
-            <b>{{ row.targetSymbol }}{{ row.rate }}</b>
-          </div>
-        </div>
-
-        <div class="finance-modal-meta">
-          <span>{{ trans.configuredPrices }}: {{ financeSummary.configuredCount }}</span>
-          <span>{{ trans.expired }}: {{ financeSummary.expiredCount }}</span>
-          <span>{{ trans.financeMissingExpire }}: {{ financeSummary.missingExpireCount }}</span>
-        </div>
-
-        <div class="modal-footer flex-justify-end">
-          <button @click="financeModalOpen = false" class="btn">OK</button>
-        </div>
-      </div>
-    </div>
-
-    <LiveConnectionTimeoutModal
-      :show="showLiveTimeoutModal"
-      :trans="trans"
-      @close="closeLiveConnection"
-      @continue="continueLiveConnection"
-    />
-
-    <Footer />
-  </div>
-</template>
-
 <script setup>
-import { safeStorage } from '../utils/safeStorage.js'
-import { ref, computed, inject, provide, nextTick, onMounted, onUnmounted, watch } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { monitorSite } from '../utils/shieldMonitor.js'
-import { http } from '../utils/http.js'
-import ConnectionBar from '../components/ConnectionBar.vue'
-import ServerSummary from '../components/ServerSummary.vue'
-import FleetFilters from '../components/FleetFilters.vue'
-import { useCompactTable } from '../composables/useCompactTable.js'
-import { useFleet } from '../composables/useFleet.js'
-import { sampleTime, serverKey, ageText } from '../utils/fleet.js'
-import TerminalHeader from '../components/TerminalHeader.vue'
-import ServerBarCard from '../components/ServerBarCard.vue'
-import ServerRingCard from '../components/ServerRingCard.vue'
-import Footer from '../components/Footer.vue'
-import OsIcon from '../components/OsIcon.vue'
+import { Icon } from '@iconify/vue'
+import ControlIcon from '../components/ui/ControlIcon.vue'
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useAdminEditDeepLink } from '../composables/useAdminEditDeepLink.js'
+import { persistOrder } from '../utils/batchSelection.js'
+import { useRoute, useRouter } from 'vue-router'
+import FleetConnection from '../components/FleetConnection.vue'
+import { sources, clock as nowTick, connectedCount, retryFleet, observeSource, sourceClock } from '../composables/useFleetConnection.js'
+import { nodeMetrics } from '../utils/metricCatalog.js'
+import { TIME } from '../utils/constants.js'
+import ColumnManagerPopover from '../components/ColumnManagerPopover.vue'
+import ShieldBanner from '../components/ShieldBanner.vue'
+import { monitorSite, observeShield, shields } from '../utils/shieldMonitor.js'
 import LiveConnectionTimeoutModal from '../components/LiveConnectionTimeoutModal.vue'
-import { subscriptionGroups } from '../../utils/liveSubscription.js'
-import { fetchConfig, LAST_AGENT_VERSION, fetchServersAllWithProgress, formatBytes, createLiveSocket, getFlagRegionCode, isServerOnline, normalizeLiveSocketTimeoutMinutes } from '../utils/api.js'
-import { calcTrafficUsagePercent, getUsageColor } from '../composables/useServerCardData'
-import { getTitle, hasMultipleApiBases, getApiBases, getPublicAssetUrl } from '../utils/config'
-import { currentLang, useTranslation } from '../utils/i18n.js'
-import { TIME, DEFAULT_SITE_TITLE, STORAGE, LATENCY_WINDOW } from '../utils/constants'
-import { normalizeTimestamp as normalizeMetricTimestamp } from '../utils/time.js'
-import { normalizeDashboardView, normalizeDisplayMode, resolveDisplayMode } from '../utils/displayMode.js'
-import { getPlaybackElapsedMs, resolvePlaybackCursor } from '../utils/playback.js'
-import { getMikusAssetUrl, isMikusThemeEnabled, normalizeThemeOptions, setMikusThemeClass } from '../utils/themeOptions.js'
-import {
-  CURRENCY_SYMBOLS,
-  DEFAULT_EXCHANGE_RATES,
-  DISPLAY_FINANCE_CURRENCIES,
-  calculateFinanceSummary,
-  convertCnyAmount,
-  formatFinanceAmount,
-  getDailyExchangeRates,
-  getStoredFinanceCurrency,
-  normalizeFinanceCurrency,
-  setStoredFinanceCurrency
-} from '../utils/finance.js'
+import NodeCard from '../components/NodeCard.vue'
+import NodeList from '../components/NodeList.vue'
+import OverviewStats from '../components/OverviewStats.vue'
+import PingQuickModal from '../components/PingQuickModal.vue'
+import ServerDetailModal from '../components/ServerDetailModal.vue'
+import { useAdminSession } from '../composables/useAdminSession.js'
+import { batchTargets } from '../utils/batchSelection.js'
+import { useAdaptiveView, useClientPreferences } from '../composables/useClientPreferences.js'
+import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
+import { useThemeOptions } from '../composables/useThemeOptions.js'
+import { useVisibilityLifecycle } from '../composables/useVisibilityLifecycle.js'
+import { buildServerKey, createLiveSocket, fetchServersAll, getFlagRegionCode, displayConfig, getCachedSiteConfigs } from '../utils/api.js'
+import { buildAdminEntryUrl, getBackendStaticAssetUrl, getApiBases } from '../utils/config.js'
+import { currentLang, t } from '../utils/i18n.js'
+import { sortServers } from '../utils/nodeSort.js'
+import { getRegionDisplayName } from '../utils/regionNames.js'
+import { appendLiveLatencyPoint, mergeServerSample } from '../utils/sampleMerge.js'
+import { openUrlInNewTab, shouldOpenEditInNewTab } from '../utils/viewport.js'
 
-const servers = ref([])
-const stats = ref({ total: '-', online: 0, offline: 0, globalNetRx: 0, globalNetTx: 0, globalSpeedIn: 0, globalSpeedOut: 0 })
-const unknownStats = ref(0)
-const appConfig = inject('appConfig', null)
-const sysConfig = ref({
-  show_price: true,
-  show_expire: true,
-  show_tf: true,
-  show_three_net_details: true,
-  custom_ct_name: appConfig?.custom_ct_name || '电信',
-  custom_cu_name: appConfig?.custom_cu_name || '联通',
-  custom_cm_name: appConfig?.custom_cm_name || '移动',
-  custom_bd_name: appConfig?.custom_bd_name || 'BGP',
-  node_1_name: appConfig?.node_1_name || 'Node 1',
-  node_2_name: appConfig?.node_2_name || 'Node 2',
-  node_3_name: appConfig?.node_3_name || 'Node 3',
-  node_4_name: appConfig?.node_4_name || 'Node 4',
-  frontend_ws_timeout_minutes: normalizeLiveSocketTimeoutMinutes(appConfig?.frontend_ws_timeout_minutes),
-  display_mode: 'bar',
-  site_title: DEFAULT_SITE_TITLE,
-  theme_options: normalizeThemeOptions(appConfig?.theme_options),
-  latency_window: appConfig?.latency_window || {
-    points: LATENCY_WINDOW.POINTS,
-    hours: LATENCY_WINDOW.HOURS
+// Lazy-loaded Admin Modals (zero JS downloaded for unauthenticated visitors!)
+const QuickDdnsModal = defineAsyncComponent(() => import('../components/admin/QuickDdnsModal.vue'))
+const AddServerModal = defineAsyncComponent(() => import('../components/admin/AddServerModal.vue'))
+const EditServerModal = defineAsyncComponent(() => import('../components/admin/EditServerModal.vue'))
+const BatchEditModal = defineAsyncComponent(() => import('../components/admin/BatchEditModal.vue'))
+const CopyCommandModal = defineAsyncComponent(() => import('../components/admin/CopyCommandModal.vue'))
+const AutoDiscoveryModal = defineAsyncComponent(() => import('../components/admin/AutoDiscoveryModal.vue'))
+const DeleteServerModal = defineAsyncComponent(() => import('../components/admin/DeleteServerModal.vue'))
+
+const appState = inject('appState')
+const route = useRoute()
+const router = useRouter()
+const {
+  visitorPreviewMode,
+  selectedApiIndex,
+  adminGlobalDdnsEnabled,
+  setFleetCounts,
+  navigateAdmin,
+  showAdminToast
+} = useAdminSession()
+const { themeOptions } = useThemeOptions()
+const { perf } = usePerformanceSettings()
+const {
+  detailMode: savedDetail,
+  detailSelected,
+  rowDensity,
+  pinnedColumns,
+  hiddenColumns,
+  columnWidths,
+  sortKey,
+  sortDir,
+  offlineLast,
+  selectedGroup,
+  latencyWindow,
+  selectSortKey,
+  toggleSortDir,
+  toggleColumnPin,
+  toggleColumnVisibility,
+  setColumnWidth,
+  resetColumnWidth,
+  setLatencyWindow,
+  resetColumnPreferences
+} = useClientPreferences()
+
+const adminMode = computed(() => Boolean(appState.isLoggedIn.value && !visitorPreviewMode.value))
+// Strictly Row-Only ("行风格") when managing servers in Admin Mode
+const effectiveViewMode = computed(() => (adminMode.value ? 'list' : viewMode.value))
+
+const root = ref(null)
+const configs = ref([])
+const { viewMode, preference, band } = useAdaptiveView(root, visitorPreviewMode, appState.embedMode, configs)
+const expandedKey = ref('')
+// Full tables on smaller layouts require a deliberate choice in this context.
+const tableLayoutMeta = ref({ availableColumns: [], narrowGuardActive: false, fitsDetail: false })
+const fullTable = ref(false)
+const detailMode = computed({
+  get: () => band.value === 'l' ? savedDetail.value && (detailSelected.value || tableLayoutMeta.value.fitsDetail) : fullTable.value,
+  set(value) {
+    if (band.value === 'l') savedDetail.value = value
+    else fullTable.value = value
   }
+})
+watch([band, adminMode], () => { fullTable.value = false })
+watch([band, adminMode, effectiveViewMode, detailMode], async () => {
+  const nodes = () => Array.from(root.value?.querySelectorAll('[data-node]') || [])
+  const first = nodes().find(el => el.getBoundingClientRect().bottom > 104)
+  if (!first) return
+  const offset = first.getBoundingClientRect().top
+  if (offset > 160) return
+  await nextTick()
+  const anchor = nodes().find(el => el.dataset.node === first.dataset.node)
+  if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - offset)
+})
+
+const selectedRegion = ref('')
+
+const loading = ref(true)
+const loadError = ref('')
+const hasCorsError = ref(false)
+const fleet = ref([])
+const faultFilter = ref('all')
+const faultsFirst = ref(false)
+const controlsOpen = ref(false)
+const headerHeight = ref(0)
+const chipTrack = ref(null)
+const edge = ref('right')
+let headerObserver
+const syncChips = () => {
+  const el = chipTrack.value
+  if (!el) return
+  const left = el.scrollLeft > 1
+  const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
+  edge.value = left && right ? 'both' : left ? 'left' : right ? 'right' : ''
+}
+watch([chipTrack, band, currentLang], () => nextTick(syncChips))
+const servers = computed(() => {
+  const list = adminMode.value
+    ? fleet.value.filter(s => s.apiIndex === selectedApiIndex.value && s._adminHydrated)
+    : fleet.value.filter(s => !Number(s.is_hidden))
+  return list.map(server => {
+    const index = server.apiIndex
+    const config = configs.value[index] || {}
+    const now = sourceClock(sources.value[index], nowTick.value)
+    return { ...server, sysConfig: config, _metrics: nodeMetrics(server, config, now, currentLang.value) }
+  })
+})
+const stats = ref({
+  total: 0,
+  online: 0,
+  offline: 0,
+  globalSpeedIn: 0,
+  globalSpeedOut: 0,
+  globalNetTx: 0,
+  globalNetRx: 0
 })
 const regionStats = ref({})
-const currentView = ref('bar')
-const currentFilter = ref('all')
-const filterWrap = ref(null)
-const filterMeasure = ref(null)
-const filterMoreMeasure = ref(null)
-const filterVisibleCount = ref(Number.POSITIVE_INFINITY)
-const filterMoreOpen = ref(false)
-const mapContainer = ref(null)
-const statuses = ref([])
-const failedSites = ref([])
-const pageUrl = window.location.href
-const needsVerification = computed(() => failedSites.value.some(site => site.reason === 'verificationFailed'))
-const { compact, expanded, toggleRow } = useCompactTable()
-const index = new Map()
-const lifecycle = new AbortController()
-let disposed = false
-let request = null
-const failedDetails = computed(() => failedSites.value.map(({ source, reason }) => {
-  const sample = servers.value.reduce((time, row) => row.source === source ? Math.max(time, sampleTime(row)) : time, 0)
-  const issue = reason === 'verificationFailed' ? trans.value.verificationFailed : reason === 'timeout' ? '超时' : '请求失败'
-  return `站点 ${getApiBases().indexOf(source) + 1} · ${issue} · ${ageText(sample, now.value)}`
-}))
-const lastSample = computed(() => servers.value.reduce((max, row) => Math.max(max, sampleTime(row)), 0))
-const isLoading = ref(true)
-const sitesRemaining = ref(0)
-const hasCorsError = ref(null)
-const financeModalOpen = ref(false)
-const showLiveTimeoutModal = ref(false)
-const financeCurrency = ref('CNY')
-const exchangeRates = ref(DEFAULT_EXCHANGE_RATES)
-const exchangeRateSource = ref('default')
-const now = ref(Date.now())
-const router = useRouter()
+const searchQuery = ref('')
 
-const trans = useTranslation()
-const financeRateCurrencies = DISPLAY_FINANCE_CURRENCIES
-const isMikusTheme = computed(() => isMikusThemeEnabled(sysConfig.value.theme_options))
+// Admin-only management state (only populated when adminMode is true or hydrated on demand)
+const adminApiSecret = ref('')
+const ddnsLock = ref('globalDdnsOff')
+const adminSettings = ref({})
+const adminSettingsLoaded = ref(false)
+const editHydrating = ref(false)
+const batchMode = ref(false)
+const selectedIds = ref([])
+const ddnsBusyMap = reactive({})
+const syncingAllDdns = ref(false)
+const refreshingCache = ref(false)
 
-const mikusAsset = (filename) => getMikusAssetUrl(filename)
+// Lazy admin modal states
+const showAddModal = ref(false)
+const showAutoDiscoveryModal = ref(false)
+const showBatchEditModal = ref(false)
+const quickDdnsServer = ref(null)
+const quickDdnsAutoEnable = ref(false)
+const editServerTarget = ref(null)
+const copyCmdServer = ref(null)
+const deleteServerTarget = ref(null)
 
-watch(isMikusTheme, (enabled) => {
-  setMikusThemeClass(enabled)
-}, { immediate: true })
+// Detail Modal & Ping Quick Modal state (both reuse homepage subscribe=all WS!)
+const activeDetailKey = ref('')
+const activePingKey = ref('')
 
-const financeSummary = computed(() => calculateFinanceSummary(servers.value, exchangeRates.value, now.value))
-const formattedRemainingValue = computed(() => formatFinanceMetric(financeSummary.value.remainingValueCNY))
-const formattedTotalValue = computed(() => formatFinanceMetric(financeSummary.value.totalValueCNY))
-const formattedMonthlyAverageCost = computed(() => formatFinanceMetric(financeSummary.value.monthlyAverageCostCNY))
-
-const createFinanceSummaryItem = (label, metric) => ({
-  label,
-  symbol: metric.symbol,
-  value: metric.value
+const detailModalOpen = computed({
+  get: () => Boolean(activeDetailKey.value),
+  set: (v) => { if (!v) activeDetailKey.value = '' }
 })
 
-const financeSummaryItems = computed(() => [
-  createFinanceSummaryItem(trans.value.totalValue, formattedTotalValue.value),
-  createFinanceSummaryItem(trans.value.remainingValue, formattedRemainingValue.value),
-  createFinanceSummaryItem(trans.value.monthlyAverageCost, formattedMonthlyAverageCost.value)
-])
-
-const exchangeRateRows = computed(() => {
-  const baseRate = exchangeRates.value[financeCurrency.value] || DEFAULT_EXCHANGE_RATES[financeCurrency.value] || 1
-  return financeRateCurrencies.map(currency => {
-    const targetRate = exchangeRates.value[currency] || DEFAULT_EXCHANGE_RATES[currency] || 1
-    const rate = targetRate / baseRate
-    return {
-      currency,
-      targetSymbol: CURRENCY_SYMBOLS[currency] || '',
-      rate: new Intl.NumberFormat('zh-CN', {
-        maximumFractionDigits: 6,
-        minimumFractionDigits: 6
-      }).format(rate)
-    }
-  })
+const pingModalOpen = computed({
+  get: () => Boolean(activePingKey.value),
+  set: (v) => { if (!v) activePingKey.value = '' }
 })
 
-const financeRateSourceText = computed(() => {
-  const sourceText = {
-    network: trans.value.financeRateNetwork,
-    cache: trans.value.financeRateCache,
-    'stale-cache': trans.value.financeRateStaleCache,
-    default: trans.value.financeRateDefault
-  }
-  return sourceText[exchangeRateSource.value] || sourceText.default
-})
-
-const formatFinanceMetric = (amountCNY) => {
-  return formatFinanceAmount(convertCnyAmount(amountCNY, financeCurrency.value, exchangeRates.value), financeCurrency.value)
-}
-
-const setFinanceCurrency = (event) => {
-  const currency = normalizeFinanceCurrency(event?.target?.value)
-  financeCurrency.value = currency
-  setStoredFinanceCurrency(currency)
-}
-
-const loadFinanceRates = async () => {
-  try {
-    const { rates, source } = await getDailyExchangeRates()
-    exchangeRates.value = rates
-    exchangeRateSource.value = source
-  } catch (e) {
-    console.log('[INFO] Finance rates fallback:', e)
-    exchangeRates.value = DEFAULT_EXCHANGE_RATES
-    exchangeRateSource.value = 'default'
-  }
-}
-
-const filterOptions = computed(() => {
-  const normalizedStats = {}
-  for (const code in regionStats.value) {
-    const lower = code.toLowerCase()
-    if (lower === 'xx') continue
-    normalizedStats[lower] = regionStats.value[code]
-  }
-  const sortedRegionStats = Object.fromEntries(
-    Object.entries(normalizedStats).sort(([codeA, countA], [codeB, countB]) => {
-      if (countB !== countA) return countB - countA
-      return codeA.localeCompare(codeB)
-    })
-  )
-  const opts = { ...sortedRegionStats }
-  if (unknownStats.value > 0) opts.unknown = unknownStats.value
-  return opts
-})
-
-const getFilterLabel = (code) => {
-  if (code === 'unknown') return '?'
-  return code.toUpperCase()
-}
-
-const filterOptionEntries = computed(() => Object.entries(filterOptions.value).map(([code, count]) => ({
-  code,
-  count,
-  label: getFilterLabel(code),
-  flagCode: code !== 'all' && code !== 'unknown' ? getFlagRegionCode(code) : ''
-})))
-
-const filterMoreLabel = computed(() => trans.value.filterMore)
-const visibleFilterOptions = computed(() => filterOptionEntries.value.slice(0, filterVisibleCount.value))
-const overflowFilterOptions = computed(() => filterOptionEntries.value.slice(filterVisibleCount.value))
-const isOverflowFilterActive = computed(() => overflowFilterOptions.value.some(item => item.code === currentFilter.value))
-
-let filterResizeObserver = null
-let filterMeasureTimer = null
-
-const getFilterMaxRows = () => window.matchMedia('(max-width: 768px)').matches ? 2 : 1
-
-const getWrappedRowCount = (widths, wrapWidth, gap) => {
-  if (widths.length === 0) return 0
-
-  let rows = 1
-  let rowWidth = 0
-
-  for (const width of widths) {
-    const nextWidth = rowWidth > 0 ? rowWidth + gap + width : width
-    if (nextWidth <= wrapWidth || rowWidth === 0) {
-      rowWidth = nextWidth
-    } else {
-      rows += 1
-      rowWidth = width
-    }
-  }
-
-  return rows
-}
-
-const updateFilterVisibleCount = () => {
-  const entries = filterOptionEntries.value
-  const wrapEl = filterWrap.value
-  const measureEl = filterMeasure.value
-  if (!wrapEl || !measureEl || entries.length === 0) {
-    filterVisibleCount.value = entries.length
-    return
-  }
-
-  const wrapWidth = wrapEl.clientWidth
-  const itemEls = Array.from(measureEl.querySelectorAll('.filter-measure-tag'))
-  if (wrapWidth <= 0 || itemEls.length === 0) return
-
-  const gap = Number.parseFloat(window.getComputedStyle(measureEl).columnGap) || 0
-  const itemWidths = itemEls.map(el => el.offsetWidth)
-  const maxRows = getFilterMaxRows()
-
-  if (getWrappedRowCount(itemWidths, wrapWidth, gap) <= maxRows) {
-    filterVisibleCount.value = entries.length
-    filterMoreOpen.value = false
-    return
-  }
-
-  const moreWidth = filterMoreMeasure.value?.offsetWidth || 70
-  let visibleCount = 0
-
-  for (let index = 0; index < itemWidths.length; index += 1) {
-    const nextVisibleCount = index + 1
-    const testWidths = [...itemWidths.slice(0, nextVisibleCount), moreWidth]
-    if (getWrappedRowCount(testWidths, wrapWidth, gap) > maxRows) break
-    visibleCount = nextVisibleCount
-  }
-
-  filterVisibleCount.value = Math.max(1, Math.min(visibleCount, entries.length - 1))
-}
-
-const scheduleFilterMeasurement = () => {
-  if (filterMeasureTimer) clearTimeout(filterMeasureTimer)
-  filterMeasureTimer = setTimeout(async () => {
-    filterMeasureTimer = null
-    await nextTick()
-    updateFilterVisibleCount()
-  }, 0)
-}
-
-const toggleFilterMore = () => {
-  filterMoreOpen.value = !filterMoreOpen.value
-}
-
-const closeFilterMoreOnOutsideClick = (event) => {
-  if (!filterWrap.value?.contains(event.target)) filterMoreOpen.value = false
-}
-
-watch(
-  () => filterOptionEntries.value.map(item => `${item.code}:${item.count}:${item.label}`).join('|'),
-  scheduleFilterMeasurement,
-  { flush: 'post' }
+const activeDetailServer = computed(() =>
+  activeDetailKey.value ? servers.value.find(s => s._key === activeDetailKey.value) || null : null
 )
 
-watch(filterMoreLabel, scheduleFilterMeasurement, { flush: 'post' })
+const activePingServer = computed(() =>
+  activePingKey.value ? servers.value.find(s => s._key === activePingKey.value) || null : null
+)
 
-provide('dashboardClock', now)
-const fleetTime = ref(now.value)
-const regionRows = computed(() => {
-  if (currentFilter.value === 'all') return servers.value
-  if (currentFilter.value === 'unknown') return servers.value.filter(s => !s.region)
-  return servers.value.filter(s => (s.region || 'xx').toLowerCase() === currentFilter.value)
+const mergedSysConfig = computed(() => {
+  const visible = new Set(servers.value.map(s => s.sysConfig))
+  const union = visible.size === 1 ? { ...visible.values().next().value } : {}
+  for (const k of ['show_price', 'show_tf', 'show_expire', 'show_three_net_details']) {
+    union[k] = [...visible].some(config => config[k])
+  }
+  return union
 })
-const { text, filter, options, results: filteredServers, select } = useFleet(regionRows,
-  row => isServerOnline(row, fleetTime.value), fleetTime,
-  row => appConfig?.site_configs?.[getApiBases().indexOf(row.source)]?.last_agent_version || LAST_AGENT_VERSION.value)
-const clearFilters = () => {
-  text.value = ''
-  currentFilter.value = 'all'
-  select('all')
-}
-const showOffline = () => {
-  text.value = ''
-  currentFilter.value = 'all'
-  if (filter.value !== 'offline') select('offline')
-  if (currentView.value === 'map') switchView('table')
-}
-const groupedServers = computed(() => {
-  const groups = Object.create(null)
-  const order = []
-  filteredServers.value.forEach(server => {
-    const groupName = server.server_group || 'Default'
-    if (!groups[groupName]) {
-      groups[groupName] = []
-      order.push(groupName)
-    }
-    groups[groupName].push(server)
-  })
-  return order.map(name => ({ name, servers: groups[name] }))
+watch(mergedSysConfig, config => {
+  if (!servers.value.length) return
+  if (!config.show_expire && faultFilter.value === 'expiry') faultFilter.value = 'all'
+  if (!config.show_tf && sortKey.value.startsWith('traffic')) sortKey.value = 'default'
 })
 
-const isCardView = computed(() => currentView.value === 'bar' || currentView.value === 'ring')
-const currentCardComponent = computed(() => currentView.value === 'ring' ? ServerRingCard : ServerBarCard)
+const selectedServersForBatch = computed(() =>
+  batchTargets(servers.value, selectedIds.value, selectedApiIndex.value))
+const hiddenCount = computed(() => selectedIds.value.length -
+  displayServers.value.filter(s => selectedIds.value.includes(s._key)).length)
+const allSelected = computed(() => displayServers.value.length > 0 &&
+  displayServers.value.every(s => selectedIds.value.includes(s._key)))
+const canReorder = computed(() => adminMode.value && batchMode.value &&
+  faultFilter.value === 'all' && !faultsFirst.value && sortKey.value === 'default' && sortDir.value === 1 && !offlineLast.value &&
+  !selectedRegion.value && !searchQuery.value.trim() && selectedGroup.value === 'all')
 
-const switchView = (viewName) => {
-  const normalizedView = normalizeDashboardView(viewName, sysConfig.value.display_mode)
-  currentView.value = normalizedView
-  safeStorage.setItem(STORAGE.VIEW_PREFERENCE, normalizedView)
-}
+const hasAnyEnabledDdnsNode = computed(() =>
+  servers.value.some(s => Boolean(s.ddns?.enabled))
+)
 
-const setFilter = (code) => {
-  const nextFilter = code.toLowerCase()
-  currentFilter.value = currentFilter.value === nextFilter ? 'all' : nextFilter
-  filterMoreOpen.value = false
-}
+// WS lifecycle & throttled batch buffer (at most 1 reactive flush per perf.renderThrottleMs >= 1000ms)
+const liveSockets = new Map()
+let serverIdsByApiIndex = new Map()
+const pendingSamples = new Map()
+let flushTimer = null
+const showTimeoutModal = ref(false)
+const userDeclinedTimeout = ref(false)
+let destroyed = false
+let adminApiModulePromise = null
 
-const getStatusColor = (server) => {
-  return isServerOnline(server, now.value) ? 'var(--accent-green)' : 'var(--accent-red)'
-}
-
-const formatConnCount = (value) => {
-  const number = Number.parseInt(value, 10)
-  if (!Number.isFinite(number) || number < 0) return '0'
-  return number.toLocaleString('en-US')
-}
-
-const formatConnPair = (server) => `${formatConnCount(server.tcp_conn)} / ${formatConnCount(server.udp_conn)}`
-
-const formatSystemOs = (value) => {
-  const raw = String(value || '').trim()
-  if (!raw) return 'N/A'
-  return raw
-    .replace(/\s+gnu\/linux(?=\s|$)/gi, '')
-    .replace(/\s+linux(?=\s|$)/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim() || raw
-}
-
-const getUpdateTime = (lastUpdated) => {
-  if (!lastUpdated) return '-'
-  const date = new Date(lastUpdated)
-  const diff = now.value - date.getTime()
-
-  const lang = currentLang.value
-  // 时间差为负或小于1秒时，显示0秒前
-  if (diff < 1000) {
-    return lang === 'zh' ? `0${trans.value.secondsAgo}` : `0 ${trans.value.secondsAgo}`
+const getAdminApi = () => {
+  if (!adminApiModulePromise) {
+    adminApiModulePromise = import('../utils/adminApi.js')
   }
+  return adminApiModulePromise
+}
 
-  const seconds = Math.floor(diff / 1000)
-  const minutes = Math.floor(seconds / 60)
-  const hours = Math.floor(minutes / 60)
-  const days = Math.floor(hours / 24)
-
-  if (seconds < 60) {
-    return lang === 'zh' ? `${seconds}${trans.value.secondsAgo}` : `${seconds} ${trans.value.secondsAgo}`
-  } else if (minutes < 60) {
-    return lang === 'zh' ? `${minutes}${trans.value.minutesAgo}` : `${minutes} ${trans.value.minutesAgo}`
-  } else if (hours < 24) {
-    return lang === 'zh' ? `${hours}${trans.value.hoursAgo}` : `${hours} ${trans.value.hoursAgo}`
-  } else if (days < 30) {
-    return lang === 'zh' ? `${days}${trans.value.daysAgo}` : `${days} ${trans.value.daysAgo}`
-  } else {
-    return date.toLocaleString(undefined, { hour12: false })
+const clearFlushTimer = () => {
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
   }
 }
 
-const PLAYBACK_TICK_MS = 1000
-const MAX_BUFFER_SAMPLES_PER_SERVER = 600
-const playbackBuffers = new Map()
-
-const getServerReportTimestamp = (server, fallback = null) => {
-  return normalizeMetricTimestamp(server?.report_timestamp ?? server?.last_updated, fallback)
-}
-
-const getServerSampleTimestamp = (server) => {
-  return normalizeMetricTimestamp(server?.sample_timestamp ?? server?.timestamp ?? server?.last_updated, null)
-}
-
-const getServerDisplayTimestamp = (server) => {
-  return normalizeMetricTimestamp(server?.display_timestamp, null)
-}
-
-const withDisplayTiming = (server, displayTs = null, currentTs = Date.now()) => {
-  const reportTs = getServerReportTimestamp(server, null)
-  const sampleTs = getServerSampleTimestamp(server) || displayTs || reportTs
-  const ownTs = normalizeMetricTimestamp(displayTs, getServerDisplayTimestamp(server) || sampleTs || reportTs)
-  const timed = {
-    ...server,
-    current_timestamp: currentTs
-  }
-  if (reportTs) {
-    timed.report_timestamp = reportTs
-    timed.last_updated = reportTs
-  }
-  if (!sampleTs || !ownTs) return timed
-  return {
-    ...timed,
-    sample_timestamp: sampleTs,
-    display_timestamp: ownTs,
-    sample_lag_seconds: Math.max(0, Math.floor((ownTs - sampleTs) / 1000))
-  }
-}
-
-const toLiveSample = (serverId, data, timestamp, reportTs) => {
-  if (!serverId || !data) return
-  const ts = normalizeMetricTimestamp(timestamp ?? data.sample_timestamp ?? data.last_updated ?? data.timestamp, null)
-  if (!ts) return null
-  return {
-    serverId,
-    ts,
-    data,
-    reportTs
-  }
-}
-
-const queueLiveSamples = (serverId, samples, reportTs, { replayCachedReport = false, reportAgeMs = 0 } = {}) => {
-  if (!serverId || !Array.isArray(samples) || samples.length === 0) return
-
-  const normalized = samples
-    .map(sample => toLiveSample(serverId, sample.data, sample.ts, reportTs))
-    .filter(Boolean)
-    .sort((a, b) => a.ts - b.ts)
-
-  if (normalized.length === 0) return
-
-  const current = index.get(serverId)
-  if (!current || (!replayCachedReport && reportTs < getServerReportTimestamp(current))) return
-  const currentTs = getServerSampleTimestamp(current)
-  const currentDisplayTs = getServerDisplayTimestamp(current)
-  const incoming = replayCachedReport
-    ? normalized
-    : normalized.filter(sample => !currentTs || sample.ts > currentTs)
-  if (incoming.length === 0) return
-
-  const playbackStartTs = resolvePlaybackCursor(incoming[0].ts, currentDisplayTs, {
-    replayCachedReport,
-    reportAgeMs
-  })
-  if (playbackStartTs === null) return
-
-  if (incoming.length === 1) {
-    playbackBuffers.delete(serverId)
-    const sample = incoming[0]
-    applyServerSample(serverId, sample.data, sample.ts, playbackStartTs, reportTs)
-    return
-  }
-
-  const unique = []
-  const seen = new Set()
-  for (const sample of incoming) {
-    if (seen.has(sample.ts)) continue
-    seen.add(sample.ts)
-    unique.push(sample)
-  }
-  playbackBuffers.set(serverId, unique.slice(-MAX_BUFFER_SAMPLES_PER_SERVER))
-  applyPlaybackSamplesForServer(serverId, playbackStartTs)
-}
-
-const queueLiveMessage = (msg, { replayCachedReport = false, source } = {}) => {
-  if (!msg || msg.type !== 'batchUpdate') return
-
-  const messageReportTs = normalizeMetricTimestamp(msg.ts, Date.now())
-
-  const updates = Array.isArray(msg.updates) ? msg.updates : []
-
-  for (const update of updates) {
-    if (!update || !update.serverId) continue
-    const samples = Array.isArray(update.samples) ? update.samples : []
-    const reportTs = normalizeMetricTimestamp(update.reportTs ?? update.report_timestamp, messageReportTs)
-    const reportAgeMs = replayCachedReport ? update.reportAgeMs : 0
-
-    const liveSamples = []
-    for (const sample of samples) {
-      if (!sample || typeof sample !== 'object') continue
-      const data = sample.data || sample.payload || sample.metrics
-      if (!data) continue
-      liveSamples.push({
-        ts: sample.ts ?? sample.timestamp ?? data.sample_timestamp ?? data.last_updated ?? data.timestamp ?? update.ts ?? msg.ts,
-        data
-      })
-    }
-    queueLiveSamples(serverKey({ source: source ?? update.source, id: update.serverId }), liveSamples, reportTs, { replayCachedReport, reportAgeMs })
-  }
-}
-
-const replayLatestReportUpdates = (data) => {
-  const updates = Array.isArray(data?.latestReportUpdates) ? data.latestReportUpdates : []
-  if (updates.length === 0) return
-  queueLiveMessage({ type: 'batchUpdate', ts: Date.now(), updates }, { replayCachedReport: true })
-}
-
-const applyServerSample = (serverId, data, sampleTs, displayTs, reportTs = null) => {
-  if (!serverId || !data) return
-  const existing = index.get(serverId)
-  if (!existing) return
-  const currentReportTs = getServerReportTimestamp(existing, null)
-  const nextReportTs = Math.max(currentReportTs || 0, normalizeMetricTimestamp(reportTs, currentReportTs || now.value))
-  const merged = withDisplayTiming({
-    ...data,
-    id: existing.id,
-    source: existing.source,
-    report_timestamp: nextReportTs,
-    last_updated: nextReportTs,
-    sample_timestamp: sampleTs,
-    timestamp: sampleTs
-  }, displayTs, now.value)
-
-  Object.assign(existing, merged)
-  statsDirty = true
-}
-
-const applyPlaybackSamplesForServer = (serverId, displayTs = null) => {
-  const samples = playbackBuffers.get(serverId)
-  if (!samples || samples.length === 0) return
-  const server = index.get(serverId)
-  const ownTs = normalizeMetricTimestamp(displayTs, getServerDisplayTimestamp(server))
-  if (!ownTs) return
-
-  let selected = null
-  while (samples.length > 0 && samples[0].ts <= ownTs) {
-    selected = samples.shift()
-  }
-  if (selected) {
-    applyServerSample(serverId, selected.data, selected.ts, ownTs, selected.reportTs)
-  }
-  if (samples.length === 0) playbackBuffers.delete(serverId)
-}
-
-let statsDirty = true
-let nextExpiry = Infinity
-const advanceServerClocks = () => {
-  for (const key of playbackBuffers.keys()) {
-    const row = index.get(key)
-    if (!row || !isServerOnline(row, now.value)) {
-      playbackBuffers.delete(key)
-      continue
-    }
-    const elapsed = getPlaybackElapsedMs(now.value, row.current_timestamp, PLAYBACK_TICK_MS)
-    applyPlaybackSamplesForServer(key, getServerDisplayTimestamp(row) + elapsed)
-  }
-}
-
-const recomputeStats = (currentTs = Date.now()) => {
-  fleetTime.value = currentTs
-  const list = servers.value || []
-  nextExpiry = Infinity
-  statsDirty = false
+const recomputeLiveStats = list => {
   let online = 0
-  let speedIn = 0, speedOut = 0, netRx = 0, netTx = 0
-  const regionCounts = Object.create(null)
-  let unknownCount = 0
+  let speedIn = 0
+  let speedOut = 0
+  let netRx = 0
+  let netTx = 0
+
   for (const s of list) {
-    if (isServerOnline(s, currentTs)) {
-      if (!s.snapshotAt) nextExpiry = Math.min(nextExpiry, getServerReportTimestamp(s) + TIME.ONLINE_THRESHOLD_MS)
-      online++
-      speedIn += parseFloat(s.net_in_speed) || 0
-      speedOut += parseFloat(s.net_out_speed) || 0
+    const isUp = s._metrics.online
+    if (isUp) {
+      online += 1
+      speedIn += Number(s.net_in_speed) || 0
+      speedOut += Number(s.net_out_speed) || 0
     }
-    netRx += parseFloat(s.net_rx) || 0
-    netTx += parseFloat(s.net_tx) || 0
-    if (s.region) {
-      const key = String(s.region).toUpperCase()
-      regionCounts[key] = (regionCounts[key] || 0) + 1
-    } else {
-      unknownCount++
-    }
+    netRx += Number(s.net_rx) || 0
+    netTx += Number(s.net_tx) || 0
   }
+
   stats.value = {
     total: list.length,
     online,
-    offline: list.length - online,
-    globalNetRx: netRx,
-    globalNetTx: netTx,
+    offline: list.filter(s => s._metrics.state === 'offline').length,
     globalSpeedIn: speedIn,
-    globalSpeedOut: speedOut
+    globalSpeedOut: speedOut,
+    globalNetRx: netRx,
+    globalNetTx: netTx
   }
-  regionStats.value = regionCounts
-  unknownStats.value = unknownCount
+  setFleetCounts({ online, total: list.length })
 }
 
-const runDashboardTick = () => {
-  now.value = Date.now()
-  advanceServerClocks()
-  if (statsDirty || now.value >= nextExpiry) recomputeStats(now.value)
-  else if (now.value - fleetTime.value >= 60000) fleetTime.value = now.value
-  if (currentView.value === 'map') drawMarkers()
-}
-
-const mergeServersIntoList = (rawServers) => {
-
-  return rawServers.map(s => {
-    const prev = index.get(serverKey(s))
-    const sampleTs = normalizeMetricTimestamp(s.sample_timestamp ?? s.timestamp ?? s.last_updated, getServerSampleTimestamp(prev))
-    const reportTs = normalizeMetricTimestamp(s.report_timestamp ?? s.last_updated, getServerReportTimestamp(prev, null))
-    return withDisplayTiming({ ...prev, ...s, snapshotAt: Date.now(), sample_timestamp: sampleTs, report_timestamp: reportTs }, sampleTs, now.value)
-  })
-}
-
-const loadDashboardConfig = async () => {
-  try {
-    const localTitle = String(getTitle() || '').trim()
-    const config = appConfig || await fetchConfig(0, { signal: lifecycle.signal, timeoutMs: 15000 })
-    if (disposed) return
-    const siteTitle = String(config?.site_title || '').trim()
-    sysConfig.value = {
-      ...sysConfig.value,
-      site_title: hasMultipleApiBases() && localTitle ? localTitle : (siteTitle || sysConfig.value.site_title),
-      display_mode: resolveDisplayMode(config),
-      frontend_ws_timeout_minutes: normalizeLiveSocketTimeoutMinutes(config?.frontend_ws_timeout_minutes),
-      theme_options: normalizeThemeOptions(config?.theme_options),
-      latency_window: config?.latency_window || sysConfig.value.latency_window
-    }
-  } catch (e) {
-    console.log('[INFO] Dashboard config pending...', e)
-  }
-}
-
-const refreshData = async () => {
-  if (disposed) return false
-  request?.abort()
-  const current = request = new AbortController()
-  sitesRemaining.value = getApiBases().length
-  hasCorsError.value = null
-  failedSites.value = []
-  try {
-    const data = await fetchServersAllWithProgress(data => {
-      if (current.signal.aborted) return
-      sitesRemaining.value--
-      failedSites.value = [...data.failedSites]
-      if (data.corsErrorSites.length) hasCorsError.value = [...data.corsErrorSites]
-      const retained = servers.value.filter(row => !data.loadedSites.includes(row.source))
-      servers.value = [...mergeServersIntoList(data.servers), ...retained]
-      index.clear()
-      for (const row of servers.value) index.set(serverKey(row), row)
-      recomputeStats(now.value)
-      if (data.loadedSites.length) {
-        const { site_title, ...config } = data.sysConfig
-        Object.assign(sysConfig.value, config, { display_mode: normalizeDisplayMode(config.display_mode) })
-        isLoading.value = false
-      }
-      drawMarkers()
-    }, { signal: current.signal, timeoutMs: 15000 })
-    if (current.signal.aborted) return false
-    playbackBuffers.clear()
-    replayLatestReportUpdates(data)
-    initialShields = data.shields
-    return true
-  } catch (error) {
-    if (current.signal.aborted) return false
-    failedSites.value = getApiBases().map(source => ({ source, reason: error.message }))
-    return true
-  } finally {
-    if (!current.signal.aborted) {
-      isLoading.value = false
-      sitesRemaining.value = 0
+// One clock for report boundaries and minute labels. No network polling.
+let tickTimer
+watch(servers, list => {
+  recomputeLiveStats(list)
+  clearTimeout(tickTimer)
+  if (document.hidden || destroyed) return
+  const now = Date.now()
+  let delay = 60000 - now % 60000
+  for (const s of list) {
+    if (s._metrics.online && sources.value[s.apiIndex]?.connected) {
+      const remaining = s._metrics.report + TIME.ONLINE_THRESHOLD_MS - now
+      delay = Math.min(delay, Math.max(1, remaining))
     }
   }
+  tickTimer = setTimeout(() => { nowTick.value = Date.now() }, delay)
+})
+
+const flushPendingSamples = () => {
+  flushTimer = null
+  if (destroyed || pendingSamples.size === 0) return
+
+  const now = Date.now()
+  nowTick.value = now
+  const nextList = [...fleet.value]
+  const indexByKey = new Map(nextList.map((s, idx) => [s._key, idx]))
+  let mutated = false
+
+  for (const [key, entry] of pendingSamples.entries()) {
+    const idx = indexByKey.get(key)
+    if (idx === undefined || entry.ts < (nextList[idx]._lastSampleTs || 0)) continue
+    let updated = mergeServerSample(nextList[idx], entry.metrics, entry.ts)
+    updated._lastSampleTs = entry.ts
+    const site = sources.value[updated.apiIndex]
+    site.lastSuccess = now
+    if (site.awaitingSample && liveSockets.get(site.index)?.isConnected) {
+      site.awaitingSample = false
+      observeSource(site, true, now)
+      if (connectedCount.value === sources.value.length) appState.setWsStatus('connected')
+    }
+    const config = configs.value[updated.apiIndex]
+    if (config?.show_three_net_details) {
+      const maxPoints = config.latency_window?.points || 20
+      updated = appendLiveLatencyPoint(updated, entry.metrics, entry.ts, maxPoints)
+    }
+    nextList[idx] = updated
+    mutated = true
+  }
+
+  pendingSamples.clear()
+
+  if (mutated) {
+    fleet.value = nextList
+  }
 }
 
-let initialShields = new Map()
-let liveSockets = []
-let liveConnectionClosedByUser = false
-let themeObserver = null
-let timeUpdateInterval = null
+const enqueueSample = ({ apiIndex, serverId, ts, metrics }) => {
+  const key = buildServerKey(serverId, apiIndex)
+  const existing = pendingSamples.get(key)
+  if (existing) {
+    if (ts < existing.ts) return
+    existing.metrics = mergeServerSample(existing.metrics, metrics, ts)
+    existing.ts = ts
+  } else {
+    pendingSamples.set(key, { ts, metrics: { ...metrics } })
+  }
 
-const stopLiveSockets = () => {
-  if (liveSockets.length === 0) return
-  liveSockets.forEach(socket => {
-    if (socket) socket.close()
-  })
-  liveSockets = []
+  if (!flushTimer) {
+    const delay = Math.max(1000, Number(perf.renderThrottleMs) || 1000)
+    flushTimer = setTimeout(flushPendingSamples, delay)
+  }
 }
 
-const startLiveSocket = () => {
-  if (disposed || liveConnectionClosedByUser || showLiveTimeoutModal.value) return
-  stopLiveSockets()
-  const bases = getApiBases()
-  statuses.value = bases.map(() => ({ state: 'snapshot' }))
-  liveSockets = bases.map((source, i) => monitorSite({
-    initial: initialShields.get(source),
-    onPause(shield) {
-      statuses.value[i] = { state: 'shield', shield }
-      for (const row of servers.value) {
-        if (row.source === source) {
-          playbackBuffers.delete(serverKey(row))
-          row.snapshotAt ??= Date.now()
+const closeAllSockets = () => {
+  clearFlushTimer()
+  pendingSamples.clear()
+  for (const sock of liveSockets.values()) {
+    try { sock.close() } catch {}
+  }
+  liveSockets.clear()
+}
+
+const connectSockets = () => {
+  closeAllSockets()
+  if (destroyed || userDeclinedTimeout.value) return
+  if (serverIdsByApiIndex.size === 0) return
+
+  const timeoutMinutes = appState.wsTimeoutMinutes.value || 0
+
+  for (const [apiIndex, ids] of serverIdsByApiIndex.entries()) {
+    if (!ids) continue
+    const sock = monitorSite(apiIndex, {
+      async read() {
+        const data = await fetchServersAll(apiIndex)
+        const shield = data.shields.get(apiIndex)
+        return data.errors.length && !shield ? null : { ...data, shield }
+      },
+      onSnapshot(data) {
+        if (data.errors.length) return
+        const site = sources.value[apiIndex]
+        site.snapshotAt = site.lastSuccess = nowTick.value = Date.now()
+        site.awaitingSample = false
+        configs.value[apiIndex] = displayConfig(apiIndex)
+        serverIdsByApiIndex.set(apiIndex, data.serverIdsByApiIndex.get(apiIndex))
+        fleet.value = [...fleet.value.filter(s => s.apiIndex < apiIndex), ...data.servers,
+          ...fleet.value.filter(s => s.apiIndex > apiIndex)]
+        if (sources.value.length === 1) regionStats.value = data.regionStats
+        loadError.value = ''
+        if (adminMode.value && apiIndex === selectedApiIndex.value) loadAdminOverlay()
+      },
+      onPause() {
+        for (const key of pendingSamples.keys()) {
+          if (key.startsWith(`${apiIndex}:`)) pendingSamples.delete(key)
         }
-      }
-    },
-    async load() {
-      const { data } = await http.getByIndex('/api/servers', i, { signal: lifecycle.signal, timeoutMs: 15000 })
-      if (disposed || !Array.isArray(data?.servers)) return null
-      const fresh = mergeServersIntoList(data.servers.map(row => ({ ...row, source })))
-      servers.value = bases.flatMap(base => base === source ? fresh : servers.value.filter(row => row.source === base))
-      index.clear()
-      for (const row of servers.value) index.set(serverKey(row), row)
-      recomputeStats(Date.now())
-      return data
-    },
-    connect(handlers) {
-      const groups = subscriptionGroups(servers.value.filter(row => row.source === source).map(row => String(row.id)))
-      const groupStates = groups.map(() => ({ state: 'snapshot' }))
-      return groups.map((ids, group) => createLiveSocket('all', {
+        if (!pendingSamples.size) clearFlushTimer()
+        if (!connectedCount.value) appState.setWsStatus('shield')
+      },
+      connect: handlers => createLiveSocket('all', {
         ...handlers,
-        replay: false,
-        timeoutMinutes: appConfig?.site_configs?.[i]?.frontend_ws_timeout_minutes ?? sysConfig.value.frontend_ws_timeout_minutes,
-        onMessage: msg => queueLiveMessage(msg, { source }),
-        onTimeout: () => { showLiveTimeoutModal.value = true },
-        onStatus: status => {
-          const previous = groupStates[group]
-          groupStates[group] = status
-          statuses.value[i] = groupStates.find(item => !item.connected) || status
-          if (disposed || !!previous?.connected === status.connected) return
-          const at = status.connected ? null : Date.now()
-          for (const id of ids) {
-            const row = index.get(serverKey({ source, id }))
-            if (row) row.snapshotAt = at
-          }
-          recomputeStats(Date.now())
+        timeoutMinutes,
+        onBatchSample: enqueueSample,
+        onStatus: ({ connected, reason }) => {
+          nowTick.value = Date.now()
+          const site = sources.value[apiIndex]
+          observeSource(site, connected, nowTick.value)
+          if (site.connected) site.lastSuccess = nowTick.value
+          const all = connectedCount.value === sources.value.length
+          appState.setWsStatus(all ? 'connected' : reason === 'reconnecting' ? 'reconnecting' : 'disconnected')
+        },
+        onTimeout: () => {
+          closeAllSockets()
+          appState.setWsStatus('disconnected')
+          showTimeoutModal.value = true
         }
-      }, i, ids))
-    }
-  }))
-}
-
-const retry = async () => {
-  if (needsVerification.value) {
-    window.location.reload()
-    return
-  }
-  liveConnectionClosedByUser = false
-  showLiveTimeoutModal.value = false
-  stopLiveSockets()
-  if (await refreshData()) startLiveSocket()
-}
-
-const closeLiveConnection = () => {
-  showLiveTimeoutModal.value = false
-  liveConnectionClosedByUser = true
-  playbackBuffers.clear()
-  stopLiveSockets()
-}
-
-const continueLiveConnection = () => {
-  showLiveTimeoutModal.value = false
-  liveConnectionClosedByUser = false
-  if (liveSockets.length === 0) {
-    startLiveSocket()
-    return
-  }
-  liveSockets.forEach(socket => socket?.reconnect())
-}
-
-const handleVisibility = () => {
-  clearInterval(timeUpdateInterval)
-  if (document.hidden || disposed) return
-  runDashboardTick()
-  timeUpdateInterval = setInterval(runDashboardTick, PLAYBACK_TICK_MS)
-}
-
-let map, world, leafletScript, leafletStyle, mapRequest
-function removeMap() {
-  mapRequest?.abort()
-  if (leafletScript) leafletScript.onload = null
-  if (leafletStyle) leafletStyle.onload = null
-  leafletStyle?.remove()
-  leafletScript?.remove()
-  map?.remove()
-  map = markersLayer = geoJsonLayer = null
-  currentMapDataStr = ''
-}
-watch(mapContainer, element => {
-  if (element && !disposed) initMap()
-  else removeMap()
-}, { flush: 'post' })
-const initMap = () => {
-  if (!window.L) {
-    const script = leafletScript = document.createElement('script')
-    script.src = getPublicAssetUrl('static/files/leaflet.js')
-    script.onload = () => {
-      loadLeafletCSS()
-    }
-    document.head.appendChild(script)
-  } else {
-    loadLeafletCSS()
-  }
-}
-
-const loadLeafletCSS = () => {
-  const link = leafletStyle = document.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = getPublicAssetUrl('static/files/leaflet.css')
-  document.head.appendChild(link)
-  link.onload = () => {
-    createMap()
-  }
-}
-
-const isMobile = () => /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768
-
-const createMap = () => {
-  const mobileView = isMobile()
-  if (disposed || !mapContainer.value) return
-  map = window.L.map(mapContainer.value, {
-    zoomControl: false,
-    attributionControl: false,
-    minZoom: mobileView ? 1 : 1
-  }).setView(mobileView ? [35, 105] : [30, 10], mobileView ? 1 : 2)
-
-  window.L.control.zoom({ position: 'bottomright' }).addTo(map)
-
-  if (world) return drawMarkers()
-  const { signal } = mapRequest = new AbortController()
-  fetch(getPublicAssetUrl('static/files/world.zh.json'), { signal })
-    .then(res => res.json())
-    .then(worldGeoJson => {
-      if (disposed || signal.aborted) return
-      world = worldGeoJson
-      drawMarkers()
+      }, apiIndex, serverIdsByApiIndex.get(apiIndex))
     })
-    .catch(e => { if (!disposed && !signal.aborted) console.error('[ERROR] Map load failed', e) })
-}
-
-const regionCoords = {
-  'US': [37.09, -95.71], 'CN': [35.86, 104.19], 'JP': [36.20, 138.25], 'HK': [22.31, 114.16],
-  'SG': [1.35, 103.81], 'KR': [35.90, 127.76], 'DE': [51.16, 10.45], 'GB': [55.37, -3.43],
-  'NL': [52.13, 5.29], 'FR': [46.22, 2.21], 'CA': [56.13, -106.34], 'AU': [-25.27, 133.77],
-  'IN': [20.59, 78.96], 'BR': [-14.23, -51.92], 'RU': [61.52, 105.31], 'ZA': [-30.55, 22.93],
-  'TW': [23.69, 120.96], 'IT': [41.87, 12.56], 'SE': [60.12, 18.64], 'CH': [46.81, 8.22],
-  'ES': [40.46, -3.74], 'PL': [51.91, 19.14], 'FI': [61.92, 25.74], 'NO': [60.47, 8.46],
-  'DK': [56.26, 9.50], 'IE': [53.14, -7.69], 'AT': [47.51, 14.55], 'TR': [38.96, 35.24],
-  'AE': [23.42, 53.84], 'MY': [4.21, 101.97], 'TH': [15.87, 100.99], 'VN': [14.05, 108.27],
-  'PH': [12.87, 121.77], 'ID': [-0.78, 113.92]
-}
-
-let markersLayer, geoJsonLayer, currentMapDataStr = ""
-
-const getThemeColors = () => {
-  const isLight = document.body.classList.contains('light')
-  return {
-    bgPrimary: isLight ? '#0a0e14' : '#0a0e14',
-    bgSecondary: isLight ? '#e8e8e0' : '#12171f',
-    borderColor: isLight ? '#1e2a3a' : '#1e2a3a',
-    accentGreen: isLight ? '#00d4aa' : '#00d4aa',
-    colorBlack: isLight ? '#000' : '#000',
-    colorWhite: isLight ? '#fff' : '#fff'
+    liveSockets.set(apiIndex, sock)
   }
 }
 
-const drawMarkers = () => {
-  if (!map || !world || document.hidden || disposed) return
+useAdminEditDeepLink({
+  route,
+  router,
+  isLoggedIn: computed(() => adminMode.value && adminSettingsLoaded.value),
+  servers: computed(() => servers.value.filter(row => row.apiIndex === selectedApiIndex.value && row._adminHydrated)),
+  openEditModal: server => { editServerTarget.value = server }
+})
 
-  const mapCounts = Object.create(null)
-  for (const server of filteredServers.value) {
-    if (server.region) mapCounts[server.region] = (mapCounts[server.region] || 0) + 1
-  }
-  const newDataStr = JSON.stringify(mapCounts)
-  if (currentMapDataStr === newDataStr) return
-  currentMapDataStr = newDataStr
+let overlayRequest = 0
+const loadAdminOverlay = async () => {
+  if (!adminMode.value || destroyed) return
+  const apiIdx = selectedApiIndex.value || 0
+  const request = ++overlayRequest
+  try {
+    const { adminPost, mergeAdminServerFields, ddnsIssue } = await getAdminApi()
+    const [listRes, cfgRes] = await Promise.all([
+      adminPost({ action: 'list' }, apiIdx),
+      adminPost({ action: 'get_settings' }, apiIdx)
+    ])
+    if (destroyed || !adminMode.value || request !== overlayRequest || selectedApiIndex.value !== apiIdx) return
 
-  if (geoJsonLayer) map.removeLayer(geoJsonLayer)
-  if (markersLayer) markersLayer.clearLayers()
-  else markersLayer = window.L.layerGroup().addTo(map)
-
-  const colors = getThemeColors()
-  const activeIso2 = {}
-  for (const code in mapCounts) {
-    const upperCode = code.toUpperCase()
-    activeIso2[upperCode] = true
-    if (upperCode === 'HK' || upperCode === 'TW' || upperCode === 'MO') {
-      activeIso2['CN'] = true
+    if (!cfgRes.error && cfgRes.data?.settings) {
+      adminApiSecret.value = cfgRes.data.api_secret || ''
+      adminSettings.value = cfgRes.data.settings || {}
+      adminSettingsLoaded.value = true
+      ddnsLock.value = ddnsIssue(adminSettings.value)
+      adminGlobalDdnsEnabled.value = Boolean(
+        adminSettings.value.cf_dns_enabled === true ||
+        adminSettings.value.cf_dns_enabled === 'true'
+      )
+    } else {
+      adminSettingsLoaded.value = false
+      ddnsLock.value = 'globalDdnsOff'
+      adminSettings.value = {}
+      adminApiSecret.value = ''
+      showAdminToast(cfgRes.error || t('loadError'), 'error')
     }
-  }
 
-  geoJsonLayer = window.L.geoJSON(world, {
-    style: function(feature) {
-      const isActive = activeIso2[feature.properties.iso_a2]
-      return {
-        fillColor: isActive ? colors.accentGreen : colors.borderColor,
-        weight: 1,
-        opacity: 0.8,
-        color: colors.bgPrimary,
-        fillOpacity: isActive ? 0.4 : 0.2
-      }
-    }
-  }).addTo(map)
+    if (!listRes.error && Array.isArray(listRes.data?.servers)) {
+      const adminRows = listRes.data.servers
+      const existingByKey = new Map(fleet.value.map(s => [s._key, s]))
+      const mergedList = []
+      const seenKeys = new Set()
 
-  for (const [code, count] of Object.entries(mapCounts)) {
-    const upperCode = code.toUpperCase()
-    if (regionCoords[upperCode]) {
-      const icon = window.L.divIcon({
-        className: 'custom-map-marker',
-        html: `<div style="background:${colors.accentGreen}; color:${colors.colorBlack}; border-radius:50%; width:22px; height:22px; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:bold; border:2px solid ${colors.bgPrimary}; box-shadow:0 0 10px ${colors.accentGreen}80; font-family:JetBrains Mono,monospace;">${count}</div>`,
-        iconSize: [22,22]
+      // First merge all servers belonging to the selected admin site in admin sort_order
+      adminRows.forEach((adminSrv, idx) => {
+        const key = buildServerKey(adminSrv.id, apiIdx)
+        seenKeys.add(key)
+        const live = existingByKey.get(key)
+        mergedList.push(mergeAdminServerFields(live, adminSrv, {
+          apiIndex: apiIdx,
+          key,
+          fallbackSortOrder: idx
+        }))
       })
-      window.L.marker(regionCoords[upperCode], {icon: icon}).addTo(markersLayer)
+
+      // Keep any servers from other apiIndex backends (multi-site setups)
+      for (const s of fleet.value) {
+        if (!seenKeys.has(s._key) && (s.apiIndex || 0) !== apiIdx) {
+          mergedList.push(s)
+        }
+      }
+
+      fleet.value = mergedList
+      // Ensure hidden servers also receive live WS telemetry
+      const idList = mergedList.filter(s => (s.apiIndex || 0) === apiIdx).map(s => s.id)
+      const prevIds = new Set(serverIdsByApiIndex.get(apiIdx))
+      const hasNewIds = prevIds.size !== idList.length || idList.some(id => !prevIds.has(id))
+      serverIdsByApiIndex.set(apiIdx, idList)
+      if (hasNewIds) liveSockets.get(apiIdx)?.updateIds(idList)
+    } else showAdminToast(listRes.error || t('loadError'), 'error')
+  } catch (error) {
+    if (!destroyed && request === overlayRequest && adminMode.value) showAdminToast(error.message || t('loadError'), 'error')
+  }
+}
+
+let loadRequest = 0
+const loadDashboard = async ({ initial = false } = {}) => {
+  if (document.hidden) return
+  if (initial) loading.value = true
+  loadError.value = ''
+  hasCorsError.value = false
+
+  const request = ++loadRequest
+  const data = await fetchServersAll()
+  if (destroyed || request !== loadRequest) return
+
+  closeAllSockets()
+  for (const [index, shield] of data.shields) observeShield(index, shield)
+  for (const { apiIndex } of data.errors) {
+    if (shields.has(apiIndex)) data.serverIdsByApiIndex.set(apiIndex, [])
+  }
+
+  if (!fleet.value.length && !data.serverIdsByApiIndex.size && data.servers.length === 0 && data.errors.length > 0) {
+    const firstErr = data.errors[0]
+    if (firstErr.needsTurnstile) {
+      loading.value = false
+      return
+    }
+    loadError.value = firstErr.error || t('loadError')
+    hasCorsError.value = data.errors.some(e => e.corsError)
+    loading.value = false
+    return
+  }
+
+  const failed = new Set(data.errors.map(e => e.apiIndex))
+  nowTick.value = Date.now()
+  sources.value = getApiBases().map((base, index) => {
+    const previous = sources.value[index]
+    const success = !failed.has(index)
+    return {
+      index, name: getCachedSiteConfigs()?.[index]?.data?.site_title || new URL(base, location.href).host,
+      connected: false,
+      snapshotAt: success ? nowTick.value : previous?.snapshotAt,
+      lastSuccess: success ? nowTick.value : previous?.lastSuccess
+    }
+  })
+  configs.value = sources.value.map(s => displayConfig(s.index))
+  fleet.value = [...data.servers, ...fleet.value.filter(s => failed.has(s.apiIndex))]
+  regionStats.value = data.regionStats
+  serverIdsByApiIndex = data.serverIdsByApiIndex
+  loading.value = false
+
+  connectSockets()
+
+  if (adminMode.value) {
+    await loadAdminOverlay()
+  }
+}
+
+const handleManualRefresh = async () => {
+  if (refreshingCache.value) return
+  refreshingCache.value = true
+  try {
+    await loadDashboard({ initial: false })
+  } finally {
+    refreshingCache.value = false
+  }
+}
+
+// React to switching between Admin Mode & Visitor Preview (or login state / selected site change)
+watch([adminMode, selectedApiIndex], () => {
+  overlayRequest++
+  selectedIds.value = []
+  batchMode.value = false
+  showBatchEditModal.value = showAutoDiscoveryModal.value = false
+  quickDdnsServer.value = copyCmdServer.value = deleteServerTarget.value = editServerTarget.value = null
+  adminSettingsLoaded.value = false
+  adminSettings.value = {}
+  adminApiSecret.value = ''
+  if (adminMode.value) loadAdminOverlay()
+}, { flush: 'sync' })
+
+const handleTimeoutContinue = () => {
+  showTimeoutModal.value = false
+  userDeclinedTimeout.value = false
+  loadDashboard({ initial: false })
+}
+
+const handleTimeoutClose = () => {
+  showTimeoutModal.value = false
+  userDeclinedTimeout.value = true
+  closeAllSockets()
+  appState.setWsStatus('disconnected')
+}
+
+// Page visibility stop-loss (theme-ai-prompt.md Section 3 Rule 6)
+useVisibilityLifecycle({
+  onHide: () => {
+    loadRequest++
+    clearTimeout(tickTimer)
+    closeAllSockets()
+    appState.setWsStatus('paused')
+  },
+  onShow: () => {
+    if (userDeclinedTimeout.value) return
+    loadDashboard({ initial: false })
+  }
+})
+
+onMounted(() => {
+  const header = document.querySelector('.emerald-header-blur')
+  if (header) {
+    const measure = () => { headerHeight.value = header.offsetHeight }
+    measure()
+    if (typeof ResizeObserver !== 'undefined') {
+      headerObserver = new ResizeObserver(measure)
+      headerObserver.observe(header)
     }
   }
-}
-
-const getServerLink = (server) => {
-  const bases = getApiBases()
-  if (bases.length === 0) return `/server/${server.id}`
-  
-  const apiIndex = bases.indexOf(server.source)
-  if (apiIndex === -1 || apiIndex === 0) return `/server/${server.id}`
-  
-  return `/server/${server.id}?apiIndex=${apiIndex}`
-}
-
-const goToServer = (server) => {
-  router.push(getServerLink(server))
-}
-
-const handleThemeOptionsChanged = (event) => {
-  sysConfig.value = {
-    ...sysConfig.value,
-    theme_options: normalizeThemeOptions(event.detail)
+  window.addEventListener('resize', syncChips)
+  retryFleet.value = () => {
+    if (showTimeoutModal.value) return
+    userDeclinedTimeout.value = false
+    handleManualRefresh()
   }
-}
-
-onBeforeRouteLeave(to => {
-  if (to.name !== 'Server') return
-  const fleet = { text: text.value, filter: filter.value, region: currentFilter.value, top: window.scrollY }
-  history.replaceState({ ...history.state, fleet }, '')
+  loadDashboard({ initial: true })
 })
 
-onMounted(async () => {
-  document.addEventListener('visibilitychange', handleVisibility)
-  const backState = history.state?.fleet
-  if (backState) {
-    text.value = backState.text
-    filter.value = backState.filter
-    currentFilter.value = backState.region
-    history.replaceState({ ...history.state, fleet: null }, '')
+onBeforeUnmount(() => {
+  destroyed = true
+  clearTimeout(tickTimer)
+  clearTimeout(orderTimer)
+  headerObserver?.disconnect()
+  window.removeEventListener('resize', syncChips)
+  closeAllSockets()
+  retryFleet.value = null
+  sources.value = []
+})
+
+// Groups
+const groups = computed(() => {
+  const seen = new Set()
+  for (const s of servers.value) {
+    const g = String(s.server_group || '').trim()
+    if (g) seen.add(g)
   }
-  financeCurrency.value = getStoredFinanceCurrency()
-  loadFinanceRates()
+  return ['all', ...Array.from(seen)]
+})
 
-  await loadDashboardConfig()
-  if (disposed) return
-  const rawSavedView = safeStorage.getItem(STORAGE.VIEW_PREFERENCE)
-  const savedView = normalizeDashboardView(rawSavedView, sysConfig.value.display_mode)
-  currentView.value = savedView
-  if (rawSavedView && rawSavedView !== savedView) {
-    safeStorage.setItem(STORAGE.VIEW_PREFERENCE, savedView)
+watch(groups, (list) => {
+  if (!adminMode.value && !visitorPreviewMode.value && servers.value.length && selectedGroup.value !== 'all' && !list.includes(selectedGroup.value)) {
+    selectedGroup.value = 'all'
   }
-  const fresh = await refreshData()
-  await nextTick()
-  if (disposed) return
-  scheduleFilterMeasurement()
-  if (window.ResizeObserver && filterWrap.value) {
-    filterResizeObserver = new ResizeObserver(scheduleFilterMeasurement)
-    filterResizeObserver.observe(filterWrap.value)
-  } else {
-    window.addEventListener('resize', scheduleFilterMeasurement)
+})
+
+// Region quick filter chips for Admin Mode (matching Stitch Screen 1)
+const regionChips = computed(() => {
+  const counts = new Map()
+  for (const s of servers.value) {
+    const code = String(s.region || '').trim().toUpperCase()
+    if (!code) continue
+    counts.set(code, (counts.get(code) || 0) + 1)
   }
-  document.addEventListener('click', closeFilterMoreOnOutsideClick)
-  window.addEventListener('theme-options-changed', handleThemeOptionsChanged)
-  if (fresh) startLiveSocket()
-
-  handleVisibility()
-
-  if (fresh && backState) window.scrollTo(0, backState.top)
-
-  themeObserver = new MutationObserver((mutations) => {
-    mutations.forEach((mutation) => {
-      if (mutation.attributeName === 'class' && currentView.value === 'map') {
-        currentMapDataStr = ''
-        drawMarkers()
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([code, count]) => {
+      const flagCode = getFlagRegionCode(code)
+      return {
+        code,
+        count,
+        flagUrl: flagCode ? getBackendStaticAssetUrl(`flags/${flagCode}.svg`, selectedApiIndex.value || 0) : ''
       }
     })
-  })
-  themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
 })
 
-onUnmounted(() => {
-  disposed = true
-  request?.abort()
-  lifecycle.abort()
-  removeMap()
-  playbackBuffers.clear()
-  index.clear()
-  document.removeEventListener('visibilitychange', handleVisibility)
-  document.removeEventListener('click', closeFilterMoreOnOutsideClick)
-  window.removeEventListener('theme-options-changed', handleThemeOptionsChanged)
-  window.removeEventListener('resize', scheduleFilterMeasurement)
-  if (filterMeasureTimer) clearTimeout(filterMeasureTimer)
-  if (filterResizeObserver) filterResizeObserver.disconnect()
-  if (timeUpdateInterval) clearInterval(timeUpdateInterval)
-  stopLiveSockets()
-  if (themeObserver) themeObserver.disconnect()
+// Filtered + 9-way sorted list
+const matching = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  const lang = currentLang.value
+  const regionFilter = selectedRegion.value.trim().toUpperCase()
+
+  return servers.value.filter((srv) => {
+    if (selectedGroup.value !== 'all' && String(srv.server_group || '').trim() !== selectedGroup.value) {
+      return false
+    }
+    if (regionFilter && String(srv.region || '').trim().toUpperCase() !== regionFilter) {
+      return false
+    }
+    if (!q) return true
+    const fields = [
+      srv.name,
+      srv.region,
+      getRegionDisplayName(srv.region, lang),
+      srv.os,
+      srv.server_group,
+      srv.tags,
+      srv.arch,
+      ...(adminMode.value ? [srv.ip_v4_address, srv.ip_v6_address, srv.ip_v4, srv.ip_v6] : []),
+      adminMode.value && srv.ddns?.domain
+    ]
+    return fields.some(f => String(f || '').toLowerCase().includes(q))
+  })
+
 })
+const filters = {
+  all: () => true,
+  faults: s => s._metrics.online && s._metrics.severity > 0,
+  offline: s => s._metrics.state === 'offline',
+  expiry: s => s._metrics.expiry
+}
+const counts = computed(() => Object.fromEntries(Object.entries(filters).map(([key, matches]) =>
+  [key, new Set(matching.value.filter(matches).map(s => s._key)).size])))
+const chips = computed(() => Object.keys(filters).filter(key => key !== 'expiry' || mergedSysConfig.value.show_expire))
+const chooseFilter = key => { faultFilter.value = faultFilter.value === key ? 'all' : key }
+const frozenOrder = ref(null)
+let orderTimer
+const freezeOrder = () => {
+  if (!faultsFirst.value) return
+  frozenOrder.value ||= new Map(displayServers.value.map((s, i) => [s._key, i]))
+  clearTimeout(orderTimer)
+  if (!expandedKey.value && !editServerTarget.value && !detailModalOpen.value && !pingModalOpen.value) {
+    orderTimer = setTimeout(() => { frozenOrder.value = null }, 1600)
+  }
+}
+watch([sortKey, sortDir, faultsFirst, faultFilter], () => { frozenOrder.value = null })
+const displayServers = computed(() => {
+  const list = matching.value.filter(filters[faultFilter.value])
+  const order = frozenOrder.value
+  if (order && faultsFirst.value) return list.sort((a, b) => (order.get(a._key) ?? Infinity) - (order.get(b._key) ?? Infinity))
+  return sortServers(list, {
+    sortKey: sortKey.value, sortDir: sortDir.value, faultsFirst: faultsFirst.value,
+    offlineLast: offlineLast.value, isOnlineFn: s => s._metrics.online, now: nowTick.value
+  })
+})
+
+watch([detailModalOpen, pingModalOpen, editServerTarget, expandedKey], values => {
+  if (values.some(Boolean) && faultsFirst.value) {
+    freezeOrder()
+  } else freezeOrder()
+})
+
+const sortOptions = computed(() => [
+  { key: 'default', label: t('sortDefault') },
+  { key: 'joinTime', label: t('sortJoinTime') },
+  { key: 'name', label: t('sortName') },
+  { key: 'trafficUsed', label: t('sortTrafficUsed') },
+  { key: 'trafficRemaining', label: t('sortTrafficRemaining') },
+  { key: 'disk', label: t('sortDisk') },
+  { key: 'memory', label: t('sortMemory') },
+  { key: 'cpu', label: t('sortCpu') },
+  { key: 'load', label: t('sortLoad') }
+].filter(o => mergedSysConfig.value.show_tf || !o.key.startsWith('traffic')))
+
+const handleSelectNode = (server) => {
+  activeDetailKey.value = server._key || buildServerKey(server.id, server.apiIndex || 0)
+}
+
+const handleOpenPing = (server) => {
+  activePingKey.value = server._key || buildServerKey(server.id, server.apiIndex || 0)
+}
+
+const handleSelectRegion = (code) => {
+  const normalized = String(code || '').trim().toUpperCase()
+  selectedRegion.value = (!normalized || selectedRegion.value === normalized) ? '' : normalized
+}
+
+// ==================== ADMIN ACTIONS (Per-Node DDNS, Batch, Reorder, CRUD) ====================
+const patchFleetServerDdns = (serverKey, nextDdns) => {
+  const idx = fleet.value.findIndex(s => s._key === serverKey)
+  if (idx < 0) return null
+  const updated = { ...fleet.value[idx], ddns: nextDdns }
+  const next = [...fleet.value]
+  next[idx] = updated
+  fleet.value = next
+  return updated
+}
+
+const handleToggleDdns = async (server) => {
+  if (!server?.id) return
+  const target = fleet.value.find(s => s._key === server._key)
+  if (!target?._adminHydrated || target.apiIndex !== selectedApiIndex.value) return
+  // Unbound server -> open Quick DDNS modal pre-checked to enable
+  if (ddnsLock.value && !target.ddns?.enabled) return handleEditDdns(target)
+  if (!target.ddns?.domain) {
+    quickDdnsAutoEnable.value = true
+    quickDdnsServer.value = target
+    return
+  }
+
+  const prevDdns = { ...target.ddns }
+  const prevEnabled = Boolean(prevDdns.enabled)
+  const nextEnabled = !prevEnabled
+  const nextCfg = {
+    enabled: nextEnabled,
+    domain: prevDdns.domain,
+    record_types: prevDdns.record_types || 'both',
+    proxied: Boolean(prevDdns.proxied),
+    ttl: Number(prevDdns.ttl) || 1,
+    zone_id: prevDdns.zone_id || ''
+  }
+
+  // Optimistic toggle (immutable replacement guarantees activeDetailServer & table refresh immediately)
+  patchFleetServerDdns(target._key, { ...prevDdns, enabled: nextEnabled })
+  ddnsBusyMap[target.id] = true
+  try {
+    const { adminPost } = await getAdminApi()
+    const res = await adminPost({
+      action: 'ddns_save',
+      server_id: target.id,
+      config: nextCfg
+    }, target.apiIndex ?? selectedApiIndex.value ?? 0)
+    if (res.error) {
+      patchFleetServerDdns(target._key, { ...prevDdns, enabled: prevEnabled })
+      showAdminToast(res.error, 'error')
+      return
+    }
+    if (res.data?.config) {
+      patchFleetServerDdns(target._key, { ...prevDdns, enabled: nextEnabled, ...res.data.config })
+    }
+    showAdminToast(t('ddnsSavedToast'), 'success')
+  } finally {
+    ddnsBusyMap[target.id] = false
+  }
+}
+
+const handleEditDdns = (server) => {
+  quickDdnsAutoEnable.value = false
+  quickDdnsServer.value = server
+}
+
+const handleSyncDdns = async (server) => {
+  if (!server?.id || ddnsBusyMap[server.id]) return
+  const { matchesDdnsAddress } = await getAdminApi()
+  if (ddnsLock.value || !matchesDdnsAddress(server)) return handleEditDdns(server)
+  ddnsBusyMap[server.id] = true
+  try {
+    const { adminPost } = await getAdminApi()
+    const res = await adminPost({
+      action: 'ddns_sync',
+      server_id: server.id,
+      force: true
+    }, server.apiIndex ?? selectedApiIndex.value ?? 0)
+    if (res.error || res.data?.ok === false) {
+      const detail = res.data?.results?.[0]?.error || res.error || t('ddnsError')
+      showAdminToast(detail, 'error')
+    } else {
+      const comment = res.data?.results?.[0]?.comment
+      showAdminToast(comment ? `${t('ddnsSyncSuccessToast')} (${comment})` : t('ddnsSyncSuccessToast'), 'success')
+    }
+    await loadAdminOverlay()
+  } finally {
+    ddnsBusyMap[server.id] = false
+  }
+}
+
+const handleSyncAllDdns = async () => {
+  if (syncingAllDdns.value) return
+  if (ddnsLock.value) return handleGoCloudflareSettings()
+  const enabledCount = servers.value.filter(s => s.ddns?.enabled && String(s.ddns?.domain || '').trim()).length
+  if (enabledCount === 0) {
+    showAdminToast(t('ddnsSyncAllNoEnabled'), 'error')
+    return
+  }
+  const confirmMsg = String(t('ddnsSyncAllConfirm') || '').replace('{count}', String(enabledCount))
+  if (typeof window !== 'undefined' && confirmMsg && !window.confirm(confirmMsg)) {
+    return
+  }
+  syncingAllDdns.value = true
+  try {
+    const { adminPost } = await getAdminApi()
+    const res = await adminPost({ action: 'ddns_sync', force: true }, selectedApiIndex.value || 0)
+    if (res.error) {
+      showAdminToast(res.error, 'error')
+      return
+    }
+    const count = Array.isArray(res.data?.results) ? res.data.results.length : 0
+    showAdminToast(`${t('ddnsSyncAllDoneToast')}${count ? ` (${count})` : ''}`, 'success')
+    await loadAdminOverlay()
+  } finally {
+    syncingAllDdns.value = false
+  }
+}
+
+const toggleBatchMode = () => {
+  batchMode.value = !batchMode.value
+  if (!batchMode.value) {
+    selectedIds.value = []
+  }
+}
+
+const handleToggleSelect = (id) => {
+  const idx = selectedIds.value.indexOf(id)
+  if (idx >= 0) selectedIds.value.splice(idx, 1)
+  else selectedIds.value.push(id)
+}
+
+const handleToggleSelectAll = () => {
+  const keys = new Set(selectedIds.value)
+  const remove = allSelected.value
+  for (const s of displayServers.value) {
+    if (remove) keys.delete(s._key)
+    else keys.add(s._key)
+  }
+  selectedIds.value = [...keys]
+}
+
+const handleBatchDelete = async () => {
+  const { adminPost } = await getAdminApi()
+  const targets = selectedServersForBatch.value
+  const site = selectedApiIndex.value
+  if (!batchMode.value || !targets.length) return
+  const names = targets.map(s => s.name || s.id).join(' · ')
+  if (!window.confirm(`${t('batchDeleteBtn')} (${targets.length}) · ${t('siteNumber')} ${site + 1}
+${names}`)) return
+  const res = await adminPost({
+    action: 'batch_delete',
+    ids: targets.map(s => s.id)
+  }, site)
+  if (site !== selectedApiIndex.value) return
+  if (res.error) {
+    showAdminToast(res.error, 'error')
+    return
+  }
+  selectedIds.value = []
+  showAdminToast(`${t('batchDeleteBtn')} ✓`, 'success')
+  await loadDashboard({ initial: false })
+}
+
+const handleReorder = async keys => {
+  const { adminPost } = await getAdminApi()
+  const site = selectedApiIndex.value
+  if (!canReorder.value || keys.length !== servers.value.length) return
+  const targets = batchTargets(servers.value, keys, site)
+  if (!targets.length) return
+  const result = await persistOrder(fleet, keys, () => adminPost({ action: 'save_order', orders: targets.map(s => s.id) }, site),
+    () => site === selectedApiIndex.value)
+  if (!result) return
+  if (!result.success) {
+    showAdminToast(result.error || t('loadError'), 'error')
+    await loadAdminOverlay()
+    return
+  }
+  showAdminToast(t('orderSaved'), 'success')
+}
+
+const handleGoCloudflareSettings = () => {
+  navigateAdmin('settings', 'cloudflare')
+  if (route.path !== '/admin') {
+    router.push({ path: '/admin', query: { tab: 'settings', section: 'cloudflare' } })
+  }
+}
+
+const openCommand = (server = null) => {
+  if (!adminMode.value || !adminSettingsLoaded.value) {
+    showAdminToast(t('loadError'), 'error')
+    return
+  }
+  if (server) copyCmdServer.value = server
+  else showAutoDiscoveryModal.value = true
+}
+
+const handleServerMutated = async () => {
+  await loadDashboard({ initial: false })
+}
+
+const handleServerDeleted = async (deletedId) => {
+  if (activeDetailServer.value && String(activeDetailServer.value.id) === String(deletedId)) {
+    activeDetailKey.value = ''
+  }
+  if (activePingServer.value && String(activePingServer.value.id) === String(deletedId)) {
+    activePingKey.value = ''
+  }
+  await handleServerMutated()
+}
+
+// Unified modal-first node editor entrypoint (narrow viewport / touch -> new Tab)
+const handleOpenEditServer = async (server) => {
+  if (!adminMode.value || !server?.id) return
+  const apiIdx = server.apiIndex ?? selectedApiIndex.value ?? 0
+
+  if (shouldOpenEditInNewTab()) {
+    const url = buildAdminEntryUrl({ editServerId: server.id, apiIndex: apiIdx })
+    openUrlInNewTab(url)
+    return
+  }
+
+  if (
+    adminMode.value &&
+    server._adminHydrated &&
+    adminSettingsLoaded.value &&
+    apiIdx === (selectedApiIndex.value || 0)
+  ) {
+    editServerTarget.value = server
+    return
+  }
+
+  if (editHydrating.value) return
+  editHydrating.value = true
+  try {
+    const { hydrateAdminServerForEdit } = await getAdminApi()
+    const hydrated = await hydrateAdminServerForEdit(server, apiIdx)
+    if (destroyed) return
+    if (hydrated.error || !hydrated.server) {
+      showAdminToast(hydrated.error || t('loadError'), 'error')
+      return
+    }
+    if (hydrated.settings) {
+      ddnsLock.value = hydrated.ddnsLock
+      adminSettings.value = hydrated.settings
+      if (apiIdx === (selectedApiIndex.value || 0)) {
+        adminSettingsLoaded.value = true
+      }
+      adminGlobalDdnsEnabled.value = Boolean(
+        hydrated.settings.cf_dns_enabled === true ||
+        hydrated.settings.cf_dns_enabled === 'true'
+      )
+    }
+    editServerTarget.value = hydrated.server
+  } catch (err) {
+    if (!destroyed) {
+      showAdminToast(err?.message || t('loadError'), 'error')
+    }
+  } finally {
+    editHydrating.value = false
+  }
+}
 </script>
+
+<template>
+  <main ref="root" @pointerdown="freezeOrder" @keydown="freezeOrder" @wheel.passive="freezeOrder" @touchmove.passive="freezeOrder" :data-band="band" class="cf-dashboard min-w-0 mx-auto w-full max-w-[1360px] flex-1 space-y-4 px-4 py-4">
+    <ShieldBanner />
+    <!-- Optional Server-Configured Announcement Banner (theme_options) -->
+    <div
+      v-if="themeOptions.alertEnabled && (themeOptions.alertTitle || themeOptions.alertContent)"
+      class="emerald-surface rounded-xl border border-emerald-500/25 px-4 py-3 text-xs"
+    >
+      <div v-if="themeOptions.alertTitle" class="mb-0.5 font-semibold text-foreground">
+        {{ themeOptions.alertTitle }}
+      </div>
+      <div v-if="themeOptions.alertContent" class="whitespace-pre-line text-muted-foreground">
+        {{ themeOptions.alertContent }}
+      </div>
+    </div>
+
+    <!-- Loading State -->
+    <div v-if="loading" class="flex flex-col items-center justify-center gap-2 py-20 text-xs text-muted-foreground">
+      <Icon icon="tabler:loader-2" width="24" height="24" class="animate-spin text-emerald-500" />
+      <span>{{ t('loading') }}</span>
+    </div>
+
+    <!-- Explicit Error State (never silent redirect) -->
+    <div
+      v-else-if="loadError"
+      class="emerald-surface mx-auto max-w-xl space-y-2 rounded-xl border border-rose-500/35 bg-rose-500/8 p-5 text-xs"
+    >
+      <div class="flex items-center gap-2 font-semibold text-rose-500">
+        <Icon icon="tabler:alert-triangle" width="18" height="18" />
+        <span>{{ t('loadError') }}: {{ loadError }}</span>
+      </div>
+      <p v-if="hasCorsError" class="text-muted-foreground">{{ t('corsHint') }}</p>
+      <button
+        type="button"
+        class="rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+        @click="loadDashboard({ initial: true })"
+      >
+        {{ t('retry') }}
+      </button>
+    </div>
+
+    <template v-else>
+      <!-- Overview KPI Cards + Optional 2D World Map with Country Outlines -->
+      <OverviewStats
+        :counts="counts"
+        :small="band === 's'"
+        @filter="key => { chooseFilter(key); chipTrack?.scrollIntoView({ block: 'nearest' }) }"
+        :stats="stats"
+        :servers="servers"
+        :region-stats="regionStats"
+        :selected-region="selectedRegion"
+        @select-region="handleSelectRegion"
+      />
+
+      <div class="cf-filterbar" :style="{ top: appState.embedMode.value ? '0' : headerHeight + 'px' }">
+        <FleetConnection v-if="appState.embedMode.value && sources.length" />
+        <div ref="chipTrack" class="cf-chips" :data-edge="edge" @scroll.passive="syncChips">
+          <button v-for="key in chips" :key="key" type="button" :aria-pressed="faultFilter === key"
+            @click="chooseFilter(key)">
+            {{ t('chip_' + key) }} <strong>{{ counts[key] }}</strong>
+          </button>
+        </div>
+        <button v-if="band === 's'" type="button" class="inline-flex items-center justify-center rounded-lg border border-border"
+          :aria-label="t('dashboardOptions')" :aria-expanded="controlsOpen" @click="controlsOpen = !controlsOpen">
+          <ControlIcon name="options" :size="18" />
+        </button>
+      </div>
+
+      <div v-show="controlsOpen || band !== 's'" class="space-y-3">
+      <!-- Subtle Reminder if nodes have DDNS enabled while global DDNS is OFF -->
+      <div
+        v-if="adminMode && !adminGlobalDdnsEnabled && hasAnyEnabledDdnsNode"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/8 px-3.5 py-2 text-xs text-amber-700 dark:text-amber-300"
+      >
+        <div class="flex items-center gap-2">
+          <Icon icon="tabler:info-circle" width="15" height="15" class="shrink-0" />
+          <span>{{ t('ddnsGlobalDisabledBanner') }}</span>
+        </div>
+        <button
+          type="button"
+          class="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-500/40 bg-background px-2.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-300"
+          @click="handleGoCloudflareSettings"
+        >
+          <span>{{ t('navSettingsCloudflare') }}</span>
+          <Icon icon="tabler:arrow-right" width="12" height="12" />
+        </button>
+      </div>
+
+      <!-- ==================== ADMIN ACTION & REGION FILTER BAR (Logged-in Admin Mode) ==================== -->
+      <div v-if="adminMode" class="space-y-2">
+        <!-- Row 1: Region Filter Chips (shown when World Map is disabled to avoid duplicate rows; active filter badge shown when map is ON) + Admin Actions -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <!-- Region Flag Quick Chips (fallback when World Map is hidden) -->
+          <div v-if="!perf.showWorldMap" class="flex max-w-full flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+              :class="!selectedRegion
+                ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'border-border/70 bg-card text-muted-foreground hover:text-foreground'"
+              @click="selectedRegion = ''"
+            >
+              <span>{{ t('allNodes') }}</span>
+              <span class="rounded-full bg-muted px-1.5 text-[10.5px] font-semibold tabular-nums">{{ servers.length }}</span>
+            </button>
+            <button
+              v-for="chip in regionChips"
+              :key="chip.code"
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+              :class="selectedRegion === chip.code
+                ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                : 'border-border/70 bg-card text-muted-foreground hover:text-foreground'"
+              @click="handleSelectRegion(chip.code)"
+            >
+              <img v-if="chip.flagUrl" :src="chip.flagUrl" :alt="chip.code" class="size-3.5 rounded-[2px] object-cover" loading="lazy">
+              <span>{{ chip.code }}</span>
+              <span class="text-[10.5px] opacity-75 tabular-nums">{{ chip.count }}</span>
+            </button>
+          </div>
+          <div v-else class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-if="selectedRegion"
+              type="button"
+              data-region-filter-chip="true"
+              class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-2.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
+              :title="t('clearFilter')"
+              @click="selectedRegion = ''"
+            >
+              <Icon icon="tabler:map-pin" width="13" height="13" />
+              <span>{{ t('regionFilterLabel') }}: {{ getRegionDisplayName(selectedRegion, currentLang) }}</span>
+              <ControlIcon name="close" :size="13" />
+            </button>
+          </div>
+
+          <!-- Primary & Secondary Admin Action Buttons -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+              @click="showAddModal = true"
+            >
+              <Icon icon="tabler:plus" width="14" height="14" />
+              <span>{{ t('addServerBtn') }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+              :aria-label="t('autoDiscoveryBtn')"
+              @click="openCommand()"
+            >
+              <Icon icon="tabler:radar" width="14" height="14" class="text-emerald-600 dark:text-emerald-400" />
+              <span class="hidden sm:inline">{{ t('autoDiscoveryBtn') }}</span>
+            </button>
+
+            <button
+              type="button"
+              v-if="!ddnsLock"
+              :disabled="syncingAllDdns"
+              :title="t('syncAllDdnsTip')"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-55"
+              @click="handleSyncAllDdns"
+            >
+              <Icon icon="tabler:world-upload" width="14" height="14" :class="syncingAllDdns ? 'animate-spin text-emerald-500' : 'text-emerald-600 dark:text-emerald-400'" />
+              <span class="hidden sm:inline">{{ t('syncAllDdnsBtn') }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+              :class="batchMode
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'border-border/70 bg-card text-foreground hover:bg-muted'"
+              @click="toggleBatchMode"
+            >
+              <Icon icon="tabler:checklist" width="14" height="14" />
+              <span>{{ batchMode ? t('exitBatchSortBtn') : t('batchSortBtn') }}</span>
+            </button>
+
+            <button
+              type="button"
+              :disabled="refreshingCache"
+              class="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-55"
+              :title="t('refreshCacheBtn')"
+              @click="handleManualRefresh"
+            >
+              <Icon icon="tabler:refresh" width="14" height="14" :class="refreshingCache ? 'animate-spin text-emerald-500' : ''" />
+            </button>
+          </div>
+        </div>
+
+        <!-- Contextual Batch / Drag-Sort Action Bar (Only when Batch/Sort is ON) -->
+        <div
+          v-if="batchMode"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3.5 py-2 text-xs"
+        >
+          <div class="flex flex-wrap items-center gap-2.5">
+            <span class="font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              {{ t('selectedCount') }}: {{ selectedIds.length }}
+            </span>
+            <button
+              type="button"
+              class="rounded-md border border-border/70 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+              @click="handleToggleSelectAll"
+            >
+              {{ allSelected ? t('clearSelectionBtn') : t('selectAllBtn') }}
+            </button>
+            <span class="hidden items-center gap-1 text-[11px] text-muted-foreground md:inline-flex">
+              <Icon icon="tabler:grip-vertical" width="13" height="13" />
+              <span>{{ canReorder ? t('dragSortHint') : t('sortLocked') }}</span>
+            </span>
+          </div>
+
+          <div class="basis-full break-all">
+            {{ t('siteNumber') }} {{ selectedApiIndex + 1 }} · {{ selectedServersForBatch.map(s => s.name || s.id).join(' · ') }}
+            <strong v-if="hiddenCount">{{ t('hiddenSelected') }} {{ hiddenCount }}</strong>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              :disabled="!selectedServersForBatch.length"
+              class="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950"
+              @click="showBatchEditModal = true"
+            >
+              <Icon icon="tabler:pencil" width="13" height="13" />
+              <span>{{ t('batchEditBtn') }}</span>
+            </button>
+            <button
+              type="button"
+              :disabled="!selectedServersForBatch.length"
+              class="inline-flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-45"
+              @click="handleBatchDelete"
+            >
+              <Icon icon="tabler:trash" width="13" height="13" />
+              <span>{{ t('batchDeleteBtn') }}</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 items-center rounded-lg border border-border/70 bg-background px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+              @click="toggleBatchMode"
+            >
+              {{ t('exitBatchSortBtn') }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unified 2-Row Zero-Jump Toolbar: Mode Controls + Left-Aligned Search -->
+      <div class="space-y-2">
+        <!-- Row 1: Cascading Row-Table Controls + Sort -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <!-- 1. Card View vs Row View (Hidden in Admin Mode: strictly Row-Only) -->
+            <div
+              v-if="!adminMode"
+              role="group"
+              data-toolbar-view="true"
+              class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
+            >
+              <button type="button" class="h-full rounded-md px-2.5" :aria-pressed="!preference"
+                :class="!preference && 'bg-emerald-500/15 text-foreground'" @click="viewMode = null">
+                {{ t('autoView') }}
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
+                :class="preference === 'card'
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  : 'text-muted-foreground hover:text-foreground'"
+                :title="t('viewCard')"
+                @click="viewMode = 'card'"
+              >
+                <Icon icon="tabler:layout-grid" width="14" height="14" />
+                <span>{{ t('viewCard') }}</span>
+              </button>
+              <button
+                type="button"
+                class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
+                :class="preference === 'list'
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  : 'text-muted-foreground hover:text-foreground'"
+                :title="t('viewList')"
+                @click="viewMode = 'list'"
+              >
+                <Icon icon="tabler:table" width="14" height="14" />
+                <span>{{ t('viewList') }}</span>
+              </button>
+            </div>
+
+            <!-- 2. Compact vs Detail Left-Right Segmented Switch -->
+            <template v-if="effectiveViewMode === 'list'">
+              <span v-if="!adminMode" class="hidden h-4 w-px bg-border/70 sm:inline-block" aria-hidden="true" />
+              <div
+                role="group"
+                data-toolbar-detail="true"
+                class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
+                :title="t('detailModeTip')"
+              >
+                <button
+                  type="button"
+                  class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
+                  :class="!detailMode
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'text-muted-foreground hover:text-foreground'"
+                  @click="detailMode = false"
+                >
+                  <Icon icon="tabler:list" width="14" height="14" />
+                  <span>{{ t('compactMode') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
+                  :class="detailMode
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                    : 'text-muted-foreground hover:text-foreground'"
+                  @click="detailMode = true"
+                >
+                  <Icon icon="tabler:list-details" width="14" height="14" />
+                  <span>{{ t('detailMode') }}</span>
+                </button>
+              </div>
+
+              <!-- 3. Single-Line vs Multi-Line Segmented Switch -->
+              <template v-if="detailMode">
+                <span class="hidden h-4 w-px bg-border/70 sm:inline-block" aria-hidden="true" />
+                <div
+                  role="group"
+                  data-toolbar-density="true"
+                  class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
+                  :title="t('rowDensityTip')"
+                >
+                  <button
+                    type="button"
+                    class="inline-flex h-full items-center rounded-md px-2.5 font-medium transition-colors"
+                    :class="rowDensity === 'single'
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      : 'text-muted-foreground hover:text-foreground'"
+                    @click="rowDensity = 'single'"
+                  >
+                    {{ t('rowSingleLine') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex h-full items-center rounded-md px-2.5 font-medium transition-colors"
+                    :class="rowDensity === 'multi'
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                      : 'text-muted-foreground hover:text-foreground'"
+                    @click="rowDensity = 'multi'"
+                  >
+                    {{ t('rowMultiLine') }}
+                  </button>
+                </div>
+
+                <!-- 4. Column Pinning & Visibility Manager -->
+                <ColumnManagerPopover
+                  data-toolbar-colmanager="true"
+                  :available-columns="tableLayoutMeta.availableColumns"
+                  :pinned-columns="pinnedColumns"
+                  :hidden-columns="hiddenColumns"
+                  :narrow-guard-active="tableLayoutMeta.narrowGuardActive"
+                  :is-logged-in="adminMode"
+                  :sys-config="mergedSysConfig"
+                  @toggle-pin="toggleColumnPin"
+                  @toggle-hide="toggleColumnVisibility"
+                  @reset="resetColumnPreferences"
+                />
+              </template>
+            </template>
+          </div>
+
+          <!-- 9-Dimension Sort Selector + Direction + Offline Last (Right-Anchored) -->
+          <div
+            data-toolbar-sort="true"
+            class="ml-auto flex h-8 max-w-full items-center overflow-hidden rounded-lg border border-border/70 bg-card text-xs"
+          >
+            <button type="button" class="h-full shrink-0 rounded-lg px-2 text-xs aria-pressed:bg-muted" :aria-pressed="faultsFirst"
+              @click="faultsFirst = !faultsFirst">{{ t('faultsFirst') }}</button>
+            <select
+              :value="sortKey"
+              :aria-label="t('sortLabel')"
+              class="cf-select h-full min-w-0 bg-transparent pl-2.5 text-xs font-medium text-foreground focus:outline-none"
+              @change="e => selectSortKey(e.target.value)"
+            >
+              <option v-for="opt in sortOptions" :key="opt.key" :value="opt.key" class="bg-popover text-popover-foreground">
+                {{ opt.label }}
+              </option>
+            </select>
+            <button
+              type="button"
+              class="inline-flex h-full w-7 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+              :aria-label="sortDir === 1 ? t('sortAsc') : t('sortDesc')"
+              :title="sortDir === 1 ? t('sortAsc') : t('sortDesc')"
+              @click="toggleSortDir"
+            >
+              <ControlIcon :name="sortDir === 1 ? 'ascending' : 'descending'" :size="15" />
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-full shrink-0 items-center justify-center gap-1 border-l border-border/60 px-2 text-[11px] font-medium transition-colors"
+              :class="offlineLast
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                : 'text-muted-foreground hover:bg-muted'"
+              :title="t('offlineLast')"
+              :disabled="faultsFirst" @click="offlineLast = !offlineLast"
+            >
+              <ControlIcon name="bottom" :size="13" />
+              <span class="hidden sm:inline">{{ t('offlineLast') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Left-Aligned Search + Group Tabs -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex w-full max-w-full flex-wrap items-center gap-2 sm:w-auto">
+            <!-- Left-Aligned Search -->
+            <div data-toolbar-search="true" class="relative w-full shrink-0 sm:w-auto">
+              <Icon
+                icon="tabler:search"
+                width="14"
+                height="14"
+                class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+              />
+              <input
+                v-model="searchQuery"
+                type="text"
+                :placeholder="t('searchPlaceholder')"
+                class="h-8 w-full rounded-lg border border-border/70 bg-card pl-8 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-emerald-500/60 focus:outline-none sm:w-64"
+              >
+            </div>
+
+            <!-- Group Tabs -->
+            <div class="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-border/70 bg-muted/45 p-0.5">
+              <button
+                v-for="group in groups"
+                :key="group"
+                type="button"
+                class="h-7 shrink-0 rounded-md px-2.5 text-xs font-medium transition-colors"
+                :class="selectedGroup === group
+                  ? 'bg-background text-emerald-600 shadow-xs dark:text-emerald-400'
+                  : 'text-muted-foreground hover:text-foreground'"
+                @click="selectedGroup = group"
+              >
+                {{ group === 'all' ? t('allNodes') : group }}
+              </button>
+            </div>
+
+            <!-- Active Region Filter Chip (Visitor Mode: set by clicking a country/pin on the 2D World Map) -->
+            <button
+              v-if="selectedRegion && !adminMode"
+              type="button"
+              data-region-filter-chip="true"
+              class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-2.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
+              :title="t('clearFilter')"
+              @click="selectedRegion = ''"
+            >
+              <Icon icon="tabler:map-pin" width="13" height="13" />
+              <span>{{ t('regionFilterLabel') }}: {{ getRegionDisplayName(selectedRegion, currentLang) }}</span>
+              <ControlIcon name="close" :size="13" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      </div>
+      <!-- Empty state -->
+      <div
+        v-if="displayServers.length === 0"
+        class="emerald-surface rounded-xl border border-border/70 py-14 text-center text-xs text-muted-foreground"
+      >
+        {{ t('noNodes') }}
+        <button type="button" class="block mx-auto" @click="searchQuery = ''; selectedGroup = 'all'; selectedRegion = ''; faultFilter = 'all'">
+          {{ t('clearFilter') }}
+        </button>
+      </div>
+
+      <!-- Row View (Compact Single-Line OR Freeze-Pane Detail Table: 1-Line / 2-Line) -->
+      <NodeList
+        v-else-if="effectiveViewMode === 'list'"
+        :servers="displayServers"
+        :all-servers="servers"
+        :sys-config="mergedSysConfig"
+        :is-logged-in="adminMode"
+        :admin-mode="adminMode"
+        :batch-mode="batchMode"
+        :can-reorder="canReorder"
+        :band="band"
+        v-model:expanded-key="expandedKey"
+        :selected-ids="selectedIds"
+        :ddns-lock="ddnsLock" :global-ddns-enabled="adminGlobalDdnsEnabled"
+        :ddns-busy-map="ddnsBusyMap"
+        :auto-detail="savedDetail && !detailSelected && band === 'l'"
+        :detail-mode="detailMode"
+        :row-density="rowDensity"
+        :pinned-columns="pinnedColumns"
+        :hidden-columns="hiddenColumns"
+        :column-widths="columnWidths"
+        :latency-window="latencyWindow"
+        :sort-key="sortKey"
+        :sort-dir="sortDir"
+        @select-node="handleSelectNode"
+        @open-ping="handleOpenPing"
+        @sort="selectSortKey"
+        @toggle-pin="toggleColumnPin"
+        @resize-column="({ key, width }) => setColumnWidth(key, width)"
+        @reset-column-width="resetColumnWidth"
+        @change-latency-window="setLatencyWindow"
+        @layout-meta="meta => { tableLayoutMeta = meta }"
+        @toggle-ddns="handleToggleDdns"
+        @edit-ddns="handleEditDdns"
+        @sync-ddns="handleSyncDdns"
+        @copy-cmd="openCommand"
+        @edit-server="handleOpenEditServer"
+        @delete-server="srv => { deleteServerTarget = srv }"
+        @toggle-select="handleToggleSelect"
+        @toggle-select-all="handleToggleSelectAll"
+        @reorder="handleReorder"
+      />
+
+      <!-- Card Grid View (Visitor Mode only) -->
+      <div
+        v-else
+        class="cf-cards"
+      >
+        <NodeCard
+          v-for="srv in displayServers"
+          :key="srv._key"
+          :server="srv"
+          v-model:expanded-key="expandedKey"
+          :latency-window="latencyWindow"
+          @change-latency-window="setLatencyWindow"
+          :is-logged-in="adminMode"
+          @select-node="handleSelectNode"
+          @open-ping="handleOpenPing"
+          @edit-server="handleOpenEditServer"
+        />
+      </div>
+    </template>
+
+    <!-- Homepage Full Detail Modal (reuses subscribe=all WS, zero extra WS) -->
+    <ServerDetailModal
+      v-model:open="detailModalOpen"
+      :server="activeDetailServer"
+      :sys-config="activeDetailServer?.sysConfig"
+      :is-logged-in="adminMode"
+      :admin-mode="adminMode"
+      :ddns-busy="Boolean(activeDetailServer && ddnsBusyMap[activeDetailServer.id])"
+      :global-ddns-enabled="adminGlobalDdnsEnabled" :ddns-lock="ddnsLock"
+      :edit-loading="editHydrating"
+      @edit-node="handleOpenEditServer"
+      @copy-cmd="openCommand"
+      @toggle-ddns="handleToggleDdns"
+      @edit-ddns="handleEditDdns"
+      @sync-ddns="handleSyncDdns"
+      @delete-server="srv => { deleteServerTarget = srv }"
+      @go-cloudflare-settings="() => { activeDetailKey = ''; handleGoCloudflareSettings() }"
+    />
+
+    <!-- Homepage Quick Ping Modal (reuses subscribe=all WS, single /api/history/all) -->
+    <PingQuickModal
+      v-model:open="pingModalOpen"
+      :server="activePingServer"
+      :sys-config="activePingServer?.sysConfig"
+      :is-logged-in="adminMode"
+    />
+
+    <!-- Live WS Timeout Continuation Modal -->
+    <LiveConnectionTimeoutModal
+      :open="showTimeoutModal"
+      @close="handleTimeoutClose"
+      @continue="handleTimeoutContinue"
+    />
+
+    <!-- Lazy Edit Modal (mounted strictly in adminMode; hidden in Visitor Preview; zero visitor JS) -->
+    <EditServerModal
+      v-if="adminMode && Boolean(editServerTarget)"
+      :open="Boolean(editServerTarget)"
+      :server="editServerTarget"
+      :global-ddns-enabled="adminGlobalDdnsEnabled" :ddns-lock="ddnsLock"
+      :settings="adminSettings"
+      :api-index="editServerTarget?.apiIndex ?? selectedApiIndex"
+      @close="editServerTarget = null"
+      @saved="handleServerMutated"
+    />
+
+    <!-- Lazy Admin Modals (mounted strictly when logged in & in adminMode) -->
+    <template v-if="adminMode">
+      <QuickDdnsModal
+        :open="Boolean(quickDdnsServer)"
+        :server="quickDdnsServer"
+        :global-ddns-enabled="adminGlobalDdnsEnabled" :ddns-lock="ddnsLock"
+        :auto-enable="quickDdnsAutoEnable"
+        :api-index="quickDdnsServer?.apiIndex ?? selectedApiIndex"
+        @close="quickDdnsServer = null"
+        @updated="loadAdminOverlay"
+      />
+      <AddServerModal
+        :open="showAddModal"
+        :groups="groups.filter(g => g !== 'all')"
+        :api-index="selectedApiIndex"
+        @close="showAddModal = false"
+        @created="handleServerMutated"
+      />
+      <BatchEditModal
+        :open="showBatchEditModal"
+        :servers="selectedServersForBatch"
+        :api-index="selectedApiIndex"
+        @close="showBatchEditModal = false"
+        @saved="handleServerMutated"
+      />
+      <CopyCommandModal
+        :key="`command-${selectedApiIndex}`"
+        :open="Boolean(copyCmdServer)"
+        :server="copyCmdServer"
+        :api-secret="adminApiSecret"
+        :settings="adminSettings"
+        :site-ua="adminSettings.ua || 'cfsm'"
+        :api-index="copyCmdServer?.apiIndex ?? selectedApiIndex"
+        @close="copyCmdServer = null"
+        @open-edit="srv => { copyCmdServer = null; handleOpenEditServer(srv) }"
+      />
+      <AutoDiscoveryModal
+        :key="`discovery-${selectedApiIndex}`"
+        :open="showAutoDiscoveryModal"
+        :enabled="Boolean(adminSettings.auto_discovery === true || adminSettings.auto_discovery === 'true')"
+        :api-secret="adminApiSecret"
+        :settings="adminSettings"
+        :site-ua="adminSettings.ua || 'cfsm'"
+        :api-index="selectedApiIndex"
+        @close="showAutoDiscoveryModal = false"
+      />
+      <DeleteServerModal
+        :open="Boolean(deleteServerTarget)"
+        :server="deleteServerTarget"
+        :api-index="deleteServerTarget?.apiIndex ?? selectedApiIndex"
+        @close="deleteServerTarget = null"
+        @deleted="handleServerDeleted"
+      />
+    </template>
+  </main>
+</template>

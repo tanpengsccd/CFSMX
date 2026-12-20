@@ -9,12 +9,12 @@ import {
   buildUninstallScopeFlag,
   hasInvalidInstanceChars,
   normalizeInstanceName
-} from '../src/frontend/utils/instance-command.js'
+} from '../src/shared/instanceCommand.js'
 import {
   buildAutoDiscoveryInstallCommand,
   buildCustomInstallCommand,
   buildUninstallCommand
-} from '../src/frontend/utils/install-command.js'
+} from '../src/shared/installCommand.js'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const readSource = (relativePath) => readFileSync(resolve(root, relativePath), 'utf8')
@@ -330,66 +330,31 @@ test('auto discovery command: empty host falls back to upstream script and cfsm-
   assert.ok(cfsmCmd.includes(`curl -fsSL '${HOST}/install-agent.sh' | sh -s -- install`))
 })
 
-test('index.vue delegates command generation to the pure module', () => {
-  const source = readSource('src/frontend/views/admin/index.vue')
-  assert.match(source, /buildUninstallCommand\(\{/, 'uninstall should use the shared builder')
-  assert.match(source, /buildCustomInstallCommand\(\{/, 'custom install should use the shared builder')
-  assert.match(source, /buildAutoDiscoveryInstallCommand\(\{/, 'auto discovery should use the shared builder')
-  // 命令拼接逻辑只允许存在于共享模块，避免后台命令与表单提示使用不同规则。
-  assert.doesNotMatch(source, /const normalizeInstanceName\s*=/)
-  assert.doesNotMatch(source, /const buildGhRawUrl\s*=/)
-  assert.doesNotMatch(source, /const quotePosixShellArg\s*=/)
-})
+const modals = ['CopyCommandModal', 'AutoDiscoveryModal', 'DeleteServerModal'].map(name =>
+  readSource('src/frontend/components/admin/' + name + '.vue'))
 
-test('all three command modals surface invalid instance name feedback', () => {
-  const modals = [
-    'src/frontend/views/admin/components/CopyCommandModal.vue',
-    'src/frontend/views/admin/components/AutoDiscoveryCommandModal.vue',
-    'src/frontend/views/admin/components/DeleteServerModal.vue'
-  ]
-  for (const modal of modals) {
-    const source = readSource(modal)
-    assert.match(source, /hasInvalidInstanceChars/, `${modal} should import the shared validator`)
-    assert.match(source, /instanceHasInvalidChars/, `${modal} should compute the warning state`)
-    assert.match(source, /trans\.instanceNameInvalid/, `${modal} should render the warning`)
-    assert.match(source, /text-red text-sm/, `${modal} warning should use the defined red text class`)
-    assert.doesNotMatch(source, /text-danger/, `${modal} should not use the undefined text-danger class`)
+test('三个命令弹窗复用共享构造器和实例名校验', () => {
+  for (const source of modals) {
+    assert.match(source, /shared\/installCommand.js/)
+    assert.match(source, /hasInvalidInstanceChars\(instance.value\)/)
+    assert.match(source, /v-model.trim="instance"/)
+    assert.match(source, /role="alert"[^>]*>.*t\('instanceError'\)/)
+    assert.doesNotMatch(source, /const (normalizeInstanceName|buildGhRawUrl|quotePosixShellArg)\s*=/)
   }
+  assert.match(modals[0], /buildCustomInstallCommand\(\{/)
+  assert.match(modals[1], /buildAutoDiscoveryInstallCommand\(\{/)
+  assert.match(modals[2], /buildUninstallCommand\(\{/)
 })
 
-test('copy command modal exposes the ping_source input and its update event', () => {
-  const source = readSource('src/frontend/views/admin/components/CopyCommandModal.vue')
-  assert.match(source, /trans\.pingSource/, 'the input label should use the localized ping source text')
-  assert.match(source, /update:ping-source/, 'the input should emit its value to index.vue')
-  assert.match(source, /pingSource:\s*\{\s*type: String/, 'the modal should declare the pingSource prop')
-})
-
-test('copy command modal hides the instance field when Docker is selected', () => {
-  const source = readSource('src/frontend/views/admin/components/CopyCommandModal.vue')
-  assert.match(
-    source,
-    /<div v-if="targetOs !== 'docker'" class="form-row">/,
-    'the row containing the instance field should be hidden for docker'
-  )
-})
-
-test('install modals render the multi-panel coexistence hint near the instance field', () => {
-  for (const modal of [
-    'src/frontend/views/admin/components/CopyCommandModal.vue',
-    'src/frontend/views/admin/components/AutoDiscoveryCommandModal.vue'
-  ]) {
-    const source = readSource(modal)
-    assert.match(source, /trans\.installInstanceMultiPanelHint/, `${modal} should show the multi-panel coexistence hint`)
+test('安装使用独立上报地址与多面板提示，Docker 隐藏实例，卸载全部时不显示实例警告', () => {
+  for (const source of modals.slice(0, 2)) {
+    assert.match(source, /reportUrl: buildReportUrl\(getApiBaseByIndex\(props.apiIndex\), props.settings\)/)
+    assert.match(source, /t\('multiPanelInstallHint'\)/)
   }
-})
-
-test('uninstall-all hides the instance warning while the input is disabled', () => {
-  const source = readSource('src/frontend/views/admin/components/DeleteServerModal.vue')
-  assert.match(
-    source,
-    /v-if="instanceHasInvalidChars && !deleteAllInstances"/,
-    'warning should not show while uninstall-all disables the instance input'
-  )
+  assert.match(modals[0], /t\('pingSource'\)[\s\S]*v-model.trim="pingSource"/)
+  assert.match(modals[0], /pingSource: pingSource.value/)
+  assert.match(modals[0], /v-if="targetOs !== 'docker'"[\s\S]*v-model.trim="instance"/)
+  assert.match(modals[2], /v-if="instanceHasInvalidChars && !deleteAllInstances"/)
 })
 
 import { setupSteps, reportingPlan, nextSwitch } from '../src/frontend/utils/onboarding.js'

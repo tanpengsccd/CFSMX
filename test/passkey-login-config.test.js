@@ -1,46 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import { ref } from 'vue'
+import { canPreparePasskey, createPasskeyLoginOptions } from '../src/frontend/utils/passkeyLogin.js'
+import { readFileSync } from 'node:fs'
 
-const source = fs.readFileSync(new URL('../src/frontend/views/admin/composables/useTurnstile.js', import.meta.url), 'utf8')
-const createTurnstile = new Function('dependencies', `
-  const { ref, clearTurnstileToken, fetchTurnstileConfigByIndex, getTurnstileToken,
-    hasSharedTurnstileVerified, isTurnstileValueEnabled, loadTurnstileScript,
-    setTurnstileToken } = dependencies
-  ${source.replace(/^import[\s\S]*?from ['"].*['"]\s*$/gm, '').replace('export function', 'function')}
-  return useTurnstile()
-`)
-
-test('a late config response from a previous site cannot enable login prefetch on a protected site', async () => {
-  let resolveOld
-  const oldResponse = new Promise(resolve => { resolveOld = resolve })
-  const turnstile = createTurnstile({
-    ref, clearTurnstileToken() {}, getTurnstileToken: () => '',
-    hasSharedTurnstileVerified: () => false,
-    isTurnstileValueEnabled: value => value === true,
-    loadTurnstileScript: async () => {}, setTurnstileToken() {},
-    fetchTurnstileConfigByIndex: index => index === 0 ? oldResponse : Promise.resolve({
-      data: { turnstile_enabled: false, turnstile_login_enabled: true, turnstile_site_key: 'current-site' }
-    })
-  })
-  const old = turnstile.loadTurnstileConfig(0)
-  assert.equal(await turnstile.loadTurnstileConfig(1), true)
-  resolveOld({ data: { turnstile_login_enabled: false } })
-  assert.equal(await old, false)
-  assert.equal(turnstile.turnstileLoginEnabled.value, true)
-  assert.equal(turnstile.turnstileSiteKey.value, 'current-site')
+test('迟到的旧站点挑战无法覆盖新站点，切站同步清理登录上下文', async () => {
+  let resolve
+  const options = createPasskeyLoginOptions(() => new Promise(done => { resolve = done }))
+  const pending = options.prepare()
+  options.clear()
+  resolve({ challengeId: 'old' })
+  assert.equal(await pending, null)
+  assert.equal(options.take(), null)
+  const login = readFileSync(new URL('../src/frontend/components/admin/AdminLoginView.vue', import.meta.url), 'utf8')
+  assert.match(login, /getCachedSiteConfigs\(\)\?\.\[selectedApiIndex.value\]/)
+  assert.match(login, /watch\(.*selectedApiIndex.value.*resetLogin.*flush: 'sync'/)
+  assert.match(login, /options.clear\(\)/)
+  assert.match(login, /canPreparePasskey\(config\)/)
 })
 
-test('missing or malformed config cannot authorize speculative login options', async () => {
-  for (const data of [null, {}, { turnstile_enabled: false }, { turnstile_enabled: 'unknown', turnstile_login_enabled: false }]) {
-    const turnstile = createTurnstile({
-      ref, clearTurnstileToken() {}, getTurnstileToken: () => '',
-      hasSharedTurnstileVerified: () => false,
-      isTurnstileValueEnabled: value => value === true,
-      loadTurnstileScript: async () => {}, setTurnstileToken() {},
-      fetchTurnstileConfigByIndex: async () => ({ data })
-    })
-    assert.equal(await turnstile.loadTurnstileConfig(0), false)
+test('配置异常、缺项或任一 Turnstile 启用时禁止预取挑战', () => {
+  for (const data of [null, {}, { turnstile_enabled: false }, { turnstile_enabled: 'unknown', turnstile_login_enabled: false },
+    { turnstile_enabled: false, turnstile_login_enabled: true }, { turnstile_enabled: 'true', turnstile_login_enabled: 'false' }]) {
+    assert.equal(canPreparePasskey(data), false)
   }
+  assert.ok(canPreparePasskey({ turnstile_enabled: false, turnstile_login_enabled: 'false' }))
 })

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope, nextTick, reactive, ref } from 'vue'
 
-import { resolveAdminEntryUrl } from '../src/frontend/router/adminEntryUrl.js'
+import { resolveAdminEntryUrl } from '../src/frontend/utils/adminEntryUrl.js'
 import {
   findServerForEditDeepLink,
   resolveEditServerId,
   stripEditQuery,
   useAdminEditDeepLink
-} from '../src/frontend/views/admin/composables/useAdminEditDeepLink.js'
+} from '../src/frontend/composables/useAdminEditDeepLink.js'
 
 test('resolveEditServerId 规范化字符串、数组与空值', () => {
   assert.equal(resolveEditServerId({ edit: 'srv-001' }), 'srv-001')
@@ -108,7 +108,7 @@ test('useAdminEditDeepLink 在登录后加载完成服务器列表时自动打�
   }
 })
 
-import { useServerOperations } from '../src/frontend/views/admin/composables/useServerOperations.js'
+import { persistOrder } from '../src/frontend/utils/batchSelection.js'
 import { moveRow, submitBatch } from '../src/frontend/utils/batch.js'
 
 test('batch edits only selected fields and retries failed IDs without replaying successful writes', async () => {
@@ -134,21 +134,17 @@ test('missing batch receipts stay unconfirmed and sorting rolls back on failed r
   assert.ok(warning)
   assert.equal(items[0].state, 'unknown')
 
-  const servers = ref([{ id: 'a' }, { id: 'b' }])
-  const alertMessage = ref('')
-  const replies = [{ success: true, changed_count: 0 }, { success: false }]
-  const operations = useServerOperations({
-    servers, alertMessage, context: () => 1,
-    adminApiForSite: async request => {
-      assert.equal(request.action, 'save_order')
-      return { data: replies.shift() }
-    }
-  })
-  await operations.moveServer(0, 1)
-  assert.match(operations.sortMessage.value, /0 台/)
-  await operations.moveServer(0, 1)
-  assert.deepEqual(servers.value.map(item => item.id), ['b', 'a'])
-  assert.match(alertMessage.value, /恢复/)
+  const fleet = ref([{ _key: 'a', sort_order: 1 }, { _key: 'b', sort_order: 0 }])
+  const saved = await persistOrder(fleet, ['a', 'b'], async () => ({ data: { success: true, changed_count: 0 } }), () => true)
+  assert.equal(saved.changed_count, 0)
+  const failed = await persistOrder(fleet, ['b', 'a'], async () => {
+    assert.deepEqual(fleet.value.map(row => row.sort_order), [1, 0])
+    fleet.value[0].cpu = 42
+    return { data: { success: false } }
+  }, () => true)
+  assert.equal(failed.success, false)
+  assert.deepEqual(fleet.value.map(row => row.sort_order), [0, 1])
+  assert.equal(fleet.value[0].cpu, 42)
 })
 
 test('legacy fallback stops at authorization failure and leaves original ordering intact', async () => {

@@ -5,7 +5,13 @@ import { applyCors } from '../src/utils/cors.js'
 import { STORAGE } from '../src/frontend/utils/constants.js'
 import { safeStorage } from '../src/frontend/utils/safeStorage.js'
 import { http } from '../src/frontend/utils/http.js'
-import { exchangeTurnstileToken, fetchAllTurnstileConfigs } from '../src/frontend/utils/turnstile.js'
+import { setStoredTurnstileToken } from '../src/frontend/utils/turnstile.js'
+import { exchangeTurnstileToken as redeem, loadSiteConfigsOnce as fetchAllTurnstileConfigs, resetConfigCache } from '../src/frontend/utils/api.js'
+import { adminLogin } from '../src/frontend/utils/adminApi.js'
+const exchangeTurnstileToken = (token, index = 0) => {
+  setStoredTurnstileToken(token, window.__APP_API_BASES__[index])
+  return redeem(index, token)
+}
 
 const monitor = 'https://monitor.example.com'
 const embed = 'https://embed.example.org'
@@ -108,6 +114,7 @@ test('failed new challenges never downgrade, even with a second ticket header', 
 })
 
 function setupFrontend(t, bases, storage) {
+  resetConfigCache()
   const navigate = t.mock.fn()
   const blocked = () => { throw new DOMException('Blocked', 'SecurityError') }
   const globals = {
@@ -172,7 +179,7 @@ test('blocked storage coalesces exchanges, waits for tickets and isolates API or
   const requests = http.getAll('/api/servers')
   assert.deepEqual(await Promise.all([first, duplicate, second]), [true, true, true])
   await requests
-  await http.get('/api/servers', { baseUrl: 'https://MONITOR.example.com:443/a/' })
+  await http.getByIndex('/api/servers', 0, { baseUrl: 'https://MONITOR.example.com:443/a/' })
   assert.deepEqual(sent.filter(r => r.headers[challenge]).map(r => [r.method, r.url, r.headers[challenge]]), [
     ['GET', bases[0] + '/api/config', 'one'], ['GET', bases[1] + '/api/config', 'two']
   ])
@@ -191,13 +198,14 @@ test('401/403 preserve semantic JSON, never retry writes or reload on a denial',
     [403, { error: 'verificationFailed', code: 'challenge', message: 'retry' }]
   ]) {
     const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(payload, { status }))
-    const result = await http.post('/admin/api', {}, { autoRedirect: false, turnstileToken: 'login' })
-    assert.deepEqual(result, { ...payload, status, baseUrl })
+    const result = await http.postByIndex('/admin/api', {}, 0, { autoRedirect: false, extraHeaders: { 'X-Turnstile-Token': 'login' } })
+    const { error, code, message } = result
+    assert.deepEqual({ error, code, message, status: result.status, baseUrl: result.baseUrl }, { ...payload, status, baseUrl })
     assert.equal(fetch.mock.callCount(), 1)
     fetch.mock.restore()
   }
   t.mock.method(globalThis, 'fetch', async () => new Response('denied', { status: 403 }))
-  assert.equal((await http.get('/api/servers')).error, 'Forbidden')
+  assert.equal((await http.getByIndex('/api/servers')).error, 'Forbidden')
 })
 
 test('only stale ticket GETs retry once without credentials from the challenge', async t => {
@@ -210,9 +218,9 @@ test('only stale ticket GETs retry once without credentials from the challenge',
     return Response.json({ error: 'Turnstile verification failed' }, { status: 403 })
   })
   assert.equal(await exchangeTurnstileToken('single'), true)
-  assert.equal((await http.get('/api/server')).error, 'permissionDenied')
-  assert.equal((await http.get('/api/servers')).status, 403)
-  assert.equal((await http.get('/api/servers')).status, 403)
+  assert.equal((await http.getByIndex('/api/server')).error, 'permissionDenied')
+  assert.equal((await http.getByIndex('/api/servers')).status, 403)
+  assert.equal((await http.getByIndex('/api/servers')).status, 403)
   assert.deepEqual(sent.map(h => h[ticket]), [undefined, 'stale', 'stale', undefined, undefined])
   assert.equal(sent.filter(h => h[challenge]).length, 1)
 })
@@ -227,9 +235,9 @@ test('a failed challenge is discarded and only a fresh challenge can restart exc
     return Response.json({})
   })
   assert.equal(await exchangeTurnstileToken('failed'), false)
-  await http.get('/api/servers')
+  await http.getByIndex('/api/servers')
   assert.equal(await exchangeTurnstileToken('fresh'), true)
-  await http.get('/api/servers')
+  await http.getByIndex('/api/servers')
   assert.deepEqual(sent.map(h => h[challenge]), ['failed', undefined, 'fresh', undefined])
   assert.deepEqual(sent.map(h => h[ticket]), [undefined, undefined, undefined, 'new'])
 })
@@ -244,17 +252,18 @@ test('a late unverified config cannot remove a newer ticket', async t => {
     return Response.json({})
   })
   await exchangeTurnstileToken('old')
-  const pending = http.get('/api/config')
+  const pending = http.getByIndex('/api/config')
   await exchangeTurnstileToken('new')
   finish(Response.json({ verified: false, turnstile_verified: null }))
   await pending
-  await http.get('/api/servers')
+  await http.getByIndex('/api/servers')
   assert.equal(calls.mock.calls.at(-1).arguments[1].headers[ticket], 'new-ticket')
 })
 
 test('login challenges reach only the selected admin request with Web Storage disabled', async t => {
   setupFrontend(t, [monitor, embed])
-  const { login, logout } = await import('../src/frontend/utils/api.js')
+  const login = (username, password, turnstile_token, index) => adminLogin({ username, password, turnstile_token }, index)
+  const logout = () => safeStorage.removeItem(STORAGE.JWT_TOKEN)
   const challenges = []
   const sent = []
   const cache = []

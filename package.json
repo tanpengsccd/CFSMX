@@ -12,7 +12,7 @@
     "build:frontend": "node scripts/build.js",
     "build:github-page": "node scripts/build-github-page.js",
     "mcp:stdio": "node scripts/mcp-stdio-bridge.mjs",
-    "test": "node --test test/hardening-*.test.js test/metrics-hibernation.test.js test/auto-discovery.test.js test/admin-usage.test.js test/cron-notification.test.js test/dashboard-admin-ip.test.js test/dashboard-latency-window.test.js test/docker-server.test.js test/frontend-admin-entry-url.test.js test/frontend-admin-edit-deeplink.test.js test/frontend-api-token.test.js test/frontend-api-base.test.js test/frontend-live-socket.test.js test/frontend-instance-command.test.js test/install-agent-wrapper.test.js test/latest-metrics-all.test.js test/latest-timestamps.test.js test/metrics-broadcaster-agent-config.test.js test/notification-language.test.js test/serverchan-notification.test.js test/traffic-alert.test.js test/server-detail-cache.test.js test/server-insert-sql.test.js test/import-export-settings.test.js test/server-backup-format.test.js test/update-payload-limit.test.js test/update-request-ip.test.js test/user-agent.test.js test/app-password.test.js test/i18n-locales.test.js test/i18n-runtime.test.js test/passkey-errors.test.js test/passkey-manager.test.js test/passkey-login-options.test.js test/passkey-login-config.test.js test/passkey-security.test.js test/passkey-initialization.test.js test/passkey-rate.test.js test/passkey-rate-d1.test.js test/api-token-auth.test.js test/api-v1-assets.test.js test/api-v1-card-etag.test.js test/api-v1-me-scope-parity.test.js test/mcp-server.test.js test/mcp-oauth.test.js test/mcp-stdio-bridge.test.js test/cf-ddns.test.js test/cf-token-check.test.js test/admin-theme.test.js test/frame-ancestors.test.js test/traffic-overage-health.test.js test/turnstile-auto-setup.test.js test/turnstile-cors-storage.test.js test/cfsmx-rebrand-compat.test.js",
+    "test": "node --test test/hardening-*.test.js test/metrics-hibernation.test.js test/auto-discovery.test.js test/admin-usage.test.js test/cron-notification.test.js test/dashboard-admin-ip.test.js test/dashboard-latency-window.test.js test/docker-server.test.js test/frontend-admin-entry-url.test.js test/frontend-admin-edit-deeplink.test.js test/frontend-api-token.test.js test/frontend-api-base.test.js test/frontend-fleet.test.js test/frontend-live-socket.test.js test/frontend-instance-command.test.js test/install-agent-wrapper.test.js test/latest-metrics-all.test.js test/latest-timestamps.test.js test/metrics-broadcaster-agent-config.test.js test/notification-language.test.js test/serverchan-notification.test.js test/traffic-alert.test.js test/server-detail-cache.test.js test/server-insert-sql.test.js test/import-export-settings.test.js test/server-backup-format.test.js test/update-payload-limit.test.js test/update-request-ip.test.js test/user-agent.test.js test/app-password.test.js test/i18n-locales.test.js test/i18n-runtime.test.js test/passkey-errors.test.js test/passkey-manager.test.js test/passkey-login-options.test.js test/passkey-login-config.test.js test/passkey-security.test.js test/passkey-initialization.test.js test/passkey-rate.test.js test/passkey-rate-d1.test.js test/api-token-auth.test.js test/api-v1-assets.test.js test/api-v1-card-etag.test.js test/api-v1-me-scope-parity.test.js test/mcp-server.test.js test/mcp-oauth.test.js test/mcp-stdio-bridge.test.js test/cf-ddns.test.js test/cf-token-check.test.js test/admin-theme.test.js test/frame-ancestors.test.js test/traffic-overage-health.test.js test/turnstile-auto-setup.test.js test/turnstile-cors-storage.test.js test/cfsmx-rebrand-compat.test.js test/adaptive.test.js test/adminDependencies.test.js test/adminHelpers.test.js test/adminSettingsIA.test.js test/cloudflarePermissions.test.js test/complianceAudit.test.js test/embed.test.js test/latencyTriState.test.js test/monitorMetrics.test.js test/nodeSort.test.js test/sampleMerge.test.js test/securitySync.test.js test/stackedModal.test.js test/tableColumns.test.js test/tokenDeepLink.test.js test/trafficForecast.test.js test/turnstileAuthResilience.test.js test/webkitLayout.test.js",
     "test:all": "npm run test && npm run test:agent-config && npm run test:history-query",
     "test:agent-config": "node test/agent-config.js",
     "test:history-query": "node --test test/history-query.test.js",
@@ -28,20 +28,29 @@
   "author": "",
   "license": "MIT",
   "devDependencies": {
+    "@iconify-json/tabler": "^1.2.53",
+    "@tailwindcss/vite": "^4.1.16",
     "@vitejs/plugin-vue": "^6.0.0",
     "fs-extra": "^11.3.5",
     "miniflare": "^5.20260801.1-alpha",
-    "vite": "^6.0.0",
+    "tailwindcss": "^4.1.16",
+    "vite": "^6.3.5",
     "vite-plugin-mkcert": "^2.1.0",
     "wrangler": "^4.0.0"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@iconify/vue": "^4.3.0",
     "@simplewebauthn/browser": "^13.2.2",
     "@simplewebauthn/server": "^13.3.3",
-    "chart.js": "^4.4.0",
     "cloudflare-smtp": "^0.1.2",
-    "vue": "^3.4.0",
-    "vue-router": "^4.4.0"
+    "clsx": "^2.1.1",
+    "echarts": "^6.0.0",
+    "tailwind-merge": "^3.4.0",
+    "vue": "^3.5.13",
+    "vue-echarts": "^8.0.1",
+    "vue-router": "^4.5.0"
   },
   "engines": {
     "node": ">=20.0.0"

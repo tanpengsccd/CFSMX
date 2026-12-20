@@ -1,45 +1,46 @@
+<script setup>
+import { Icon } from '@iconify/vue'
+import { t } from '../utils/i18n.js'
+import ModalDialog from './ui/ModalDialog.vue'
+
+defineProps({
+  open: { type: Boolean, default: false }
+})
+
+const emit = defineEmits(['close', 'continue'])
+</script>
+
 <template>
-  <div
-    v-if="show"
-    class="modal-overlay active"
-    role="dialog"
-    aria-modal="true"
-    :aria-labelledby="titleId"
-    :aria-describedby="messageId"
+  <ModalDialog
+    :open="open"
+    :title="t('wsTimeoutTitle')"
+    max-width-class="max-w-md"
+    @update:open="val => { if (!val) emit('close') }"
   >
-    <div class="modal-dialog live-timeout-dialog">
-      <div class="modal-header">
-        <div :id="titleId" class="modal-title">$ websocket --timeout</div>
-      </div>
+    <template #header-prefix>
+      <Icon icon="tabler:clock-pause" width="18" height="18" class="text-amber-500" />
+    </template>
 
-      <div class="warning-box live-timeout-message">
-        <span class="live-timeout-icon" aria-hidden="true">[!]</span>
-        <div>
-          <strong>{{ trans.liveConnectionTimeoutTitle }}</strong>
-          <p :id="messageId">{{ trans.liveConnectionTimeoutMessage }}</p>
-        </div>
-      </div>
-
-      <div class="modal-footer flex-justify-between">
-        <button type="button" class="btn" data-dismiss @click="$emit('close')">
-          {{ trans.close }}
+    <div class="space-y-4 text-xs">
+      <p class="leading-relaxed text-muted-foreground">
+        {{ t('wsTimeoutMessage') }}
+      </p>
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-md border border-border px-3 py-1.5 font-medium hover:bg-muted"
+          @click="emit('close')"
+        >
+          {{ t('close') }}
         </button>
-        <button type="button" class="btn btn-primary" autofocus @click="$emit('continue')">
-          {{ trans.continueConnection }}
+        <button
+          type="button"
+          class="rounded-md bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
+          @click="emit('continue')"
+        >
+          {{ t('wsContinue') }}
         </button>
       </div>
     </div>
-  </div>
+  </ModalDialog>
 </template>
-
-<script setup>
-const titleId = 'live-connection-timeout-title'
-const messageId = 'live-connection-timeout-message'
-
-defineProps({
-  show: { type: Boolean, default: false },
-  trans: { type: Object, required: true }
-})
-
-defineEmits(['close', 'continue'])
-</script>

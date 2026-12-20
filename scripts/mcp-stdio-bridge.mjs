@@ -7,7 +7,7 @@
 //        CFSMX_URL=https://monitor.example.com CFSMX_TOKEN=cfsmx_... node scripts/mcp-stdio-bridge.mjs
 //        (Legacy env vars CFSM_URL / CFSM_TOKEN / CFSM_ALIAS / CFSM_SITES / CFSM_MCP_DEBUG are also supported.)
 //   3. Multi-site aggregation mode:
-//        CFSMX_SITES='[{"alias":"prod","url":"https://a.com","token":"cfsmx_..."},{"alias":"lab","url":"https://b.com","token":"cfsmx_..."}]'
+//        CFSMX_SITES='[{"alias":"prod","url":"https://prod.example.com","token":"demo_token_placeholder"},{"alias":"lab","url":"https://lab.example.com","token":"demo_token_placeholder"}]'
 //        or --config /path/to/sites.json
 //      Automatically injects optional `site` selector into every tool and exposes `cfsmx_list_sites` (compatible with legacy `cfsm_list_sites`).
 //   4. Cloudflare Free Plan friendly:

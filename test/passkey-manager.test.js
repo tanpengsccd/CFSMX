@@ -8,9 +8,10 @@ import { passkeyErrorKey } from '../src/frontend/utils/passkeyErrors.js'
 // Compile the actual component setup, replacing only its external browser and
 // network dependencies. No DOM or physical authenticator is needed to exercise
 // responses that arrive after the user leaves the current settings context.
-const source = fs.readFileSync(new URL('../src/frontend/views/admin/components/PasskeyManager.vue', import.meta.url), 'utf8')
+const source = fs.readFileSync(new URL('../src/frontend/components/admin/PasskeyManager.vue', import.meta.url), 'utf8')
 const script = compileScript(parse(source).descriptor, { id: 'passkey-manager-test' }).content
 const createComponent = new Function('dependencies', `
+  const LockedControlGuard = {}, DangerConfirmModal = {}, CollapsibleSection = {}, FieldHelpTip = {}, t = key => key
   const { ref, watch, onScopeDispose, startRegistration, WebAuthnAbortService, http, passkeyErrorKey } = dependencies
   ${script.replace(/^import .* from ['"].*['"]\s*$/gm, '').replace('export default', 'return')}
 `)

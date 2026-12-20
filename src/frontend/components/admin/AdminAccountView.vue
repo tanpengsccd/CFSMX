@@ -1,0 +1,75 @@
+<script setup>
+import { computed } from 'vue'
+import { getApiBaseByIndex } from '../../utils/config.js'
+import { currentLang, en, t, zh } from './i18n.js'
+import PasskeyManager from './PasskeyManager.vue'
+import CollapsibleSection from './CollapsibleSection.vue'
+import FieldHelpTip from './FieldHelpTip.vue'
+
+const props = defineProps({ form: Object, apiIndex: Number })
+const changePassword = defineModel('changePassword', { type: Boolean })
+function togglePassword() {
+  changePassword.value = !changePassword.value
+  if (!changePassword.value) {
+    props.form.password = ''
+    props.form.confirm_password = ''
+  }
+}
+const strength = computed(() => {
+  const value = props.form.password
+  const groups = [/[A-Z]/, /[a-z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter(re => re.test(value)).length
+  return t(value.length < 10 || groups < 2 ? 'passwordWeak' : value.length >= 14 && groups >= 3 ? 'passwordStrong' : 'passwordFair')
+})
+const passkeySupported = computed(() => typeof window !== 'undefined' && !!window.PublicKeyCredential &&
+  getApiBaseByIndex(props.apiIndex) === window.location.origin)
+</script>
+
+<template>
+  <h1 class="text-xl font-bold tracking-tight">{{ t('navAccount') }}</h1>
+  <CollapsibleSection id="sec_credentials" default-open icon="tabler:user-shield" :title="t('secAdminUserTitle')" :subtitle="t('loginSub')"
+    :badge="form.password_configured ? t('passwordReady') : t('passwordNeeded')" :tone="form.password_configured ? 'neutral' : 'warning'">
+    <div>
+      <label for="username">{{ t('adminUsername') }}</label><FieldHelpTip :text="t('helpUsername')" />
+      <input id="username" data-setting-id="username" v-model.trim="form.username" class="setting-input" autocomplete="username">
+    </div>
+    <div class="flex items-center">
+      <button type="button" class="action" :aria-expanded="changePassword" @click="togglePassword">
+        {{ changePassword ? t('cancelBtn') : t('secChangePasswordBtn') }}
+      </button>
+      <FieldHelpTip :text="t('helpPassword')" />
+    </div>
+    <div v-show="changePassword" data-setting-id="password" class="space-y-3" @reveal-setting="changePassword = true">
+      <label class="block">{{ t('secNewPassword') }}
+        <input v-model="form.password" type="password" class="setting-input" autocomplete="new-password">
+      </label>
+      <p class="text-muted-foreground" aria-live="polite">{{ form.password ? strength : t('helpPassword') }}</p>
+      <label class="block">{{ t('secConfirmPassword') }}
+        <input v-model="form.confirm_password" type="password" class="setting-input" autocomplete="new-password">
+      </label>
+      <p v-if="form.confirm_password && form.password !== form.confirm_password" role="alert" class="text-rose-700 dark:text-rose-300">{{ t('passwordMismatch') }}</p>
+    </div>
+  </CollapsibleSection>
+
+  <PasskeyManager active :available="passkeySupported" :trans="currentLang === 'zh' ? zh : en"
+    :has-password="form.password_configured" :api-index="apiIndex" />
+
+  <CollapsibleSection id="sec_advanced" icon="tabler:lock" :title="t('secAdvancedTitle')" :subtitle="t('accessSub')"
+    :badge="form.is_public ? t('publicPanel') : t('privatePanel')">
+    <div>
+      <p v-if="!form.is_public" class="notice">{{ t('privateScope') }}</p>
+      <label class="inline-flex items-center gap-2"><input v-model="form.is_public" type="checkbox">{{ t('settingsPublicAccess') }}</label>
+      <FieldHelpTip :text="t('helpPublic')" />
+      <p class="notice">{{ t('privateRisk') }}</p>
+    </div>
+    <div>
+      <label for="app-password">{{ t('secAppPassword') }}</label><FieldHelpTip :text="t('helpAppPassword')" />
+      <p class="notice my-2">{{ t('readonlyBypass') }}</p>
+      <input id="app-password" data-setting-id="app_password" v-model.trim="form.app_password" type="password" class="setting-input" autocomplete="new-password">
+    </div>
+    <div>
+      <label for="jwt-secret">{{ t('secJwtSecret') }}</label><FieldHelpTip :text="t('helpJWT')" />
+      <input id="jwt-secret" data-setting-id="jwt_secret" v-model.trim="form.jwt_secret" type="password" class="setting-input" autocomplete="new-password">
+      <p class="mt-2 text-rose-700 dark:text-rose-300">{{ t('helpJWT') }}</p>
+    </div>
+  </CollapsibleSection>
+</template>

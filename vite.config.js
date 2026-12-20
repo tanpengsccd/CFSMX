@@ -1,4 +1,7 @@
 import { defineConfig } from 'vite'
+import { execFileSync } from 'node:child_process'
+import tailwindcss from '@tailwindcss/vite'
+import { localIcons } from './scripts/local-icons.js'
 import vue from '@vitejs/plugin-vue'
 import mkcert from 'vite-plugin-mkcert'
 import fs from 'fs'
@@ -39,7 +42,7 @@ function loadEnvFile() {
 // Keep built-in dashboard resources under the Edge /static/ allowlist while
 // retaining their original public URLs for existing installations.
 function edgeAssets() {
-  const assets = ['files', 'mikus', 'favicon.png', 'uninstall.sh', 'uninstall.ps1']
+  const assets = ['files', 'favicon.png', 'uninstall.sh', 'uninstall.ps1']
   return {
     name: 'edge-assets',
     configureServer(server) {
@@ -59,7 +62,7 @@ function edgeAssets() {
 }
 
 function envPlugin() {
-  const env = loadEnvFile()
+  const env = { ...loadEnvFile(), ...process.env }
   const apiBaseRaw = env.API_BASE || ''
   const cspApiRaw = env.CSP_API || ''
   const backgroundImage = env.BACKGROUND_IMAGE || ''
@@ -88,7 +91,11 @@ function envPlugin() {
 }
 
 export default defineConfig({
-  plugins: [vue(), mkcert(), envPlugin(), edgeAssets()],
+  plugins: [localIcons(), vue(), tailwindcss(), process.env.NODE_TEST_CONTEXT ? null : mkcert(), envPlugin(), edgeAssets()],
+  define: {
+    __THEME_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync('package.json', 'utf8')).version),
+    __THEME_GIT_HASH__: JSON.stringify(fs.existsSync('.git') ? execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim() : 'dev')
+  },
   base: process.env.VITE_BASE || '/',
   resolve: {
     alias: {
@@ -99,8 +106,15 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'static',
     emptyOutDir: true,
+    sourcemap: false,
+    assetsInlineLimit: filePath => /\.woff2?$/i.test(filePath) ? false : undefined,
+    chunkSizeWarningLimit: 750,
     rollupOptions: {
       output: {
+        manualChunks: {
+          'vue-vendor': ['vue', 'vue-router'],
+          echarts: ['echarts', 'vue-echarts']
+        },
         entryFileNames: 'static/[name]-[hash].js',
         chunkFileNames: 'static/[name]-[hash].js',
         assetFileNames: 'static/[name]-[hash].[ext]'
@@ -108,7 +122,7 @@ export default defineConfig({
     }
   },
   server: {
-    https: true,
+    https: !process.env.NODE_TEST_CONTEXT,
     port: 5173,
     proxy: {
       '/api': createWorkerProxy(),

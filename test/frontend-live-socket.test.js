@@ -61,18 +61,11 @@ test('frontend WebSocket closes at its lifetime limit without reconnecting', asy
   const originalDocument = globalThis.document
   const page = globalThis.document = Object.assign(new EventTarget(), { hidden: false })
   const intervals = []
-  const originalSetInterval = globalThis.setInterval
-  const originalClearInterval = globalThis.clearInterval
-  globalThis.setInterval = (callback, delay) => {
-    const interval = { callback, delay, cleared: false }
-    intervals.push(interval)
-    return interval
-  }
-  globalThis.clearInterval = interval => { if (interval) interval.cleared = true }
   const timers = []
   globalThis.setTimeout = (callback, delay) => {
     const timer = { callback, delay, cleared: false }
-    timers.push(timer)
+    if (delay === 30000) intervals.push(timer)
+    else timers.push(timer)
     return timer
   }
   globalThis.clearTimeout = timer => {
@@ -94,10 +87,10 @@ test('frontend WebSocket closes at its lifetime limit without reconnecting', asy
     const socket = FakeWebSocket.instances[0]
     socket.emit('open')
     assert.deepEqual(JSON.parse(socket.sent[0]), { type: 'subscribe', scope: 'all', ids: ['server-1'] })
-    intervals[0].callback()
+    intervals.at(-1).callback()
     assert.equal(socket.sent.at(-1), 'ping')
     socket.emit('message', { data: 'pong' })
-    intervals[0].callback()
+    intervals.at(-1).callback()
     assert.equal(socket.sent.at(-1), 'ping')
     socket.emit('message', { data: 'ping' })
     assert.equal(socket.sent.at(-1), 'pong')
@@ -105,7 +98,7 @@ test('frontend WebSocket closes at its lifetime limit without reconnecting', asy
     assert.equal(timers[0].delay, 60 * 1000)
     timers[0].callback()
 
-    assert.ok(intervals[0].cleared)
+    assert.ok(intervals.at(-1).cleared)
     assert.equal(JSON.parse(socket.sent.at(-1)).type, 'unsubscribe')
     assert.deepEqual(socket.closeCalls, [{
       code: 1000,
@@ -200,8 +193,6 @@ test('frontend WebSocket closes at its lifetime limit without reconnecting', asy
     intervals.at(-1).callback()
     assert.equal(resumed.closeCalls.at(-1).reason, 'heartbeat timeout')
   } finally {
-    globalThis.setInterval = originalSetInterval
-    globalThis.clearInterval = originalClearInterval
     Math.random = originalRandom
     Date.now = originalNow
     liveSocket?.close()
@@ -244,36 +235,21 @@ test('multi-site reads distinguish empty, partial failures and all-site failures
   }
 })
 
-test('theme listeners are removable and leaving the Vue scope releases remaining listeners', async () => {
-  const vite = await createServer({ configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } })
-  const originalDocument = globalThis.document
-  try {
-    const { useTheme } = await vite.ssrLoadModule('/src/frontend/composables/useTheme.js')
-    const { effectScope } = await import('vue')
-    globalThis.document = {
-      documentElement: { style: {} },
-      head: { querySelector: () => null },
-      body: { classList: { add() {}, remove() {} } }
-    }
-    const scope = effectScope()
-    let count = 0
-    const { applyTheme, onThemeChange } = useTheme()
-    const listen = () => count++
-    scope.run(() => {
-      const remove = onThemeChange(listen)
-      onThemeChange(listen)
-      applyTheme('light')
-      remove()
-      applyTheme('light')
-      onThemeChange(listen)
-    })
-    scope.stop()
-    applyTheme('light')
-    assert.equal(count, 1)
-  } finally {
-    globalThis.document = originalDocument
-    await vite.close()
+test('切换主题只保留一个深色锁并在浅色下移除', async t => {
+  const { setThemeMode } = await import('../src/frontend/composables/useTheme.js')
+  const locks = []
+  const createElement = () => ({ setAttribute() {}, remove() { locks.splice(locks.indexOf(this), 1) } })
+  const classList = { toggle() {} }
+  globalThis.document = {
+    documentElement: { style: {}, classList }, body: { classList }, head: { appendChild: el => locks.push(el) },
+    createElement, querySelector: createElement, querySelectorAll: () => locks.slice()
   }
+  t.after(() => { delete globalThis.document })
+  locks.push(createElement(), createElement())
+  setThemeMode('dark')
+  assert.equal(locks.length, 1)
+  setThemeMode('light')
+  assert.equal(locks.length, 0)
 })
 
 test('in-flight http request aborts immediately when caller signal aborts', async () => {
@@ -311,7 +287,7 @@ test('in-flight http request aborts immediately when caller signal aborts', asyn
 test('shield frame, 4008 and opaque handshake failure suppress reconnect until a fresh snapshot allows it', async t => {
   const vite = await createServer({ configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } })
   const { createLiveSocket } = await vite.ssrLoadModule('/src/frontend/utils/api.js')
-  const { monitorSite } = await import('../src/frontend/utils/shieldMonitor.js')
+  const { monitorSite, observeShield } = await vite.ssrLoadModule('/src/frontend/utils/shieldMonitor.js')
   const { window, localStorage, WebSocket } = globalThis
   globalThis.window = { location: new URL('https://panel.example.com') }
   globalThis.localStorage = { getItem: () => '' }
@@ -336,10 +312,11 @@ test('shield frame, 4008 and opaque handshake failure suppress reconnect until a
       FakeWebSocket.instances = []
       let data = { shield }
       let paused = 0
-      const monitor = monitorSite({
-        initial: trigger === 'initial' ? shield : null,
-        connect: handlers => [createLiveSocket('all', handlers, 0, ['one'])],
-        load: async () => data,
+      observeShield(0, trigger === 'initial' ? shield : null)
+      const monitor = monitorSite(0, {
+        connect: handlers => createLiveSocket('all', handlers, 0, ['one']),
+        read: async () => data,
+        onSnapshot: () => {},
         onPause: () => { paused++ }
       })
       const socket = FakeWebSocket.instances.at(-1)
@@ -351,9 +328,10 @@ test('shield frame, 4008 and opaque handshake failure suppress reconnect until a
         socket.close(trigger === 'opaque' ? 1006 : Number(trigger))
         await new Promise(resolve => setImmediate(resolve))
       }
+      if (trigger === 'opaque') assert.ok(await tick() <= 1000)
       assert.equal(paused, 1)
       const count = FakeWebSocket.instances.length
-      monitor.reconnect()
+      monitor.updateIds(['one'])
       assert.equal(await tick(), ['4008', '503'].includes(trigger) ? 45000 : 20000)
       data = null
       await tick()

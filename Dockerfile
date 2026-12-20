@@ -21,7 +21,18 @@ RUN rm -rf \
       node_modules/vue \
       node_modules/vue-router \
       node_modules/@vue \
-      node_modules/chart.js \
+      node_modules/tailwindcss \
+      node_modules/@tailwindcss \
+      node_modules/lightningcss* \
+      node_modules/jiti \
+      node_modules/@iconify \
+      node_modules/@iconify-json \
+      node_modules/@fontsource* \
+      node_modules/echarts \
+      node_modules/zrender \
+      node_modules/vue-echarts \
+      node_modules/tailwind-merge \
+      node_modules/clsx \
       node_modules/esbuild \
       node_modules/@esbuild \
       node_modules/rollup \

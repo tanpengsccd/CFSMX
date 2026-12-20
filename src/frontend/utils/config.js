@@ -1,70 +1,115 @@
 let apiBases = []
-let wsBase = null
-let title = ''
+let wsBase = ''
+let initialTitle = ''
 let configuredApiBase = false
 
-const stripTrailingSlash = (s) => String(s || '').replace(/\/+$/, '')
+const stripTrailingSlash = (value) => String(value || '').replace(/\/+$/, '')
 
 const computeWsBase = (origin) => {
   try {
     const u = new URL(origin)
     const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:'
     return `${wsProto}//${u.host}`
-  } catch (_) {
-    return `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
+  } catch {
+    const proto = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? 'wss:' : 'ws:'
+    const host = typeof window !== 'undefined' && window.location?.host ? window.location.host : 'localhost'
+    return `${proto}//${host}`
   }
+}
+
+const getDefaultOrigin = () => {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return stripTrailingSlash(window.location.origin)
+  }
+  return ''
 }
 
 const setApiBases = (values) => {
-  apiBases = values.map(v => stripTrailingSlash(v)).filter(v => v)
+  apiBases = values.map(stripTrailingSlash).filter(Boolean)
   if (apiBases.length === 0) {
-    apiBases = [stripTrailingSlash(window.location.origin)]
+    const origin = getDefaultOrigin()
+    if (origin) apiBases = [origin]
   }
-  wsBase = computeWsBase(apiBases[0])
-  window.__APP_API_BASES__ = apiBases
-  window.__APP_WS_BASE__ = wsBase
+  wsBase = computeWsBase(apiBases[0] || getDefaultOrigin())
+  if (typeof window !== 'undefined') {
+    window.__APP_API_BASES__ = apiBases
+    window.__APP_WS_BASE__ = wsBase
+  }
 }
 
-export const initConfig = async () => {
+export const initConfig = () => {
   configuredApiBase = false
-  setApiBases([window.location.origin])
+  setApiBases([getDefaultOrigin()])
 
-  // GitHub Pages/static builds inject runtime config through meta tags.
-  const metaApiBase = document.querySelector('meta[name="apiBase"]')?.content
-  if (metaApiBase) {
-    const bases = metaApiBase.split(',').map(s => s.trim()).filter(Boolean)
-    if (bases.length > 0) {
-      configuredApiBase = true
-      setApiBases(bases)
+  if (typeof document !== 'undefined') {
+    const metaApiBase = document.querySelector('meta[name="apiBase"]')?.getAttribute('content')
+    if (metaApiBase) {
+      const bases = metaApiBase.split(',').map(s => s.trim()).filter(Boolean)
+      if (bases.length > 0) {
+        configuredApiBase = true
+        setApiBases(bases)
+      }
     }
+    initialTitle = document.title || ''
   }
-
-  title = document.title || ''
 
   return apiBases
 }
 
 export const getApiBases = () => {
   if (apiBases.length > 0) return apiBases
-  if (window.__APP_API_BASES__?.length > 0) return window.__APP_API_BASES__
-  return [stripTrailingSlash(window.location.origin)]
+  if (typeof window !== 'undefined' && window.__APP_API_BASES__?.length > 0) {
+    return window.__APP_API_BASES__
+  }
+  const origin = getDefaultOrigin()
+  return origin ? [origin] : ['']
 }
 
-export const getWsBase = () => {
-  if (wsBase) return wsBase
-  if (window.__APP_WS_BASE__) return window.__APP_WS_BASE__
-  return computeWsBase(getApiBases()[0])
+export const getApiBaseByIndex = (apiIndex = 0) => {
+  const bases = getApiBases()
+  return bases[apiIndex] || bases[0] || ''
 }
 
-export const hasMultipleApiBases = () => {
-  return getApiBases().length > 1
+export const getWsBaseByIndex = (apiIndex = 0) => {
+  return computeWsBase(getApiBaseByIndex(apiIndex))
 }
+
+export const hasMultipleApiBases = () => getApiBases().length > 1
 
 export const hasConfiguredApiBase = () => configuredApiBase
 
-export const getTitle = () => title
+export const getInitialTitle = () => initialTitle
 
-export const getPublicAssetUrl = (assetPath) => {
+/**
+ * Flags (/flags/<code>.svg) and OS icons (/os-icons/<filename>) come from the
+ * default skin static assets on the CFSMX backend origin.
+ */
+export const getBackendStaticAssetUrl = (assetPath, apiIndex = 0) => {
   const cleanPath = String(assetPath || '').replace(/^\/+/, '')
-  return cleanPath ? `./${cleanPath}` : './'
+  if (!cleanPath) return ''
+  const base = getApiBaseByIndex(apiIndex)
+  const currentOrigin = getDefaultOrigin()
+  if (base && base !== currentOrigin) {
+    return `${base}/${cleanPath}`
+  }
+  return `/${cleanPath}`
+}
+
+/**
+ * Management entry MUST jump to /admin#/admin (never self-built admin UI).
+ * Supports optional generic ?edit=<serverId> deep link for direct EditServerModal opening.
+ */
+export const buildAdminEntryUrl = ({ editServerId = '', apiIndex = 0 } = {}) => {
+  const base = getApiBaseByIndex(apiIndex)
+  const currentOrigin = getDefaultOrigin()
+  const prefix = base && base !== currentOrigin ? base : ''
+  const params = new URLSearchParams()
+  if (editServerId) {
+    params.set('edit', String(editServerId))
+  }
+  if (hasMultipleApiBases() && Number.isInteger(apiIndex) && apiIndex >= 0) {
+    params.set('apiIndex', String(apiIndex))
+  }
+  const qs = params.toString()
+  return `${prefix}/admin#/admin${qs ? `?${qs}` : ''}`
 }
