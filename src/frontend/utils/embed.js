@@ -131,6 +131,14 @@ export function resolvePostMessageTargetOrigin({
   return ''
 }
 
+// 两代协议使用同一来源校验。只接收已知的四类父窗口消息。
+export function readEmbedParentMessage(event, allowedOrigins = []) {
+  if (!isEmbeddedFrame() || !event || event.source !== window.parent) return null
+  if (!isOriginAllowed(event.origin, allowedOrigins, window.location.origin)) return null
+  const type = normalizeEmbedMessage(event.data?.type)
+  return type ? { ...event.data, type } : null
+}
+
 export function postToEmbedParent(payload, allowedOrigins = []) {
   if (!isEmbeddedFrame() || typeof window === 'undefined' || !window.parent) return false
   const targetOrigin = resolvePostMessageTargetOrigin({ allowedOrigins })

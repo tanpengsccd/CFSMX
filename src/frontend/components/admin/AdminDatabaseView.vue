@@ -48,23 +48,30 @@ const exportBackup = async () => {
 
 const handleImportFile = async (e) => {
   const file = e?.target?.files?.[0]
-  if (!file) return
+  if (!file || busy.value) return
+  const site = props.apiIndex
+  const host = new URL(getApiBaseByIndex(site) || window.location.origin, window.location.origin).hostname
   busy.value = 'import'
   importSummary.value = null
   try {
     const parsed = parseServerBackup(await file.text())
     if (!parsed.servers.length && !parsed.settings) throw new Error(t('invalidBackup'))
+    if (site !== props.apiIndex) return
+    const impact = t(parsed.settings ? 'importWithSettings' : 'importServersOnly', { count: parsed.servers.length })
+    if (!await confirmDialog.value?.confirm(t('dbImportBtn'), host, impact, parsed.settings ? 'IMPORT' : '')) return
+    if (site !== props.apiIndex) return
     const res = await adminPost({
       action: 'import_servers',
       servers: parsed.servers,
       settings: parsed.settings
-    }, props.apiIndex)
+    }, site)
+    if (site !== props.apiIndex) return
     if (res.error) {
       showAdminToast(res.error, 'error')
       return
     }
     importSummary.value = res.data
-    showAdminToast('Imported ✓', 'success')
+    showAdminToast(t('importFinished'), 'success')
   } catch (err) {
     showAdminToast(err?.message || 'Invalid JSON', 'error')
   } finally {
@@ -122,7 +129,7 @@ const clearHistory = async () => {
         </button>
       </div>
       <div v-if="importSummary" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
-        Imported: {{ importSummary.imported ?? 0 }} · Skipped: {{ importSummary.skipped ?? 0 }}
+        {{ t('importResult', { imported: importSummary.imported ?? 0, skipped: importSummary.skipped ?? 0 }) }}
       </div>
     </section>
 

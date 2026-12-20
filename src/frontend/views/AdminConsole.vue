@@ -173,6 +173,7 @@ const handleLoggedIn = async () => {
           :api-index="selectedApiIndex"
         />
         <AdminDatabaseView
+          :key="selectedApiIndex"
           v-else-if="activeAdminTab === 'database'"
           :api-index="selectedApiIndex"
         />

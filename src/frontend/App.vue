@@ -15,14 +15,13 @@ import { getInitialTitle, hasMultipleApiBases } from './utils/config.js'
 import { DEFAULT_SITE_TITLE } from './utils/constants.js'
 import {
   EMBED_MSG_CLOSE,
-  normalizeEmbedMessage,
+  readEmbedParentMessage,
   EMBED_MSG_PING,
   EMBED_MSG_READY,
   EMBED_MSG_THEME,
   getStandaloneUrl,
   isAdminEmbedBlocked,
   isEmbeddedFrame,
-  isOriginAllowed,
   normalizeEmbedTheme,
   parseEmbedParams,
   postToEmbedParent
@@ -272,14 +271,9 @@ watch(
 )
 
 const handleParentMessage = (event) => {
-  if (!embeddedFrame) return
-  const selfOrigin = typeof window !== 'undefined' ? window.location.origin : ''
-  const allowed = activeEmbedOrigins.value
-  if (!isOriginAllowed(event.origin, allowed, selfOrigin)) return
-  const msg = event.data
-  if (!msg || typeof msg !== 'object') return
-  if (event.source !== window.parent) return
-  const type = normalizeEmbedMessage(msg.type)
+  const msg = readEmbedParentMessage(event, activeEmbedOrigins.value)
+  if (!msg) return
+  const { type } = msg
   if (type === EMBED_MSG_THEME) {
     const next = normalizeEmbedTheme(msg.theme)
     if (next) applyEmbedThemeOverride(next)

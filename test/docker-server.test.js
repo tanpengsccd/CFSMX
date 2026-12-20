@@ -283,3 +283,43 @@ test('docker/server.mjs 端到端全栈路由、鉴权、预构建 Bundle 与 D1
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('内置产物只走 /static/，访客依赖图无后台分包或 Iconify 外链', async () => {
+  ensureFrontendBuilt();
+  const { parseAst } = await import('vite');
+  const dist = path.dirname(distDashboardPath);
+  const html = fs.readFileSync(distDashboardPath, 'utf8');
+  const files = fs.readdirSync(dist, { recursive: true }).map(file => file.replaceAll('\\', '/'));
+  assert.ok(!files.includes('index.html'));
+  assert.ok(!files.some(file => file.endsWith('.map')));
+  assert.ok(files.some(file => file.endsWith('.woff2')));
+  assert.deepEqual(fs.readFileSync(path.join(dist, 'static/files/world.zh.json')),
+    fs.readFileSync(path.join(rootDir, 'public/files/world.zh.json')));
+  assert.match(html, /src="\/static\/index-[^"]+\.js"/);
+  assert.doesNotMatch(html, /(?:src|href)="\/assets\/|api\.iconify\.design|\/static\/[^"]*admin/i);
+
+  const assets = files.filter(file => /\.(?:js|css|woff2?)$/.test(file));
+  const scripts = new Map();
+  for (const file of assets) {
+    assert.ok(file.startsWith('static/'), file);
+    if (file.endsWith('.woff2')) continue;
+    const text = fs.readFileSync(path.join(dist, file), 'utf8');
+    assert.doesNotMatch(text, /api\.iconify\.design/, file);
+    if (file.endsWith('.js')) scripts.set(file, text);
+  }
+  assert.ok(assets.some(file => /emerald-icons_admin-.*\.js$/.test(file)));
+  assert.ok(assets.some(file => /AdminConsole-.*\.js$/.test(file)));
+  // 以入口、预加载资源和访客路由为根，只追踪静态依赖，排除未触发的动态 import()。
+  const roots = [...html.matchAll(/(?:src|href)="\/(static\/[^"]+\.js)"/g)].map(match => match[1]);
+  const dashboard = assets.find(file => /\/Dashboard-.*\.js$/.test(file));
+  assert.ok(dashboard);
+  const visited = new Set([...roots, dashboard]);
+  for (const file of visited) {
+    assert.ok(scripts.has(file), file);
+    assert.doesNotMatch(file, /admin|EditServerModal|AddServerModal|BatchEditModal|CopyCommandModal/i);
+    for (const node of parseAst(scripts.get(file)).body) {
+      if (node.source) visited.add(path.posix.join(path.posix.dirname(file), node.source.value));
+    }
+  }
+  assert.ok([...visited].some(file => file.includes('/vue-vendor-')));
+});

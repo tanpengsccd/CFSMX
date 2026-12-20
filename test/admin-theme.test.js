@@ -94,7 +94,7 @@ test('Gen-2 third-party admin theme protocol: follow, Gen-1 fallback, /admin/ass
       });
     }
     if (s.includes('/acme/emerald-gen2/') && s.endsWith('/admin.html')) {
-      return new Response('<!DOCTYPE html><html><head><script src="./assets/shared.js"></script></head><body>GEN2_ADMIN</body></html>', {
+      return new Response('<!DOCTYPE html><html><head><meta name="cfsm-theme-gen" content="2"><script src="./assets/shared.js"></script></head><body>GEN2_ADMIN</body></html>', {
         status: 200,
         headers: { 'Content-Type': 'text/html' }
       });
@@ -115,7 +115,7 @@ test('Gen-2 third-party admin theme protocol: follow, Gen-1 fallback, /admin/ass
       return new Response('console.log("GEN1_JS");', { status: 200 });
     }
     if (s.includes('/acme/admin-pro/') && s.endsWith('/admin.html')) {
-      return new Response('<!DOCTYPE html><html><head><script src="./assets/admin-pro.js"></script></head><body>OTHER_ADMIN</body></html>', {
+      return new Response('<!DOCTYPE html><html><head><meta content="2" name="cfsmx-theme-gen"><script src="./assets/admin-pro.js"></script></head><body>OTHER_ADMIN</body></html>', {
         status: 200,
         headers: { 'Content-Type': 'text/html' }
       });
@@ -143,6 +143,9 @@ test('Gen-2 third-party admin theme protocol: follow, Gen-1 fallback, /admin/ass
 
     const adminGen2Html = await (await worker.fetch(new Request(`${ORIGIN}/admin`), env, { waitUntil() {} })).text();
     assert.match(adminGen2Html, /GEN2_ADMIN/);
+    assert.match(adminGen2Html, /name="cfsm-theme-gen"/);
+    assert.match(adminGen2Html, /name="cfsmx-theme-gen"/);
+    assert.match(adminGen2Html, /name="cfsmx-admin-entry" content="1"/);
     assert.match(adminGen2Html, /src="\/assets\/shared\.js"/);
 
     // Emergency bypass /admin?adminTheme=builtin ALWAYS loads built-in admin
@@ -171,6 +174,8 @@ test('Gen-2 third-party admin theme protocol: follow, Gen-1 fallback, /admin/ass
 
     const independentAdminHtml = await (await worker.fetch(new Request(`${ORIGIN}/admin`), env, { waitUntil() {} })).text();
     assert.match(independentAdminHtml, /OTHER_ADMIN/);
+    assert.equal(independentAdminHtml.match(/name="cfsmx-theme-gen"/g).length, 1);
+    assert.match(independentAdminHtml, /name="cfsmx-admin-entry" content="1"/);
     assert.match(independentAdminHtml, /src="\/admin\/assets\/admin-pro\.js"/);
 
     // /admin/assets/* serves admin theme asset while /assets/* still serves visitor theme asset
