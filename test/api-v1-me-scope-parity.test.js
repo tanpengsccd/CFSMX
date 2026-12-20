@@ -612,7 +612,7 @@ test('Sensitive command generation and backup export endpoints write audit logs 
   // 3. GET /api/v1/backup/export
   const exported = await apiV1(env, `Bearer ${fullToken.token}`, 'GET', '/api/v1/backup/export');
   assert.equal(exported.status, 200);
-  assert.equal(exported.json.data.settings.site.cloudflare_token, CF_MAIN_TOKEN);
+  assert.equal('cloudflare_token' in exported.json.data.settings.site, false, 'portable backup export must exclude cloudflare_token');
 
   // Verify audit logs contain all three actions and zero secret/command plaintext
   const auditRes = await apiV1(env, `Bearer ${fullToken.token}`, 'GET', '/api/v1/audit-logs?limit=20');

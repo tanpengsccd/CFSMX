@@ -847,7 +847,7 @@ async function handleDdnsTestAction({ sys, data }) {
 
   const effectiveSettings = { ...sys };
   if (hasExplicitReuse) {
-    effectiveSettings.cf_dns_reuse_cf_token = normalizeBooleanSetting(data.cf_dns_reuse_cf_token, 'false');
+    effectiveSettings.cf_dns_reuse_cf_token = normalizeBooleanSetting(data.cf_dns_reuse_cf_token, 'true');
   }
   if (hasExplicitDedicated) {
     effectiveSettings.cf_dns_token = String(data.cf_dns_token ?? '').trim();
@@ -1250,8 +1250,10 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeNotificationWebhookBody(settings[field]);
           } else if (field === 'notification_template') {
             siteOptions[field] = normalizeNotificationTemplate(settings[field]);
-          } else if (field === 'cf_dns_enabled' || field === 'cf_dns_reuse_cf_token' || field === 'cf_dns_notify') {
-            siteOptions[field] = normalizeBooleanSetting(settings[field]);
+          } else if (field === 'cf_dns_enabled') {
+            siteOptions[field] = normalizeBooleanSetting(settings[field], 'false');
+          } else if (field === 'cf_dns_reuse_cf_token' || field === 'cf_dns_notify') {
+            siteOptions[field] = normalizeBooleanSetting(settings[field], 'true');
           } else if (field === 'theme_url') {
             siteOptions[field] = normalizedThemeUrl;
           } else if (field === 'ua') {

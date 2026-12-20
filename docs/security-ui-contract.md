@@ -1,6 +1,6 @@
 # CFSMX 安全设置与主题接口
 
-适用于 Item 93 和 Item 94。面板示例域名为 `panel.example.com`，独立上报域为 `ingest.example.com`。示例中的域名、路径和时间均为测试数据。
+适用于 Item 93、Item 94 和 Item 99。面板示例域名为 `panel.example.com`，独立上报域为 `ingest.example.com`。示例中的域名、路径和时间均为测试数据。
 
 ## 设置读写
 
@@ -38,12 +38,129 @@
 ### 敏感字段
 
 - 管理员 `get_settings` 返回实际值。REST 和 MCP 默认隐藏上报域名和路径，返回 `agent_report_host_configured` 和 `agent_report_path_configured` 布尔值。已设置的 `cf_waf_token` 显示为 `***configured***`。只有 full 权限可指定 `include_secrets=true` 取值。表单不要回传掩码。
-- 六项上报配置和独立 WAF 令牌均排除在便携导入导出之外。原有 `cloudflare_token` 仍沿用旧备份策略，复用时应保护备份。公开配置、HTML 和 OpenAPI 不包含真实凭据。预览表达式及 Diff 可能包含隐藏域、路径和 UA，只能在授权页面显示，勿写入控制台、埋点或浏览器持久缓存。
+- 六项上报配置以及全部 Cloudflare API 令牌（`cloudflare_token`、`cf_dns_token`、`cf_waf_token`）均排除在便携 JSON 导入导出之外（D1 原生备份仍保留，`cloudflare_account_id` 非密钥可随迁移导出）。`cf_dns_reuse_cf_token` 与 `cf_waf_reuse_cf_token` 默认均为 `"true"`，仅在明确配置独立子令牌或显式关闭复用时才不回退主 `cloudflare_token`。公开配置、HTML 和 OpenAPI 不包含真实凭据。预览表达式及 Diff 可能包含隐藏域、路径和 UA，只能在授权页面显示，勿写入控制台、埋点或浏览器持久缓存。
 - 保存仅改变本地配置和护盾策略。改变域名、UA、迁移开关、路径、限流值后重新预览和显式同步。清空 Token 前先撤销不再使用的规则。已有连接的身份在握手时确定。
 
 ## 管理动作
 
 下面每组先列请求体，再列完整响应体。所有动作都使用 `POST /admin/api`，要求管理员会话或 full 权限的 API 凭据。匿名 HTTP 401，read 权限 HTTP 403，均返回 `{"error":"full_scope_required"}`。App 口令仅适用于只读仪表盘。业务错误通过 HTTP 200 的 `success:false`、`error`、`message` 表达。四个边缘动作和手动覆盖记录到 `api_audit_logs`，审计不保存原始规则或令牌。
+
+### 令牌权限体检 cf_token_check
+
+六维无副作用只读体检，不执行任何 Cloudflare 写操作（不创建 Widget、不修改 DNS、不改写 Rulesets/Routes），不写审计日志。主入口为 `POST /admin/api`（`{"action":"cf_token_check", ...}`），要求管理员会话或 `full` API 凭据（匿名返回 HTTP 401，只读 Token 返回 HTTP 403 `{"error":"full_scope_required"}`）；REST 复用入口为 `POST /api/v1/cloudflare/token-check`（需 `full` scope，响应包在 `{"ok":true,"data":{...}}` 内）。
+
+所有请求字段均可选，支持检测**未保存表单草稿**，未传的键自动回退 D1 最新保存的设置：
+
+- `cloudflare_token`：传入掩码 `"***configured***"` 或省略该键时自动回退 D1 已保存的 `cloudflare_token`；显式传入 `""` 视为清空未配置（返回 `tokenConfigured: false`，6 项能力均标 `missing_token`）；含非法空白或控制字符时返回 `{"success":false,"error":"invalid_token","message":"..."}`。
+- `cloudflare_account_id`：须为 32 位十六进制字符；缺失或格式无效时 `accountIdConfigured: false`，`analytics` 与 `turnstile` 标 `missing_account_id`。
+- `cf_dns_zone_id`（亦兼容 `cf_waf_zone_id`）：显式指定时调用 `GET /zones/{zoneId}`；为空时调用 `GET /zones?status=active&per_page=50`，按 `cf_waf_panel_hosts` → 当前请求 Host → 首个可用 Zone 顺序自动定位 `targetZone`。
+- `cf_waf_panel_hosts`：逗号分隔面板域名，辅助在未填 `cf_dns_zone_id` 时精准匹配所属 Zone。
+
+```json
+{
+  "action": "cf_token_check",
+  "cloudflare_token": "***configured***",
+  "cloudflare_account_id": "0123456789abcdef0123456789abcdef",
+  "cf_dns_zone_id": "",
+  "cf_waf_panel_hosts": "panel.example.com"
+}
+```
+
+<details><summary>完整响应</summary>
+
+```json
+{
+  "success": true,
+  "checkedAt": 1800000000000,
+  "tokenConfigured": true,
+  "accountIdConfigured": true,
+  "targetZone": {
+    "id": "zone_demo",
+    "name": "example.com"
+  },
+  "zones": [
+    {
+      "id": "zone_demo",
+      "name": "example.com"
+    }
+  ],
+  "capabilities": {
+    "zones": {
+      "status": "ok",
+      "ok": true,
+      "requiredKey": "zone:read",
+      "message": ""
+    },
+    "analytics": {
+      "status": "ok",
+      "ok": true,
+      "requiredKey": "account_analytics:read",
+      "message": ""
+    },
+    "dns": {
+      "status": "ok",
+      "ok": true,
+      "requiredKey": "dns:edit",
+      "writeVerified": false,
+      "writeNote": true,
+      "message": "已实测读权限；写入权限在首次同步时由 Cloudflare 校验"
+    },
+    "turnstile": {
+      "status": "denied",
+      "ok": false,
+      "requiredKey": "challenge_widgets:edit",
+      "message": "缺少 Account Turnstile 权限（challenge_widgets:edit）"
+    },
+    "waf": {
+      "status": "denied",
+      "ok": false,
+      "requiredKey": "zone_waf:edit",
+      "preservedCustomCount": 0,
+      "rateLimitOccupiedByOther": false,
+      "message": "缺少 Zone WAF 权限（zone_waf:edit）"
+    },
+    "workers_routes": {
+      "status": "denied",
+      "ok": false,
+      "requiredKey": "workers_routes:edit",
+      "message": "缺少 Zone Workers Routes 权限（workers_routes:edit）"
+    }
+  },
+  "missingKeys": [
+    "challenge_widgets:edit",
+    "zone_waf:edit",
+    "workers_routes:edit"
+  ]
+}
+```
+
+</details>
+
+即使部分或全部能力返回 `denied` / `missing_account_id` / `blocked_by_zone` / `invalid_zone` / `missing_token`，顶层 `success` 仍为 `true`，便于前端一次性渲染 6 枚状态芯片和 `missingKeys` 清单。仅参数非法（如 `invalid_token`）时顶层 `success` 为 `false`。
+
+#### 六维能力状态枚举与附加字段
+
+| 能力键 | 只读探测端点 | 状态枚举 `status` | 附加字段与判定规则 |
+| --- | --- | --- | --- |
+| `zones` | `GET /zones/{zoneId}` 或 `GET /zones?status=active&per_page=50` | `ok` / `denied` / `invalid_zone` / `missing_token` / `error` | 404 判 `invalid_zone`；401/403（code 10000/9109）或活跃 Zone 列表为空判 `denied` |
+| `analytics` | GraphQL `d1AnalyticsAdaptiveGroups(limit: 1)`（当日 1 天） | `ok` / `denied` / `missing_account_id` / `missing_token` / `error` | 依赖 32 位 hex `cloudflare_account_id`；空数组视为有权限（`ok`） |
+| `dns` | `GET /zones/{targetZoneId}/dns_records?per_page=1` | `ok` / `denied` / `blocked_by_zone` / `missing_token` / `error` | 固定附带 `writeVerified: false` 与 `writeNote: true`；无 `zoneId` 时只要定位到 `targetZone` 仍实测 DNS 读权限 |
+| `turnstile` | `GET /accounts/{accountId}/challenges/widgets?per_page=1` | `ok` / `denied` / `missing_account_id` / `missing_token` / `error` | 仅只读列表，绝不创建 Widget |
+| `waf` | 并行 `GET .../rulesets/phases/{http_request_firewall_custom,http_ratelimit}/entrypoint` | `ok` / `denied` / `blocked_by_zone` / `missing_token` / `error` | 404（code 10003）视为有权限且规则集为空（`ok`）；返回非 `cfsmx_` 规则摘要 `preservedCustomCount`（数字）与 `rateLimitOccupiedByOther`（布尔） |
+| `workers_routes` | `GET /zones/{targetZoneId}/workers/routes` | `ok` / `denied` / `blocked_by_zone` / `missing_token` / `error` | 依赖 `targetZone` 定位，用于隐藏上报域零 CT 自动建路前置检查 |
+
+#### `missingKeys` 与 Cloudflare 官方 `permissionGroupKeys` 映射
+
+`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端一键跳转 Cloudflare Token 模板页（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=...&zoneId=all&name=CFSM`）时，可直接按 `:` 拆分为 `{ key, type }`：
+
+| 能力键 | `requiredKey` | `permissionGroupKeys` 项 | Cloudflare 控制台权限项 | 对应功能 |
+| --- | --- | --- | --- | --- |
+| `zones` | `zone:read` | `{"key":"zone","type":"read"}` | Zone → Zone → Read | Token 有效性、Zone 列表与目标 Zone 定位 |
+| `analytics` | `account_analytics:read` | `{"key":"account_analytics","type":"read"}` | Account → Account Analytics → Read | Cloudflare 免费额度统计（D1 / Workers / DO） |
+| `dns` | `dns:edit` | `{"key":"dns","type":"edit"}` | Zone → DNS → Edit | DDNS 自动/手动同步与隐藏上报域 DNS 建路 |
+| `turnstile` | `challenge_widgets:edit` | `{"key":"challenge_widgets","type":"edit"}` | Account → Turnstile → Edit | Turnstile Widget 一键自动配置 |
+| `waf` | `zone_waf:edit` | `{"key":"zone_waf","type":"edit"}` | Zone → Zone WAF → Edit | Edge WAF 自定义规则与 10s 限流同步 |
+| `workers_routes` | `workers_routes:edit` | `{"key":"workers_routes","type":"edit"}` | Zone → Workers Routes → Edit | 隐藏上报域零 CT Workers Route 自动建路 |
 
 ### 预览 cf_waf_preview
 

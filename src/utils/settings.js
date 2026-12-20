@@ -31,7 +31,7 @@ export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_e
 // - resource_alert_rules：规则里存的是服务器 ID，跨站点覆盖后 ID 对不上
 // - csp_static/csp_api：CSP 白名单按域名配置，跨站点覆盖会拦掉本站静态资源与接口
 // - servers_optimized：历史分区迁移完成标记，跨库覆盖会让目标库重排 history_partition_id
-// Cloudflare 账号/令牌按需求保留在导入导出内（同账号迁移时需要一起带走）。
+// - cloudflare_token/cf_dns_token/cf_waf_token：高权限 Cloudflare API 令牌不随便携 JSON 导出（D1 原生备份仍保留），避免密钥随迁移文件泄露；cloudflare_account_id 非密钥仍随迁移保留
 export const SETTINGS_EXCLUDED_FIELDS = [
   'username',
   'password',
@@ -42,6 +42,7 @@ export const SETTINGS_EXCLUDED_FIELDS = [
   'turnstile_secret_key',
   'ua',
   'app_password',
+  'cloudflare_token',
   'cf_dns_token',
   'cf_waf_token',
   'resource_alert_rules',
@@ -170,7 +171,7 @@ const defaults = {
   cloudflare_token: '',
   cf_dns_enabled: 'false',
   cf_dns_token: '',
-  cf_dns_reuse_cf_token: 'false',
+  cf_dns_reuse_cf_token: 'true',
   cf_dns_zone_id: '',
   cf_dns_notify: 'true',
   custom_ct: 'gd-ct-dualstack.ip.zstaticcdn.com',

@@ -41,7 +41,7 @@ function client(token, fetcher) {
 }
 
 async function resolveZone(api, cfg, panel) {
-  const id = cfg.cf_waf_zone_id || cfg.cf_dns_zone_id;
+  const id = String(cfg.cf_waf_zone_id || cfg.cf_dns_zone_id || '').trim();
   if (id) {
     if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) throw failure('invalid_zone', 'Zone ID 无效');
     const zone = await api('/zones/' + id);
@@ -175,7 +175,9 @@ async function synchronize(api, root, action, result, allowed) {
 
 export async function runEdgeAction(settings, panel, { action, script = 'cf-server-monitor' }, fetcher = fetch) {
   const route = action === 'cf_ingest_route_provision';
-  const token = settings.cf_waf_token || (settings.cf_waf_reuse_cf_token !== 'false' && settings.cloudflare_token);
+  const reuseRaw = settings.cf_waf_reuse_cf_token;
+  const reuseDisabled = reuseRaw === false || String(reuseRaw ?? 'true').trim().toLowerCase() === 'false';
+  const token = String(settings.cf_waf_token || '').trim() || (!reuseDisabled ? String(settings.cloudflare_token || '').trim() : '');
   const api = client(token, fetcher);
   const result = { success: false, warnings: [], written: [], preflight: { zone: false, custom: false, rate: false, write: 'unverified' } };
   try {

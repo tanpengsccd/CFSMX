@@ -1088,9 +1088,11 @@ const cfTokenTemplateUrl = computed(() => {
   const params = new URLSearchParams({
     permissionGroupKeys: JSON.stringify([
       { key: 'zone', type: 'read' },
-      { key: 'dns', type: 'edit' },
       { key: 'account_analytics', type: 'read' },
-      { key: 'challenge_widgets', type: 'edit' }
+      { key: 'dns', type: 'edit' },
+      { key: 'challenge_widgets', type: 'edit' },
+      { key: 'zone_waf', type: 'edit' },
+      { key: 'workers_routes', type: 'edit' }
     ]),
     accountId: /^[a-f0-9]{32}$/i.test(acct) ? acct : '*',
     zoneId: 'all',

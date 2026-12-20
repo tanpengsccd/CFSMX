@@ -119,6 +119,7 @@ test('环境相关字段不在导入导出白名单内', () => {
   for (const field of [
     'username', 'password', 'jwt_secret',
     'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key',
+    'cloudflare_token', 'cf_dns_token', 'cf_waf_token',
     'ua', 'resource_alert_rules', 'csp_static', 'csp_api', 'servers_optimized'
   ]) {
     assert.ok(SETTINGS_EXCLUDED_FIELDS.includes(field), `${field} 应被排除`);
@@ -156,9 +157,9 @@ test('export_servers 不会带出凭据、Turnstile、UA、告警规则与 CSP',
     assert.equal(field in site, false, `导出不应包含 ${field}`);
   }
   assert.equal(site.is_public, 'false');
-  // Cloudflare 账号/令牌按需求随备份一起导出，同账号迁移需要它。
+  // Cloudflare Account ID 属于非密钥标识随备份导出，主令牌 cloudflare_token 排除以防密钥外泄。
   assert.equal(site.cloudflare_account_id, 'acc');
-  assert.equal(site.cloudflare_token, 'token');
+  assert.equal('cloudflare_token' in site, false);
 
   const appearance = data.settings.appearance;
   assert.equal(appearance.site_title, 'My Monitor');
@@ -205,8 +206,9 @@ test('import_servers 只写入白名单设置，凭据与 UA 保持原值', asyn
   assert.equal(site.jwt_secret, JWT_SECRET, 'JWT 密钥不能被覆盖');
   assert.equal(site.ua, 'cfsm', 'UA 不能被覆盖');
   assert.equal(site.turnstile_enabled, undefined, 'Turnstile 不能被写入');
+  assert.ok(data.settings.ignoredFields.includes('cloudflare_token'));
   assert.equal(site.cloudflare_account_id, 'new-acc', 'Cloudflare 账号应随备份导入');
-  assert.equal(site.cloudflare_token, 'new-token', 'Cloudflare 令牌应随备份导入');
+  assert.equal(site.cloudflare_token, undefined, 'Cloudflare 主令牌不应随便携备份导入覆盖');
   assert.equal(site.servers_optimized, undefined, '分区标记不能被写入');
 
   const appearance = await readSetting('appearance_options');

@@ -138,8 +138,10 @@ export function resolveDdnsToken(siteSettings = {}, overrideToken = '') {
   const dedicated = String(siteSettings?.cf_dns_token || '').trim();
   if (dedicated) return dedicated;
   const reuseRaw = siteSettings?.cf_dns_reuse_cf_token;
-  const reuseEnabled = reuseRaw === true || String(reuseRaw || '').trim().toLowerCase() === 'true';
-  if (reuseEnabled) {
+  const reuseDisabled = reuseRaw === false ||
+    reuseRaw === 0 ||
+    ['false', '0', 'no', 'off'].includes(String(reuseRaw ?? '').trim().toLowerCase());
+  if (!reuseDisabled) {
     return String(siteSettings?.cloudflare_token || '').trim();
   }
   return '';
@@ -253,6 +255,8 @@ export async function testCloudflareDdnsConnection(siteSettings, {
     if (zones.length === 0) {
       return { ok: false, error: 'noAccessibleZones', message: 'Token valid but no active Cloudflare zones accessible (ensure Zone:Zone:Read & Zone:DNS:Edit)' };
     }
+    // Also verify DNS read permission on the first accessible zone when no explicit zoneId is configured
+    await cfApiRequest(`/zones/${encodeURIComponent(zones[0].id)}/dns_records?per_page=1`, token, { fetchImpl });
     return { ok: true, zones };
   } catch (e) {
     return { ok: false, error: 'cloudflareDnsTestFailed', message: e?.message || String(e) };

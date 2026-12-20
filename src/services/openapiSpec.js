@@ -453,6 +453,14 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
           responses: { '200': { description: 'Accessible Cloudflare zones' } }
         }
+      },
+      '/api/v1/cloudflare/token-check': {
+        post: {
+          operationId: 'checkCloudflareToken',
+          summary: 'Run 6-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes)',
+          requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
+          responses: { '200': { description: 'Multi-capability permission check report' } }
+        }
       }
     }
   };

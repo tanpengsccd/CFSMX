@@ -174,7 +174,7 @@ test('buildDdnsComment formats exact auto/manual #CFSM comments in configured ti
   );
 });
 
-test('resolveDdnsToken prefers dedicated token and only falls back to cloudflare_token when reuse flag is enabled', () => {
+test('resolveDdnsToken prefers dedicated token and defaults to reusing cloudflare_token unless explicitly disabled', () => {
   assert.equal(
     resolveDdnsToken({ cf_dns_token: 'dns_tok', cloudflare_token: 'cf_tok', cf_dns_reuse_cf_token: 'true' }),
     'dns_tok'
@@ -197,13 +197,14 @@ test('resolveDdnsToken prefers dedicated token and only falls back to cloudflare
   );
   assert.equal(
     resolveDdnsToken({ cf_dns_token: '', cloudflare_token: 'cf_tok' }),
-    ''
+    'cf_tok'
   );
   assert.equal(
     resolveDdnsToken({ cf_dns_token: '', cloudflare_token: '', cf_dns_reuse_cf_token: 'false' }, 'override_tok'),
     'override_tok'
   );
   assert.ok(SETTINGS_EXCLUDED_FIELDS.includes('cf_dns_token'));
+  assert.ok(SETTINGS_EXCLUDED_FIELDS.includes('cloudflare_token'));
 });
 
 test('zoneIdCache isolates entries per token/account and enforces bounded eviction', async () => {

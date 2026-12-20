@@ -118,6 +118,7 @@ import {
   syncDdnsTargets,
   testCloudflareDdnsConnection
 } from './ddnsService.js';
+import { checkCloudflareToken } from './cfTokenCheck.js';
 
 const ONLINE_THRESHOLD_MS = 300000;
 const LIVE_WORKER_FRESH_MS = 30 * 1000;
@@ -1854,7 +1855,8 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     } else if (field === 'resource_alert_rules') {
       siteUpdates.resource_alert_rules = normalizedResourceAlertRules;
     } else if (['wss_report_enabled', 'auto_discovery', 'show_three_net_details', 'notification_webhook_enabled', 'is_public', 'show_price', 'show_expire', 'show_tf', 'turnstile_enabled', 'turnstile_login_enabled', 'cf_dns_enabled', 'cf_dns_reuse_cf_token', 'cf_dns_notify'].includes(field)) {
-      siteUpdates[field] = normalizeBooleanSetting(patch[field]);
+      const boolDefault = (field === 'cf_dns_reuse_cf_token' || field === 'cf_dns_notify') ? 'true' : 'false';
+      siteUpdates[field] = normalizeBooleanSetting(patch[field], boolDefault);
     } else if (field === 'cf_dns_token') {
       siteUpdates.cf_dns_token = normalizedCfDnsToken;
     } else if (field === 'cf_dns_zone_id') {
@@ -2375,7 +2377,7 @@ export async function testDdnsForHarness(env, principal, overrides = {}) {
 
   const effectiveSettings = { ...siteSettings };
   if (hasExplicitReuse) {
-    effectiveSettings.cf_dns_reuse_cf_token = normalizeBooleanSetting(data.cf_dns_reuse_cf_token, 'false');
+    effectiveSettings.cf_dns_reuse_cf_token = normalizeBooleanSetting(data.cf_dns_reuse_cf_token, 'true');
   }
   if (hasExplicitDedicated) {
     effectiveSettings.cf_dns_token = String(data.cf_dns_token ?? '').trim();
@@ -2395,6 +2397,30 @@ export async function testDdnsForHarness(env, principal, overrides = {}) {
   });
   if (!result.ok) {
     throw new ServiceError(result.error || 'ddns_test_failed', result.message || 'Cloudflare DNS test failed', 400);
+  }
+  return result;
+}
+
+export async function checkCloudflareTokenForHarness(env, principal, overrides = {}, request = null) {
+  assertMutatePermission(principal);
+  const data = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides : {};
+  let saved = {};
+  if (env?.DB) {
+    try {
+      saved = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
+    } catch {
+      saved = await loadSiteSettings(env.DB);
+    }
+  }
+  let panelHost = '';
+  try {
+    if (request?.url) panelHost = new URL(request.url).hostname;
+  } catch (_) {
+    panelHost = '';
+  }
+  const result = await checkCloudflareToken(saved, data, { panelHost });
+  if (!result.success) {
+    throw new ServiceError(result.error || 'cf_token_check_failed', result.message || 'Cloudflare token check failed', 400);
   }
   return result;
 }

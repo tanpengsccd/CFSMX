@@ -5,6 +5,7 @@ import {
   ServiceError,
   batchDeleteServersForHarness,
   batchPatchServersForHarness,
+  checkCloudflareTokenForHarness,
   configureDdnsForHarness,
   createServerForHarness,
   deleteServerForHarness,
@@ -163,7 +164,7 @@ const API_PATHS = new Set([
   '/me', '/overview', '/servers', '/agent-command/auto-discovery', '/settings',
   '/notifications/test', '/usage', '/themes', '/backup/export', '/backup/import',
   '/maintenance/upgrade-db', '/maintenance/clear-history', '/ddns', '/ddns/sync',
-  '/ddns/test', '/audit-logs'
+  '/ddns/test', '/cloudflare/token-check', '/audit-logs'
 ]);
 
 export async function handleApiV1Request(request, env, sys = null, ctx = null) {
@@ -453,6 +454,14 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
       if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const data = await testDdnsForHarness(env, principal, body);
+      return okResponse(data);
+    }
+
+    // POST /api/v1/cloudflare/token-check
+    if (subPath === '/cloudflare/token-check') {
+      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
+      const body = await readOptionalJsonBody(request, { allowEmpty: true });
+      const data = await checkCloudflareTokenForHarness(env, principal, body, request);
       return okResponse(data);
     }
 

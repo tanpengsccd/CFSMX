@@ -3,13 +3,40 @@ import { shieldAction } from '../services/surgeShield.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
 import { recordAuditLog } from '../services/harnessStorage.js';
 import { runEdgeAction } from '../services/cfEdgeProtection.js';
+import { checkCloudflareToken } from '../services/cfTokenCheck.js';
 
-export const SECURITY_ACTIONS = new Set(['surge_shield_status', 'surge_shield_override', 'cf_waf_preview', 'cf_waf_apply', 'cf_waf_remove', 'cf_ingest_route_provision']);
+export const SECURITY_ACTIONS = new Set([
+  'surge_shield_status',
+  'surge_shield_override',
+  'cf_waf_preview',
+  'cf_waf_apply',
+  'cf_waf_remove',
+  'cf_ingest_route_provision',
+  'cf_token_check'
+]);
 
 export async function handleSecurityAction(request, env, sys, data, ctx) {
   const principal = await authenticateHarnessRequest(request, env, sys, ctx);
   if (!principal.authenticated || !principal.canMutate) {
     return Response.json({ error: 'full_scope_required' }, { status: principal.authenticated ? 403 : 401 });
+  }
+  if (data.action === 'cf_token_check') {
+    let saved = sys || {};
+    if (env?.DB) {
+      try {
+        saved = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
+      } catch {
+        saved = sys || {};
+      }
+    }
+    let panelHost = '';
+    try {
+      panelHost = new URL(request.url).hostname;
+    } catch {
+      panelHost = '';
+    }
+    const result = await checkCloudflareToken(saved, data, { panelHost });
+    return Response.json(result);
   }
   let result;
   if (data.action.startsWith('surge_shield_')) {
