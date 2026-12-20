@@ -68,7 +68,7 @@ function recipientKey(event) {
     <div v-for="(_, key) in config" :key="key" class="min-w-0 space-y-1">
       <div class="flex items-center gap-1">
         <label :id="channel.id + '-' + key + '-label'" :for="channel.id + '-' + key">{{ t(labels[key] || 'field_' + key) }}</label>
-        <FieldHelpTip v-if="channel.type === 'webhook'" :text="t('helpWebhook')" />
+        <FieldHelpTip v-if="channel.type === 'webhook' && key === 'body'" :text="t('helpWebhook')" />
         <FieldHelpTip v-else-if="secret(key)" :text="t('secretHint')" />
       </div>
       <SegmentedControl v-if="choices[key]" :model-value="config[key]" :options="choices[key]"

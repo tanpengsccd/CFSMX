@@ -170,7 +170,7 @@ export const TABLE_COLUMNS = Object.freeze([
     key: 'processes',
     group: 'extended',
     labelKey: 'colProcesses',
-    widthPx: 76,
+    widthPx: 86,
     pinnable: true,
     hideable: true,
     purposeZh: '操作系统当前驻留的进程总数，持续异常攀升可能存在僵尸进程或进程泄漏。',

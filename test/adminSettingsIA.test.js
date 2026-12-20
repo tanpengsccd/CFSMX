@@ -253,6 +253,11 @@ test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列'
     for (const key in ch.config) assert.ok(html.includes(ch.id + '-' + key + '-label'))
   }
   assert.doesNotMatch(component('NotificationChannelFields'), /grid-cols-[2-9]/)
+  const webhookHtml = await render('NotificationChannelFields', {
+    channel: normalizeNotificationChannel({ id: 'ch_wh_1', type: 'webhook', enabled: false })
+  })
+  assert.equal((webhookHtml.match(/aria-label="[^"]*帮助|aria-label="[^"]*help/gi) || []).length <= 3, true)
+  assert.match(component('NotificationChannelFields'), /channel\.type === 'webhook' && key === 'body'/)
 })
 
 test('内嵌向导只有一个外链，缺权自动选择对应三栏清单并支持减弱动效', async () => {

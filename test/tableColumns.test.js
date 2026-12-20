@@ -206,4 +206,9 @@ test('四个主指标上下分离，表格延迟格保留可访问名称和丢�
   const carrier = readFileSync(new URL('../src/frontend/components/CarrierSparklineCell.vue', import.meta.url), 'utf8')
   assert.match(carrier, /:aria-label="carrierLabel/)
   assert.match(carrier, /v-if="table".*lossTone.*v-else.*carrierLabel/s)
+  const procCol = resolveTableLayout({
+    allServers: SERVERS_WITH_OPT,
+    sysConfig: { show_tf: true, show_three_net_details: true }
+  }).columns.find(c => c.key === 'processes')
+  assert.ok(procCol && procCol.effectiveWidthPx >= 86)
 })
