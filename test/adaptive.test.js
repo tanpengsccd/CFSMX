@@ -10,7 +10,7 @@ test('layout bands are independent of coarse editing policy', () => {
   assert.deepEqual([320, 767, 768, 1023, 1024].map(layoutBand), ['s', 's', 'm', 'm', 'l'])
   assert.equal(isNarrowViewport({ innerWidth: 1024, matchMedia: () => ({ matches: true }) }), true)
   assert.equal(resolveView('s', null, 'list'), 'card')
-  assert.equal(resolveView('s', 'list', 'card'), 'list')
+  assert.equal(resolveView('s', 'list', 'card'), 'card')
   assert.equal(resolveView('m', null, 'card'), 'list')
   assert.equal(resolveView('l', null, null, 'ring'), 'card')
   assert.equal(resolveView('l', 'bad', 'list', 'ring'), 'list')

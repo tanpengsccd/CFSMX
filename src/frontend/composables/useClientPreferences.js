@@ -57,8 +57,6 @@ const readJsonObject = (key) => {
   return {}
 }
 
-const storedDetail = readStr(STORAGE.CLIENT_DETAIL_MODE)
-const storedRowDensity = readStr(STORAGE.CLIENT_ROW_DENSITY)
 const storedSortKey = readStr(STORAGE.CLIENT_SORT_KEY)
 const storedSortDir = readStr(STORAGE.CLIENT_SORT_DIR)
 const storedOfflineLast = readStr(STORAGE.CLIENT_OFFLINE_LAST)
@@ -143,17 +141,6 @@ export function useAdaptiveView(root, preview, embed, listConfig) {
   return { band, preference, viewMode }
 }
 
-const detailSelected = ref(storedDetail !== null)
-const detailValue = ref(storedDetail === '1' || storedDetail === 'true')
-const detailMode = computed({
-  get: () => detailValue.value,
-  set(value) {
-    detailSelected.value = true
-    detailValue.value = value
-    writeStr(STORAGE.CLIENT_DETAIL_MODE, value ? '1' : '0')
-  }
-})
-const rowDensity = ref(storedRowDensity === 'multi' ? 'multi' : 'single')
 const pinnedColumns = ref(readJsonArray(STORAGE.CLIENT_PINNED_COLS, DEFAULT_PINNED_COLUMNS))
 const hiddenColumns = ref(readJsonArray(STORAGE.CLIENT_HIDDEN_COLS, []))
 const columnWidths = ref(readJsonObject(STORAGE.CLIENT_COL_WIDTHS))
@@ -168,7 +155,6 @@ const editOpenMode = ref(
     : detectDefaultEditOpenMode()
 )
 
-watch(rowDensity, val => writeStr(STORAGE.CLIENT_ROW_DENSITY, val))
 watch(pinnedColumns, val => writeStr(STORAGE.CLIENT_PINNED_COLS, JSON.stringify(val)), { deep: true })
 watch(hiddenColumns, val => writeStr(STORAGE.CLIENT_HIDDEN_COLS, JSON.stringify(val)), { deep: true })
 watch(columnWidths, val => writeStr(STORAGE.CLIENT_COL_WIDTHS, JSON.stringify(val)), { deep: true })
@@ -182,9 +168,6 @@ watch(editOpenMode, val => writeStr(STORAGE.CLIENT_EDIT_OPEN_MODE, val))
 export function applyServerClientDefaults(themeOptions, display, alias) {
   site.value = { theme: themeOptions?.defaultViewMode, display, alias }
   if (!themeOptions) return
-  if (!detailSelected.value && typeof themeOptions.defaultDetailMode === 'boolean') {
-    detailValue.value = themeOptions.defaultDetailMode
-  }
   if (storedOfflineLast === null && typeof themeOptions.offlineNodesLast === 'boolean') {
     offlineLast.value = themeOptions.offlineNodesLast
   }
@@ -203,14 +186,6 @@ export function useClientPreferences() {
 
   const toggleSortDir = () => {
     sortDir.value = sortDir.value === 1 ? -1 : 1
-  }
-
-  const toggleDetailMode = () => {
-    detailMode.value = !detailMode.value
-  }
-
-  const toggleRowDensity = () => {
-    rowDensity.value = rowDensity.value === 'single' ? 'multi' : 'single'
   }
 
   const toggleColumnPin = (colKey) => {
@@ -281,9 +256,6 @@ export function useClientPreferences() {
   }
 
   return {
-    detailMode,
-    detailSelected,
-    rowDensity,
     pinnedColumns,
     hiddenColumns,
     columnWidths,
@@ -295,8 +267,6 @@ export function useClientPreferences() {
     editOpenMode,
     selectSortKey,
     toggleSortDir,
-    toggleDetailMode,
-    toggleRowDensity,
     toggleColumnPin,
     toggleColumnVisibility,
     setColumnWidth,

@@ -101,7 +101,7 @@ const handleOpenAdmin = () => {
 </script>
 
 <template>
-  <header class="emerald-header-blur sticky top-0 z-40 border-b border-border/60 bg-background/95 md:bg-background/85">
+  <header data-app-header class="emerald-header-blur sticky top-0 z-40 border-b border-border/60 bg-background/95 md:bg-background/85">
     <div class="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-1 px-3 md:gap-3 md:px-4">
       <div class="flex min-w-0 items-center gap-2">
         <!-- Mobile Sidebar Trigger (logged-in Admin Mode only) -->

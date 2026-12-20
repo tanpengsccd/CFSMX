@@ -11,24 +11,37 @@ const props = defineProps({
   carrierLabel: { type: String, required: true },
   latencyWindow: { type: String, default: 'now' },
   expanded: Boolean,
+  table: Boolean,
   nowTick: { type: Number, default: () => Date.now() }
 })
 const emit = defineEmits(['open-ping'])
 const summary = computed(() =>
   computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick))
 const live = computed(() => pingLabel(summary.value.livePing, t('timeout')) + ' · ' + lossLabel(summary.value.liveLoss))
+const lossTone = computed(() => {
+  const loss = summary.value.loss
+  if (loss.state !== 'ok') return 'neutral'
+  return loss.value >= 5 ? 'danger' : loss.value >= 2 ? 'warn' : 'ok'
+})
 </script>
 
 <template>
-  <button type="button" class="cf-cell cf-probe" :data-tone="summary.tone" :data-carrier-cell="carrierKey"
-    :title="carrierLabel + ' · ' + live" @click="emit('open-ping', server)">
-    <span class="block max-w-full truncate font-medium">{{ carrierLabel }}</span>
-    <span class="font-semibold">{{ summary.tone === 'neutral' ? t('noSample') : live }}</span>
-    <span v-if="perf.showHomeSparklines && summary.bars.length" class="flex h-1.5 w-full items-end gap-px" aria-hidden="true">
+  <button type="button" class="cf-probe" :class="table ? 'cf-table-probe' : 'cf-cell'" :data-tone="table ? undefined : summary.tone" :data-carrier-cell="carrierKey"
+    :aria-label="carrierLabel + ' · ' + live" :title="carrierLabel + ' · ' + live" @click="emit('open-ping', server)">
+    <span v-if="table" class="flex items-center justify-between gap-1">
+      <strong>{{ pingLabel(summary.livePing.state === 'timeout' ? summary.livePing : summary.headline, t('timeout')) }}</strong>
+      <span class="cf-status" :data-tone="lossTone">{{ lossLabel(summary.loss) }}</span>
+    </span>
+    <template v-else>
+      <span class="block max-w-full truncate font-medium">{{ carrierLabel }}</span>
+      <span class="font-semibold">{{ summary.tone === 'neutral' ? t('noSample') : live }}</span>
+    </template>
+    <span v-if="perf.showHomeSparklines && summary.bars.length" class="flex w-full items-end gap-px"
+      :class="table ? 'mt-1.5 h-6' : 'h-1.5'" aria-hidden="true">
       <span v-for="bar in summary.bars" :key="bar.key" class="flex-1 rounded-sm"
         :class="getLatencyBarClass(bar.norm)" :style="{ height: bar.heightPct + '%' }" />
     </span>
-    <span v-if="latencyWindow !== 'now'" class="block">
+    <span v-if="!table && latencyWindow !== 'now'" class="block">
       {{ latencyWindow }} {{ t('windowMean') }} {{ pingLabel(summary.headline, t('timeout')) }} · {{ lossLabel(summary.loss) }}
       {{ t('timeout') }} {{ summary.timeoutCount }}/{{ summary.sampleCount }}
     </span>

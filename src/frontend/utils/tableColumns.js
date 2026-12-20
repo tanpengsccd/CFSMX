@@ -1,22 +1,10 @@
-import { hasValidDiskIo, parseGpuInfo } from './format.js'
+import { parseGpuInfo } from './format.js'
 import { normalizeProbeValue, PROBE_DEFS, resolveProbeLabel } from './latencyTriState.js'
 
-export const BASE_ANCHOR_COLUMNS = Object.freeze(['os', 'name'])
+export const BASE_ANCHOR_COLUMNS = Object.freeze(['name'])
+export const DEFAULT_PINNED_COLUMNS = BASE_ANCHOR_COLUMNS
 
-export const DEFAULT_PINNED_COLUMNS = Object.freeze([
-  'os',
-  'name'
-])
-
-/**
- * Complete canonical column definitions for NodeList (Compact & Detail modes).
- * - `group: 'anchor'`   -> Always leftmost & pinned on desktop
- * - `group: 'compact'`  -> Shown in both Compact & Detail modes
- * - `group: 'extended'` -> Shown in Detail mode; missing values render pure blank space
- * - `group: 'action'`   -> Logged-in edit button (pinned to the right edge)
- * - `singleOnly: true`  -> Shown in Detail Single-Line mode; absorbed into primary column's 2nd line in Multi-Line mode
- * - `optionalCheck`     -> Only displayed as a column when at least 1 node in the site has this data
- */
+// 表头与表体共用列顺序、宽度和冻结偏移。
 export const TABLE_COLUMNS = Object.freeze([
   {
     key: 'batchSelect',
@@ -31,74 +19,63 @@ export const TABLE_COLUMNS = Object.freeze([
     purposeEn: 'Select nodes for batch actions or drag handle to reorder.'
   },
   {
-    key: 'os',
-    group: 'anchor',
-    labelKey: 'colOs',
-    widthPx: 44,
-    pinnable: false,
-    hideable: false,
-    purposeZh: '服务器操作系统发行版图标（行背景浅绿表示在线，浅红表示离线）。',
-    purposeEn: 'Server operating system icon (light green row = online, light red row = offline).'
-  },
-  {
     key: 'name',
     group: 'anchor',
     labelKey: 'colNode',
-    widthPx: 172,
-    multiWidthPx: 172,
+    widthPx: 224,
+    minWidthPx: 176,
     sortable: true,
     sortKey: 'name',
     pinnable: false,
     hideable: false,
-    purposeZh: '节点名称与所在地区旗帜；悬停查看地区与 IP（如可用），点击整行打开节点详情弹窗。',
-    purposeEn: 'Node name and region flag; hover for region & IP (if available), click row for detail modal.'
+    purposeZh: '节点名称、系统、地区、在线时长及续费信息。悬停查看地区与 IP（如可用），点击整行打开节点详情弹窗。',
+    purposeEn: 'Name, OS, region, uptime and billing; hover for region & IP (if available), click row for detail modal.'
   },
   {
     key: 'cpu',
-    group: 'compact',
+    group: 'core',
     labelKey: 'colCpu',
-    widthPx: 84,
-    multiWidthPx: 118,
+    widthPx: 130,
+    minWidthPx: 118,
     sortable: true,
     sortKey: 'cpu',
     pinnable: true,
     hideable: false,
-    purposeZh: '处理器当前占用百分比；多行详情模式下同步展示 1/5/15 分钟系统负载。',
-    purposeEn: 'Current CPU utilization %; multi-line detail mode also shows 1/5/15m load avg.'
+    purposeZh: '处理器当前占用百分比；同步展示 1/5/15 分钟系统负载。',
+    purposeEn: 'Current CPU utilization %; also shows 1/5/15m load avg.'
   },
   {
     key: 'memory',
-    group: 'compact',
+    group: 'core',
     labelKey: 'colMemory',
-    widthPx: 88,
-    multiWidthPx: 148,
+    widthPx: 144,
+    minWidthPx: 124,
     sortable: true,
     sortKey: 'memory',
     pinnable: true,
     hideable: false,
-    purposeZh: '物理内存 (RAM) 与 Swap 占用：配置 Swap 时在进度条下方显示 2px 副条；多行模式第 2 行同步展示 RAM 与 Swap 精确用量。',
-    purposeEn: 'Physical RAM & Swap usage: shows a 2px Swap mini bar underneath when Swap exists; multi-line mode displays RAM & Swap details.'
+    purposeZh: '物理内存 (RAM) 与 Swap 占用：配置 Swap 时在进度条下方显示 2.5px 副条及 Swap 占比。',
+    purposeEn: 'Physical RAM & Swap usage: shows a secondary bar and percentage when Swap exists.'
   },
   {
     key: 'disk',
-    group: 'compact',
+    group: 'core',
     labelKey: 'colDisk',
-    widthPx: 80,
-    multiWidthPx: 98,
+    widthPx: 144,
+    minWidthPx: 124,
     sortable: true,
     sortKey: 'disk',
     pinnable: true,
     hideable: false,
-    purposeZh: '主存储分区硬盘占用比例；多行详情模式下同步展示已用/总容量。',
-    purposeEn: 'Disk space usage %; multi-line detail mode also shows used/total storage.'
+    purposeZh: '主存储分区硬盘占用比例；同步展示已用/总容量。',
+    purposeEn: 'Disk space usage %; also shows used/total storage.'
   },
   {
     key: 'traffic',
-    group: 'compact',
+    group: 'core',
     labelKey: 'colTraffic',
-    widthPx: 284,
-    multiWidthPx: 284,
-    minWidthPx: 220,
+    widthPx: 210,
+    minWidthPx: 182,
     sortable: true,
     sortKey: 'trafficUsed',
     pinnable: true,
@@ -109,14 +86,13 @@ export const TABLE_COLUMNS = Object.freeze([
   },
   {
     key: 'rate',
-    group: 'compact',
+    group: 'core',
     labelKey: 'colRate',
-    widthPx: 142,
-    multiWidthPx: 148,
-    minWidthPx: 120,
+    widthPx: 126,
+    minWidthPx: 108,
     pinnable: true,
     hideable: true,
-    purposeZh: '网卡当前即时上行 (↑) 与下行 (↓) 传输速率；多行详情模式下同步展示开机累计流量。',
+    purposeZh: '网卡当前即时上行 (↑) 与下行 (↓) 传输速率；同步展示开机累计流量。',
     purposeEn: 'Live interface upload (↑) and download (↓) speed; multi-line mode also shows cumulative boot traffic.'
   },
   // 3-net independent carrier columns (CT / CU / CM) with unified timeframe selector (now / 30m / 1h / 2h)
@@ -124,11 +100,10 @@ export const TABLE_COLUMNS = Object.freeze([
     key: `latency_${def.key}`,
     carrierKey: def.key,
     probeDef: def,
-    group: 'compact',
+    group: 'core',
     labelKey: null,
-    widthPx: 106,
-    multiWidthPx: 108,
-    minWidthPx: 88,
+    widthPx: 116,
+    minWidthPx: 108,
     pinnable: true,
     hideable: true,
     requiresLatencyConfig: true,
@@ -143,7 +118,8 @@ export const TABLE_COLUMNS = Object.freeze([
     probeDef: PROBE_DEFS[3],
     group: 'extended',
     labelKey: null,
-    widthPx: 102,
+    widthPx: 112,
+    minWidthPx: 100,
     pinnable: true,
     hideable: true,
     purposeZh: '该节点到对应线路（BGP）的实时往返延迟 (RTT) 与丢包率；未配置留空，即时超时优先显示“超时”。',
@@ -170,62 +146,6 @@ export const TABLE_COLUMNS = Object.freeze([
 
   // ==================== EXTENDED DETAIL COLUMNS ====================
   {
-    key: 'load',
-    group: 'extended',
-    labelKey: 'colLoad',
-    widthPx: 124,
-    sortable: true,
-    sortKey: 'load',
-    pinnable: true,
-    hideable: true,
-    singleOnly: true,
-    purposeZh: '1 / 5 / 15 分钟系统平均负载，反映等待 CPU 或磁盘 I/O 的进程队列长度；通常低于核心数代表充裕。',
-    purposeEn: '1 / 5 / 15m load averages reflecting runnable & I/O-waiting queue depth.'
-  },
-  {
-    key: 'coresArch',
-    group: 'extended',
-    labelKey: 'colCoresArch',
-    widthPx: 112,
-    pinnable: true,
-    hideable: true,
-    purposeZh: '处理器逻辑核心数与指令集架构（如 x86_64 / aarch64），悬停查看完整 CPU 型号。',
-    purposeEn: 'Logical CPU core count and architecture (x86_64/arm64); hover for CPU model.'
-  },
-  {
-    key: 'ramDetail',
-    group: 'extended',
-    labelKey: 'colRamDetail',
-    widthPx: 134,
-    pinnable: true,
-    hideable: true,
-    singleOnly: true,
-    purposeZh: '物理内存与 Swap 的精确已用/总容量，便于直观评估内存余量。',
-    purposeEn: 'Exact physical RAM and Swap used vs total capacity.'
-  },
-  {
-    key: 'diskDetail',
-    group: 'extended',
-    labelKey: 'colDiskDetail',
-    widthPx: 112,
-    pinnable: true,
-    hideable: true,
-    singleOnly: true,
-    purposeZh: '硬盘已用空间与总容量，用于核对大盘机器的实际剩余存储空间。',
-    purposeEn: 'Exact disk space used vs total storage.'
-  },
-  {
-    key: 'diskIo',
-    group: 'extended',
-    labelKey: 'colDiskIo',
-    widthPx: 162,
-    pinnable: true,
-    hideable: true,
-    optionalCheck: servers => servers.some(s => hasValidDiskIo(s?.disk)),
-    purposeZh: '实时磁盘读写速率、IOPS、await 响应延迟与繁忙度 (util%)；无磁盘 I/O 数据时留空占位。',
-    purposeEn: 'Live disk read/write throughput, IOPS, await latency, and utilization %.'
-  },
-  {
     key: 'gpu',
     group: 'extended',
     labelKey: 'colGpu',
@@ -235,41 +155,6 @@ export const TABLE_COLUMNS = Object.freeze([
     optionalCheck: servers => servers.some(s => parseGpuInfo(s?.gpu_info).length > 0),
     purposeZh: '节点搭载的独立显卡型号及实时核心占用率；无 GPU 时留空占位。',
     purposeEn: 'GPU device model and compute utilization %; blank if no GPU.'
-  },
-  {
-    key: 'trafficDetail',
-    group: 'extended',
-    labelKey: 'colTrafficDetail',
-    widthPx: 156,
-    pinnable: true,
-    hideable: true,
-    singleOnly: true,
-    requiresTrafficConfig: true,
-    purposeZh: '本计费周期月度上行 (↑) 与下行 (↓) 拆分流量，用于判断入站或出站哪侧消耗更高。',
-    purposeEn: 'Monthly cycle upload (↑) and download (↓) traffic breakdown.'
-  },
-  {
-    key: 'trafficDaily',
-    group: 'extended',
-    labelKey: 'colTrafficDaily',
-    widthPx: 134,
-    pinnable: true,
-    hideable: true,
-    singleOnly: true,
-    requiresTrafficConfig: true,
-    purposeZh: '本周期日均流量消耗速率（重置首日按至少 1 天平滑防抖）与距下次重置天数。',
-    purposeEn: 'Smoothed cycle daily average burn rate and days remaining until reset.'
-  },
-  {
-    key: 'netTotal',
-    group: 'extended',
-    labelKey: 'colNetTotal',
-    widthPx: 148,
-    pinnable: true,
-    hideable: true,
-    singleOnly: true,
-    purposeZh: '自上次开机以来网卡累计传输的总上行与总下行流量（区别于按重置日清零的月度统计）。',
-    purposeEn: 'Cumulative upload/download bytes since last boot.'
   },
   {
     key: 'connections',
@@ -302,16 +187,6 @@ export const TABLE_COLUMNS = Object.freeze([
     purposeEn: 'Public IPv4 / IPv6 address (displays & copies real IP when returned by backend, falls back to v4/v6 reachability).'
   },
   {
-    key: 'uptime',
-    group: 'extended',
-    labelKey: 'colUptime',
-    widthPx: 92,
-    pinnable: true,
-    hideable: true,
-    purposeZh: '服务器自上次启动以来持续稳定运行的时长，便于发现意外重启。',
-    purposeEn: 'Continuous uptime since last system boot.'
-  },
-  {
     key: 'joinTime',
     group: 'extended',
     labelKey: 'colJoinTime',
@@ -333,17 +208,6 @@ export const TABLE_COLUMNS = Object.freeze([
     purposeZh: '完整操作系统版本、Linux/系统内核版本与探针 Agent 版本，便于运维排查兼容性。',
     purposeEn: 'Full OS distribution, kernel build, and monitoring agent version.'
   },
-  {
-    key: 'billing',
-    group: 'extended',
-    labelKey: 'colBilling',
-    widthPx: 142,
-    pinnable: true,
-    hideable: true,
-    requiresBillingConfig: true,
-    purposeZh: '实例费用、计费周期与距到期剩余天数；未设置费用和到期日时留空占位。',
-    purposeEn: 'Instance pricing, billing cycle, and remaining days until expiration.'
-  },
 
   {
     key: 'tags',
@@ -357,10 +221,9 @@ export const TABLE_COLUMNS = Object.freeze([
   },
   {
     key: 'ddns',
-    group: 'compact',
+    group: 'core',
     labelKey: 'colDdns',
     widthPx: 218,
-    multiWidthPx: 218,
     minWidthPx: 170,
     pinnable: true,
     hideable: true,
@@ -388,7 +251,7 @@ export const DEFAULT_MAX_COL_WIDTH = 520
 export function isColumnResizable(col) {
   if (!col) return false
   if (col.resizable === false) return false
-  return !['batchSelect', 'os', 'actions'].includes(col.key)
+  return !['batchSelect', 'actions'].includes(col.key)
 }
 
 export function getColumnWidthBounds(col) {
@@ -407,8 +270,6 @@ export function clampColumnWidth(col, rawWidth) {
 }
 
 export function getColumnLabel(col, sysConfig = {}, translateFn = k => k) {
-  if (col.key === 'billing' && sysConfig.show_price === false) return translateFn('expire')
-  if (col.key === 'billing' && sysConfig.show_expire === false) return translateFn('price')
   if (col.probeDef) {
     return resolveProbeLabel(col.probeDef, sysConfig)
   }
@@ -419,21 +280,8 @@ export function getColumnPurpose(col, lang = 'zh') {
   return String(lang || '').startsWith('zh') ? col.purposeZh : col.purposeEn
 }
 
-/**
- * Computes ordered columns, sticky left offsets, and responsive narrow-screen freeze protection.
- *
- * Rules:
- * 1. In Compact mode: only `anchor`, `compact`, and logged-in `action` columns are shown (no horizontal sprawl).
- * 2. In Detail mode:
- *    - `singleOnly` columns are included when `rowDensity === 'single'`, absorbed into compact columns when `'multi'`.
- *    - `optionalCheck` columns (diskIo, gpu, node_1..4) appear only when >=1 server in `allServers` has data.
- *    - User-hidden columns (`hiddenKeys`) are excluded (anchors & non-hideable core columns stay visible).
- *    - Pinned columns (`pinnedKeys`, always including anchors) are moved to the LEFT in canonical order.
- * 3. Both frozen edges share a 60% budget and leave at least 160px scrollable.
- */
+// 两侧冻结列最多占 60%，中间至少保留 160px 滚动空间。
 export function resolveTableLayout({
-  detailMode = false,
-  rowDensity = 'single',
   allServers = [],
   sysConfig = {},
   isLoggedIn = false,
@@ -446,10 +294,8 @@ export function resolveTableLayout({
 } = {}) {
   const showTraffic = sysConfig?.show_tf !== false
   const showLatency = sysConfig?.show_three_net_details === true
-  const showBilling = sysConfig?.show_price !== false || sysConfig?.show_expire !== false
   const pinnedSet = new Set([...BASE_ANCHOR_COLUMNS, ...(Array.isArray(pinnedKeys) ? pinnedKeys : [])])
   const hiddenSet = new Set(Array.isArray(hiddenKeys) ? hiddenKeys : [])
-  const isMulti = detailMode && rowDensity === 'multi'
 
   // Eligible columns (used both for rendering and for ColumnManager popover list)
   const availableColumns = TABLE_COLUMNS.filter((col) => {
@@ -458,29 +304,13 @@ export function resolveTableLayout({
     if (col.requiresLogin && !isLoggedIn && !adminMode) return false
     if (col.requiresTrafficConfig && !showTraffic) return false
     if ((col.requiresLatencyConfig || col.probeKey) && !showLatency) return false
-    if (col.requiresBillingConfig && !showBilling) return false
-    if (!detailMode && col.group === 'extended') return false
-    if (isMulti && col.singleOnly) return false
     if (col.optionalCheck && !col.optionalCheck(allServers)) return false
     return true
   })
 
-  // Apply user visibility filter (only in Detail mode for hideable columns)
-  const visibleColumns = availableColumns.filter((col) => {
-    if (!detailMode) return true
-    if (col.hideable && hiddenSet.has(col.key)) return false
-    return true
-  })
-
-  // Partition into pinned (left) and scrollable (right) when in Detail mode
-  let ordered
-  if (detailMode) {
-    const pinnedCols = visibleColumns.filter(col => col.group === 'anchor' || (col.pinnable && pinnedSet.has(col.key)))
-    const scrollCols = visibleColumns.filter(col => !(col.group === 'anchor' || (col.pinnable && pinnedSet.has(col.key))))
-    ordered = [...pinnedCols, ...scrollCols]
-  } else {
-    ordered = visibleColumns
-  }
+  const visibleColumns = availableColumns.filter(col => !col.hideable || !hiddenSet.has(col.key))
+  const pinned = col => col.group === 'anchor' || (col.pinnable && pinnedSet.has(col.key))
+  const ordered = [...visibleColumns.filter(pinned), ...visibleColumns.filter(col => !pinned(col))]
 
   const customWidths = columnWidths && typeof columnWidths === 'object' ? columnWidths : {}
   const hasAnyRealIp = Array.isArray(allServers) && allServers.some(s =>
@@ -500,7 +330,7 @@ export function resolveTableLayout({
     if (col.key === 'ipStack' && !hasAnyRealIp && !isLoggedIn) {
       return 84
     }
-    return isMulti && col.multiWidthPx ? col.multiWidthPx : col.widthPx
+    return col.widthPx
   }
 
   // Effective widths are local to this layout. Never mutate saved preferences.
@@ -508,7 +338,7 @@ export function resolveTableLayout({
   const budget = Math.max(0, Math.floor(Math.min(width * 0.6, width - 160)))
   const widths = new Map(ordered.map(col => [col.key, resolvedWidth(col)]))
   let rightStickyWidth = widths.get('actions') || 0
-  let left = detailMode ? ordered.filter(c => c.group === 'anchor' || (c.pinnable && pinnedSet.has(c.key))) : []
+  let left = ordered.filter(pinned)
   const excess = () => left.reduce((n, c) => n + widths.get(c.key), rightStickyWidth) - budget
   const narrowGuardActive = excess() > 0
   if (excess() > 0) left = left.filter(c => c.group === 'anchor')
@@ -530,7 +360,7 @@ export function resolveTableLayout({
   let lastStickyKey = null
   const finalColumns = ordered.map((col) => {
     const widthPx = widths.get(col.key)
-    const isPinnedPref = col.group === 'anchor' || (col.pinnable && pinnedSet.has(col.key))
+    const isPinnedPref = pinned(col)
     const isSticky = effectiveStickyKeys.has(col.key)
     const isStickyRight = Boolean(col.stickyRight && rightStickyWidth)
     const stickyLeft = isSticky ? leftOffset : null
@@ -568,4 +398,24 @@ export function resolveTableLayout({
     rightStickyWidthPx: rightStickyWidth,
     narrowGuardActive
   }
+}
+
+// 滚动源可以是表体、键盘聚焦后的表头或横向滚轮。同步写入触发的同位置事件不反向调度。
+export function createTableScrollSync(header, body) {
+  let frame
+  function syncScroll({ currentTarget: source }) {
+    const target = source === header.value ? body.value : header.value
+    if (!target || target.scrollLeft === source.scrollLeft) return
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => { target.scrollLeft = source.scrollLeft })
+  }
+  function scrollHeader(event) {
+    const dx = event.deltaX || (event.shiftKey ? event.deltaY : 0)
+    if (!dx || event.ctrlKey) return
+    event.preventDefault()
+    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? header.value.clientWidth : 1
+    header.value.scrollLeft += dx * scale
+    syncScroll(event)
+  }
+  return { syncScroll, scrollHeader, dispose: () => cancelAnimationFrame(frame) }
 }

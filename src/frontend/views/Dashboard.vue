@@ -55,9 +55,6 @@ const {
 const { themeOptions } = useThemeOptions()
 const { perf } = usePerformanceSettings()
 const {
-  detailMode: savedDetail,
-  detailSelected,
-  rowDensity,
   pinnedColumns,
   hiddenColumns,
   columnWidths,
@@ -84,18 +81,8 @@ const root = ref(null)
 const configs = ref([])
 const { viewMode, preference, band } = useAdaptiveView(root, visitorPreviewMode, appState.embedMode, configs)
 const expandedKey = ref('')
-// Full tables on smaller layouts require a deliberate choice in this context.
-const tableLayoutMeta = ref({ availableColumns: [], narrowGuardActive: false, fitsDetail: false })
-const fullTable = ref(false)
-const detailMode = computed({
-  get: () => band.value === 'l' ? savedDetail.value && (detailSelected.value || tableLayoutMeta.value.fitsDetail) : fullTable.value,
-  set(value) {
-    if (band.value === 'l') savedDetail.value = value
-    else fullTable.value = value
-  }
-})
-watch([band, adminMode], () => { fullTable.value = false })
-watch([band, adminMode, effectiveViewMode, detailMode], async () => {
+const tableLayoutMeta = ref({ availableColumns: [], narrowGuardActive: false })
+watch([band, adminMode, effectiveViewMode], async () => {
   const nodes = () => Array.from(root.value?.querySelectorAll('[data-node]') || [])
   const first = nodes().find(el => el.getBoundingClientRect().bottom > 104)
   if (!first) return
@@ -116,9 +103,28 @@ const faultFilter = ref('all')
 const faultsFirst = ref(false)
 const controlsOpen = ref(false)
 const headerHeight = ref(0)
+const filterBar = ref(null)
+const filterBarHeight = ref(0)
+const tableTop = computed(() => appState.embedMode.value ? 0 : headerHeight.value + filterBarHeight.value)
 const chipTrack = ref(null)
 const edge = ref('right')
-let headerObserver
+watch(filterBar, (bar, _, cleanup) => {
+  if (!bar) return
+  const header = document.querySelector('[data-app-header]')
+  const measure = () => {
+    headerHeight.value = header?.getBoundingClientRect().height ?? 0
+    filterBarHeight.value = bar.getBoundingClientRect().height
+  }
+  measure()
+  const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
+  if (header) observer?.observe(header, { box: 'border-box' })
+  observer?.observe(bar, { box: 'border-box' })
+  if (!observer) window.addEventListener('resize', measure)
+  cleanup(() => {
+    observer?.disconnect()
+    window.removeEventListener('resize', measure)
+  })
+}, { flush: 'post' })
 const syncChips = () => {
   const el = chipTrack.value
   if (!el) return
@@ -596,15 +602,6 @@ useVisibilityLifecycle({
 })
 
 onMounted(() => {
-  const header = document.querySelector('.emerald-header-blur')
-  if (header) {
-    const measure = () => { headerHeight.value = header.offsetHeight }
-    measure()
-    if (typeof ResizeObserver !== 'undefined') {
-      headerObserver = new ResizeObserver(measure)
-      headerObserver.observe(header)
-    }
-  }
   window.addEventListener('resize', syncChips)
   retryFleet.value = () => {
     if (showTimeoutModal.value) return
@@ -618,7 +615,6 @@ onBeforeUnmount(() => {
   destroyed = true
   clearTimeout(tickTimer)
   clearTimeout(orderTimer)
-  headerObserver?.disconnect()
   window.removeEventListener('resize', syncChips)
   closeAllSockets()
   retryFleet.value = null
@@ -1068,7 +1064,7 @@ const handleOpenEditServer = async (server) => {
         @select-region="handleSelectRegion"
       />
 
-      <div class="cf-filterbar" :style="{ top: appState.embedMode.value ? '0' : headerHeight + 'px' }">
+      <div ref="filterBar" class="cf-filterbar" :class="{ 'cf-embed-filter': appState.embedMode.value && effectiveViewMode === 'list' }" :style="{ top: appState.embedMode.value ? '0' : headerHeight + 'px' }">
         <FleetConnection v-if="appState.embedMode.value && sources.length" />
         <div ref="chipTrack" class="cf-chips" :data-edge="edge" @scroll.passive="syncChips">
           <button v-for="key in chips" :key="key" type="button" :aria-pressed="faultFilter === key"
@@ -1269,7 +1265,7 @@ const handleOpenEditServer = async (server) => {
           <div class="flex flex-wrap items-center gap-2">
             <!-- 1. Card View vs Row View (Hidden in Admin Mode: strictly Row-Only) -->
             <div
-              v-if="!adminMode"
+              v-if="!adminMode && band !== 's'"
               role="group"
               data-toolbar-view="true"
               class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
@@ -1304,85 +1300,18 @@ const handleOpenEditServer = async (server) => {
               </button>
             </div>
 
-            <!-- 2. Compact vs Detail Left-Right Segmented Switch -->
-            <template v-if="effectiveViewMode === 'list'">
-              <span v-if="!adminMode" class="hidden h-4 w-px bg-border/70 sm:inline-block" aria-hidden="true" />
-              <div
-                role="group"
-                data-toolbar-detail="true"
-                class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
-                :title="t('detailModeTip')"
-              >
-                <button
-                  type="button"
-                  class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
-                  :class="!detailMode
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                    : 'text-muted-foreground hover:text-foreground'"
-                  @click="detailMode = false"
-                >
-                  <Icon icon="tabler:list" width="14" height="14" />
-                  <span>{{ t('compactMode') }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
-                  :class="detailMode
-                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                    : 'text-muted-foreground hover:text-foreground'"
-                  @click="detailMode = true"
-                >
-                  <Icon icon="tabler:list-details" width="14" height="14" />
-                  <span>{{ t('detailMode') }}</span>
-                </button>
-              </div>
-
-              <!-- 3. Single-Line vs Multi-Line Segmented Switch -->
-              <template v-if="detailMode">
-                <span class="hidden h-4 w-px bg-border/70 sm:inline-block" aria-hidden="true" />
-                <div
-                  role="group"
-                  data-toolbar-density="true"
-                  class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
-                  :title="t('rowDensityTip')"
-                >
-                  <button
-                    type="button"
-                    class="inline-flex h-full items-center rounded-md px-2.5 font-medium transition-colors"
-                    :class="rowDensity === 'single'
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : 'text-muted-foreground hover:text-foreground'"
-                    @click="rowDensity = 'single'"
-                  >
-                    {{ t('rowSingleLine') }}
-                  </button>
-                  <button
-                    type="button"
-                    class="inline-flex h-full items-center rounded-md px-2.5 font-medium transition-colors"
-                    :class="rowDensity === 'multi'
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : 'text-muted-foreground hover:text-foreground'"
-                    @click="rowDensity = 'multi'"
-                  >
-                    {{ t('rowMultiLine') }}
-                  </button>
-                </div>
-
-                <!-- 4. Column Pinning & Visibility Manager -->
-                <ColumnManagerPopover
-                  data-toolbar-colmanager="true"
-                  :available-columns="tableLayoutMeta.availableColumns"
-                  :pinned-columns="pinnedColumns"
-                  :hidden-columns="hiddenColumns"
-                  :narrow-guard-active="tableLayoutMeta.narrowGuardActive"
-                  :is-logged-in="adminMode"
-                  :sys-config="mergedSysConfig"
-                  @toggle-pin="toggleColumnPin"
-                  @toggle-hide="toggleColumnVisibility"
-                  @reset="resetColumnPreferences"
-                />
-              </template>
-            </template>
+            <ColumnManagerPopover v-if="effectiveViewMode === 'list'"
+              data-toolbar-colmanager="true"
+              :available-columns="tableLayoutMeta.availableColumns"
+              :pinned-columns="pinnedColumns"
+              :hidden-columns="hiddenColumns"
+              :narrow-guard-active="tableLayoutMeta.narrowGuardActive"
+              :is-logged-in="adminMode"
+              :sys-config="mergedSysConfig"
+              @toggle-pin="toggleColumnPin"
+              @toggle-hide="toggleColumnVisibility"
+              @reset="resetColumnPreferences"
+            />
           </div>
 
           <!-- 9-Dimension Sort Selector + Direction + Offline Last (Right-Anchored) -->
@@ -1490,7 +1419,6 @@ const handleOpenEditServer = async (server) => {
         </button>
       </div>
 
-      <!-- Row View (Compact Single-Line OR Freeze-Pane Detail Table: 1-Line / 2-Line) -->
       <NodeList
         v-else-if="effectiveViewMode === 'list'"
         :servers="displayServers"
@@ -1500,14 +1428,11 @@ const handleOpenEditServer = async (server) => {
         :admin-mode="adminMode"
         :batch-mode="batchMode"
         :can-reorder="canReorder"
-        :band="band"
+        :sticky-top="tableTop"
         v-model:expanded-key="expandedKey"
         :selected-ids="selectedIds"
         :ddns-lock="ddnsLock" :global-ddns-enabled="adminGlobalDdnsEnabled"
         :ddns-busy-map="ddnsBusyMap"
-        :auto-detail="savedDetail && !detailSelected && band === 'l'"
-        :detail-mode="detailMode"
-        :row-density="rowDensity"
         :pinned-columns="pinnedColumns"
         :hidden-columns="hiddenColumns"
         :column-widths="columnWidths"

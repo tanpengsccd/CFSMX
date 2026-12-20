@@ -67,11 +67,6 @@ const handleSave = async () => {
         </div>
 
         <label class="flex cursor-pointer items-center justify-between gap-2">
-          <span class="font-medium">{{ t('defaultDetailModeLabel') }}</span>
-          <input v-model="form.defaultDetailMode" type="checkbox" class="size-4 accent-emerald-600">
-        </label>
-
-        <label class="flex cursor-pointer items-center justify-between gap-2">
           <span class="font-medium">{{ t('defaultWorldMapLabel') }}</span>
           <input v-model="form.defaultShowWorldMap" type="checkbox" class="size-4 accent-emerald-600">
         </label>

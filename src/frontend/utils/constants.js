@@ -37,8 +37,6 @@ export const STORAGE = Object.freeze({
   FINANCE_RATES: 'cfsmx_finance_exchange_rates_cny_v1',
   VIEW_PREFIX: 'cfsmx:view:v2',
   CLIENT_VIEW_MODE: 'cfsmx_emerald_light_view_mode',
-  CLIENT_DETAIL_MODE: 'cfsmx_emerald_light_detail_mode',
-  CLIENT_ROW_DENSITY: 'cfsmx_emerald_light_row_density',
   CLIENT_PINNED_COLS: 'cfsmx_emerald_light_pinned_cols',
   CLIENT_HIDDEN_COLS: 'cfsmx_emerald_light_hidden_cols',
   CLIENT_COL_WIDTHS: 'cfsmx_emerald_light_col_widths',

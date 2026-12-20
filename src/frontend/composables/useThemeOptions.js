@@ -3,7 +3,6 @@ import { saveThemeOptions } from '../utils/api.js'
 
 export const DEFAULT_THEME_OPTIONS = Object.freeze({
   defaultViewMode: 'list',
-  defaultDetailMode: false,
   defaultShowWorldMap: false,
   offlineNodesLast: true,
   alertEnabled: false,
@@ -24,9 +23,6 @@ export function normalizeThemeOptions(raw) {
     defaultViewMode: src.defaultViewMode === 'card' || src.defaultViewMode === 'list'
       ? src.defaultViewMode
       : DEFAULT_THEME_OPTIONS.defaultViewMode,
-    defaultDetailMode: typeof src.defaultDetailMode === 'boolean'
-      ? src.defaultDetailMode
-      : DEFAULT_THEME_OPTIONS.defaultDetailMode,
     defaultShowWorldMap: typeof src.defaultShowWorldMap === 'boolean'
       ? src.defaultShowWorldMap
       : DEFAULT_THEME_OPTIONS.defaultShowWorldMap,

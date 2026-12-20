@@ -37,8 +37,8 @@ export function layoutBand(width) {
 }
 
 export function resolveView(band, choice, themeDefault, displayMode) {
-  if (choice === 'card' || choice === 'list') return choice
   if (band === 's') return 'card'
+  if (choice === 'card' || choice === 'list') return choice
   if (band === 'm') return 'list'
   if (themeDefault === 'list' || themeDefault === 'card') return themeDefault
   return ['bar', 'ring'].includes(displayMode) ? 'card' : 'list'

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { DEFAULT_PINNED_COLUMNS, resolveTableLayout } from '../src/frontend/utils/tableColumns.js'
+import { createTableScrollSync, DEFAULT_PINNED_COLUMNS, resolveTableLayout } from '../src/frontend/utils/tableColumns.js'
 
 const SERVERS_WITH_OPT = [
   {
@@ -24,96 +24,44 @@ const SERVERS_WITHOUT_OPT = [
   { id: 's3', ping_node_1: false, loss_node_1: false }
 ]
 
-test('Compact mode renders core columns without status column and freezes actions on right when logged in', () => {
-  const guest = resolveTableLayout({
-    detailMode: false,
-    isLoggedIn: false,
-    allServers: SERVERS_WITH_OPT,
-    sysConfig: { show_tf: true, show_three_net_details: true }
-  })
-  const guestKeys = guest.columns.map(c => c.key)
-  assert.deepEqual(guestKeys, ['os', 'name', 'cpu', 'memory', 'disk', 'traffic', 'rate', 'latency_ct', 'latency_cu', 'latency_cm'])
-  assert.equal(guest.columns.some(c => c.isSticky), false)
+test('旧简洁、单行和独立系统列偏好不影响完整多行表', () => {
+  const options = { allServers: SERVERS_WITH_OPT, sysConfig: { show_tf: true, show_three_net_details: true } }
+  const guest = resolveTableLayout(options)
+  const legacy = resolveTableLayout({ ...options, detailMode: false, rowDensity: 'single', pinnedKeys: ['os', 'name'] })
+  assert.deepEqual(legacy, guest)
+  const keys = guest.columns.map(c => c.key)
+  assert.deepEqual(keys.slice(0, 9), ['name', 'cpu', 'memory', 'disk', 'traffic', 'rate', 'latency_ct', 'latency_cu', 'latency_cm'])
+  for (const key of ['os', 'load', 'ramDetail', 'diskDetail', 'diskIo', 'netTotal', 'coresArch', 'billing', 'uptime']) {
+    assert.equal(keys.includes(key), false)
+  }
+  assert.equal(guest.columns[0].isSticky, true)
   assert.equal(guest.columns.some(c => c.isStickyRight), false)
-
-  const authed = resolveTableLayout({
-    detailMode: false,
-    isLoggedIn: true,
-    allServers: SERVERS_WITH_OPT,
-    sysConfig: { show_tf: true, show_three_net_details: true }
-  })
-  const authedKeys = authed.columns.map(c => c.key)
-  assert.deepEqual(authedKeys, ['os', 'name', 'cpu', 'memory', 'disk', 'traffic', 'rate', 'latency_ct', 'latency_cu', 'latency_cm', 'actions'])
-  const actionsCol = authed.columns.find(c => c.key === 'actions')
-  assert.equal(actionsCol.isStickyRight, true)
-  assert.equal(actionsCol.stickyRight, 0)
+  const authed = resolveTableLayout({ ...options, isLoggedIn: true })
+  assert.equal(authed.columns.at(-1).isStickyRight, true)
+  assert.equal(authed.columns.at(-1).stickyRight, 0)
 })
 
-test('Detail single-line vs multi-line absorbs singleOnly columns and detects optional hardware/probe columns', () => {
-  const singleWithOpt = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'single',
-    allServers: SERVERS_WITH_OPT,
-    sysConfig: { show_tf: true, show_three_net_details: true },
-    containerWidth: 1440
-  })
-  const singleKeys = singleWithOpt.columns.map(c => c.key)
-  assert.ok(singleKeys.includes('load'))
-  assert.ok(singleKeys.includes('ramDetail'))
-  assert.ok(singleKeys.includes('diskIo'))
-  assert.ok(singleKeys.includes('gpu'))
-  assert.ok(singleKeys.includes('probe_node_1'))
-  assert.equal(singleKeys.includes('probe_node_2'), false)
-
-  // When NO server has optional diskIo / gpu / node_1, those columns stay hidden
-  const singleWithoutOpt = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'single',
-    allServers: SERVERS_WITHOUT_OPT,
-    sysConfig: { show_tf: true, show_three_net_details: true },
-    containerWidth: 1440
-  })
-  const noOptKeys = singleWithoutOpt.columns.map(c => c.key)
-  assert.equal(noOptKeys.includes('diskIo'), false)
-  assert.equal(noOptKeys.includes('gpu'), false)
-  assert.equal(noOptKeys.includes('probe_node_1'), false)
-
-  // Multi-line mode absorbs load, ramDetail, diskDetail, trafficDetail, trafficDaily, netTotal; Swap is merged into memory; CT/CU/CM are deduplicated
-  const multi = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'multi',
-    allServers: SERVERS_WITH_OPT,
-    sysConfig: { show_tf: true, show_three_net_details: true },
-    containerWidth: 1440
-  })
-  const multiKeys = multi.columns.map(c => c.key)
-  assert.equal(multiKeys.includes('load'), false)
-  assert.equal(multiKeys.includes('ramDetail'), false)
-  assert.equal(multiKeys.includes('netTotal'), false)
-  assert.equal(multiKeys.includes('swap'), false)
-  assert.equal(multiKeys.includes('probe_ct'), false)
-  assert.equal(multiKeys.includes('probe_cu'), false)
-  assert.equal(multiKeys.includes('probe_cm'), false)
-  assert.ok(multiKeys.includes('latency_ct'))
-  assert.ok(multiKeys.includes('latency_cu'))
-  assert.ok(multiKeys.includes('latency_cm'))
-  assert.ok(multiKeys.includes('probe_bd'))
-  assert.ok(multiKeys.includes('diskIo'))
-  assert.ok(multiKeys.includes('gpu'))
+test('可选 GPU 和自定义探针按数据出现，三网列不重复', () => {
+  const keys = allServers => resolveTableLayout({ allServers, sysConfig: { show_three_net_details: true } }).columns.map(c => c.key)
+  const present = keys(SERVERS_WITH_OPT)
+  for (const key of ['gpu','probe_node_1']) {
+    assert.ok(present.includes(key))
+    assert.ok(!keys(SERVERS_WITHOUT_OPT).includes(key))
+  }
+  for (const key of ['probe_ct','probe_cu','probe_cm','probe_node_2']) assert.ok(!present.includes(key))
+  assert.ok(present.includes('probe_bd'))
 })
 
-test('Custom pinning orders pinned columns on left with exact stickyLeft offsets and 65% narrow guard', () => {
+test('Custom pinning orders pinned columns on left with exact stickyLeft offsets and 60% narrow guard', () => {
   // Default pinning on 1328px desktop container (1440px viewport) MUST NOT trigger narrow guard!
   const desktopDefault = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'multi',
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true },
     pinnedKeys: DEFAULT_PINNED_COLUMNS,
     containerWidth: 1328
   })
   assert.equal(desktopDefault.narrowGuardActive, false)
-  assert.deepEqual(desktopDefault.columns.filter(c => c.isSticky).map(c => c.key), ['os', 'name'])
+  assert.deepEqual(desktopDefault.columns.filter(c => c.isSticky).map(c => c.key), ['name'])
 
   // 4th carrier (probe_bd) is grouped directly adjacent to latency_cm for side-by-side comparison
   const dKeys = desktopDefault.columns.map(c => c.key)
@@ -121,18 +69,16 @@ test('Custom pinning orders pinned columns on left with exact stickyLeft offsets
 
   // Guest mode without real IPs narrows ipStack column from 168px to 84px
   assert.equal(desktopDefault.columns.find(c => c.key === 'ipStack').effectiveWidthPx, 84)
-  assert.equal(desktopDefault.columns.find(c => c.key === 'cpu').effectiveWidthPx, 118)
-  assert.equal(desktopDefault.columns.find(c => c.key === 'memory').effectiveWidthPx, 148)
+  assert.equal(desktopDefault.columns.find(c => c.key === 'cpu').effectiveWidthPx, 130)
+  assert.equal(desktopDefault.columns.find(c => c.key === 'memory').effectiveWidthPx, 144)
 
   // Wide viewport: explicit custom pinned columns + 'gpu' stay frozen on left
-  const heavyPins = ['os', 'name', 'cpu', 'memory', 'disk', 'traffic', 'gpu']
+  const heavyPins = ['name', 'cpu', 'memory', 'disk', 'traffic', 'gpu']
   const wide = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'single',
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true },
     pinnedKeys: heavyPins,
-    containerWidth: 1600
+    containerWidth: 1840
   })
   assert.equal(wide.narrowGuardActive, false)
   const stickyCols = wide.columns.filter(c => c.isSticky)
@@ -145,10 +91,8 @@ test('Custom pinning orders pinned columns on left with exact stickyLeft offsets
   }
   assert.equal(stickyCols[stickyCols.length - 1].isLastSticky, true)
 
-  // Narrow viewport (1000px): heavy pinned columns (> 650px = 65%) trigger narrow guard -> freezes only anchors!
+  // Narrow viewport (1000px): heavy pinned columns (> 600px = 60%) trigger narrow guard -> freezes only anchors!
   const narrow = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'single',
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true },
     pinnedKeys: ['os', 'name', 'cpu', 'memory', 'disk', 'traffic'],
@@ -156,13 +100,11 @@ test('Custom pinning orders pinned columns on left with exact stickyLeft offsets
   })
   assert.equal(narrow.narrowGuardActive, true)
   const narrowSticky = narrow.columns.filter(c => c.isSticky).map(c => c.key)
-  assert.deepEqual(narrowSticky, ['os', 'name'])
+  assert.deepEqual(narrowSticky, ['name'])
 })
 
 test('Hidden columns hide extended columns without allowing anchor removal', () => {
   const layout = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'single',
     allServers: SERVERS_WITH_OPT,
     hiddenKeys: ['name', 'ipStack', 'tags'],
     containerWidth: 1440
@@ -175,39 +117,36 @@ test('Hidden columns hide extended columns without allowing anchor removal', () 
 
 test('Custom columnWidths clamp to bounds, update stickyLeft offsets, and respect non-resizable icon columns', () => {
   const layout = resolveTableLayout({
-    detailMode: true,
-    rowDensity: 'single',
     isLoggedIn: true,
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true },
     pinnedKeys: ['os', 'name', 'cpu', 'memory'],
     columnWidths: {
-      os: 300,     // non-resizable: must remain 44px!
+      os: 300,     // 忽略历史列宽
       name: 260,   // resized wider
-      cpu: 20,     // below min (64px) -> clamped to 64px
+      cpu: 20,     // 低于新下限
       traffic: 999 // above max (520px) -> clamped to 520px
     },
     containerWidth: 1920
   })
 
   const byKey = new Map(layout.columns.map(c => [c.key, c]))
-  assert.equal(byKey.get('os').effectiveWidthPx, 44)
+  assert.equal(byKey.has('os'), false)
   assert.equal(byKey.get('name').effectiveWidthPx, 260)
   assert.equal(byKey.get('name').hasCustomWidth, true)
-  assert.equal(byKey.get('cpu').effectiveWidthPx, 64)
+  assert.equal(byKey.get('cpu').effectiveWidthPx, 118)
   assert.equal(byKey.get('traffic').effectiveWidthPx, 520)
   assert.equal(byKey.get('actions').isStickyRight, true)
   assert.equal(byKey.get('actions').stickyRight, 0)
 
   // Verify downstream sticky offsets shifted cleanly
-  assert.equal(byKey.get('name').stickyLeft, 44)
-  assert.equal(byKey.get('cpu').stickyLeft, 44 + 260)
-  assert.equal(byKey.get('memory').stickyLeft, 44 + 260 + 64)
+  assert.equal(byKey.get('name').stickyLeft, 0)
+  assert.equal(byKey.get('cpu').stickyLeft, 260)
+  assert.equal(byKey.get('memory').stickyLeft, 260 + 118)
 })
 
 test('Gen-2 adminMode adds per-node DDNS column + wider actions, and batchMode conditionally adds batchSelect', () => {
   const adminDefault = resolveTableLayout({
-    detailMode: false,
     isLoggedIn: true,
     adminMode: true,
     batchMode: false,
@@ -220,7 +159,6 @@ test('Gen-2 adminMode adds per-node DDNS column + wider actions, and batchMode c
   assert.equal(adminDefault.columns.find(c => c.key === 'actions').effectiveWidthPx, 104)
 
   const adminBatch = resolveTableLayout({
-    detailMode: false,
     isLoggedIn: true,
     adminMode: true,
     batchMode: true,
@@ -231,4 +169,41 @@ test('Gen-2 adminMode adds per-node DDNS column + wider actions, and batchMode c
   assert.equal(batchKeys[0], 'batchSelect')
   assert.equal(adminBatch.columns[0].resizable, false)
   assert.ok(batchKeys.includes('ddns'))
+})
+
+test('表头和数据区共享网格、双向帧同步并响应横向滚轮', async t => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../src/frontend/components/NodeList.vue', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /cf-summary|detailMode|rowDensity/)
+  assert.match(source, /data-table-header.*:style="gridStyle".*data-table-scroller.*:style="gridStyle"/s)
+  assert.equal(source.match(/@scroll.passive="syncScroll"/g).length, 2)
+  const header = { scrollLeft: 0 }, body = { scrollLeft: 83 }
+  globalThis.requestAnimationFrame = fn => fn()
+  globalThis.cancelAnimationFrame = () => {}
+  t.after(() => {
+    delete globalThis.requestAnimationFrame
+    delete globalThis.cancelAnimationFrame
+  })
+  const sync = createTableScrollSync({ value: header }, { value: body })
+  sync.syncScroll({ currentTarget: body })
+  assert.equal(header.scrollLeft, 83)
+  sync.scrollHeader({ currentTarget: header, deltaX: 45, preventDefault() {} })
+  assert.equal(body.scrollLeft, 128)
+  const css = readFileSync(new URL('../src/frontend/styles/main.css', import.meta.url), 'utf8')
+  assert.match(css, /\.cf-table-header\s*\{[^}]*position: sticky;[^}]*z-index: 25;/)
+  const dashboard = readFileSync(new URL('../src/frontend/views/Dashboard.vue', import.meta.url), 'utf8')
+  assert.match(dashboard, /embedMode.value \? 0 : headerHeight.value \+ filterBarHeight.value/)
+  assert.match(dashboard, /new ResizeObserver\(measure\)/)
+})
+
+test('四个主指标上下分离，表格延迟格保留可访问名称和丢包徽标', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('../src/frontend/components/NodeList.vue', import.meta.url), 'utf8')
+  assert.equal(source.match(/class="cf-metric-head"/g).length, 4)
+  assert.equal(source.match(/:height="6"/g).length, 4)
+  assert.match(source, /data-swap-minibar.*:height="2.5"/)
+  assert.match(source, /CarrierSparklineCell table/)
+  const carrier = readFileSync(new URL('../src/frontend/components/CarrierSparklineCell.vue', import.meta.url), 'utf8')
+  assert.match(carrier, /:aria-label="carrierLabel/)
+  assert.match(carrier, /v-if="table".*lossTone.*v-else.*carrierLabel/s)
 })

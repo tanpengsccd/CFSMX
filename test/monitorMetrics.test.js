@@ -49,7 +49,7 @@ test('all sixteen switch combinations gate summaries, counts and columns indepen
     assert.equal(!!m.faults.length, config.show_three_net_details)
     assert.equal(!!m.forecast, config.show_tf)
     assert.equal(columns.some(c => c.key === 'traffic'), config.show_tf)
-    assert.equal(columns.some(c => c.key === 'billing'), config.show_expire || config.show_price)
+    assert.equal(columns.some(c => c.key === 'billing'), false)
     assert.equal(columns.some(c => c.carrierKey || c.probeKey), config.show_three_net_details)
   }
 })

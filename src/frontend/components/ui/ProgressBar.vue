@@ -20,11 +20,12 @@ const fillTone = computed(() => ({
 
 <template>
   <div
+    data-progress-track
     class="w-full overflow-hidden rounded-full bg-muted"
     :style="{ height: `${height}px` }"
   >
     <div
-      class="h-full rounded-full bg-[var(--t-line)] transition-[width] duration-200"
+      class="h-full rounded-full bg-[var(--t-line)] motion-safe:transition-[width] motion-safe:duration-200"
       :data-tone="fillTone"
       :style="{ width: `${clamped}%` }"
     />
