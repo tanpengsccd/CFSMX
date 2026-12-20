@@ -46,7 +46,8 @@ const errorTargets = {
   invalidPingNodeFormat: ['ping_nodes', 'ping'],
   invalidThemeOptionsFormat: ['theme_options', 'display'],
   tgBotTokenRequired: ['notif_channels', 'notifications'],
-  notificationWebhookUrlRequired: ['notification_webhook_url', 'notifications'],
+  notificationWebhookUrlRequired: ['notif_channels', 'notifications'],
+  notificationChannelRequired: ['notif_channels', 'notifications'],
   turnstileSiteKeyRequired: ['turnstile_site_key', 'cloudflare'],
   turnstileSecretKeyRequired: ['turnstile_secret_key', 'cloudflare'],
   invalid_cf_dns_zone_id: ['cf_dns_zone_id', 'cloudflare']
@@ -56,6 +57,7 @@ const restErrors = {
   invalid_user_agent: 'invalidUserAgent',
   invalid_ping_node: 'invalidPingNodeFormat',
   tg_bot_token_required: 'tgBotTokenRequired',
+  notification_channel_required: 'notificationChannelRequired',
   webhook_url_required: 'notificationWebhookUrlRequired',
   turnstile_site_key_required: 'turnstileSiteKeyRequired',
   turnstile_secret_key_required: 'turnstileSecretKeyRequired'

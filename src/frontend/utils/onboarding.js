@@ -1,9 +1,12 @@
+import { hasEnabledNotificationChannel } from '../components/admin/dependencies.js'
 import { normalizeTimestamp } from './time.js'
 import { behind } from './fleet.js'
 
 export function setupSteps(settings, servers, copied) {
   const reported = servers.some(row => row.is_online || normalizeTimestamp(row.last_updated))
-  const notifications = settings.notification_webhook_enabled
+  const notifications = Array.isArray(settings.notification_channels)
+    ? hasEnabledNotificationChannel(settings)
+    : settings.notification_webhook_enabled
     ? settings.notification_webhook_url : settings.tg_bot_token
   return [
     !!settings.password_configured,

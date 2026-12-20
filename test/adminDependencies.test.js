@@ -1,27 +1,36 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { channelReady, requiresChatId, hasExternalResource, validThrottle } from '../src/frontend/components/admin/dependencies.js'
+import { hasEnabledNotificationChannel, checkChannelDraft, hasExternalResource, validThrottle } from '../src/frontend/components/admin/dependencies.js'
 
-test('Webhook 独占投递，缺少 URL 时不回退内置通道', () => {
-  const form = { tg_bot_token: 'demo_token_placeholder', tg_chat_id: 'demo', notification_webhook_url: '' }
-  assert.ok(channelReady(form, true))
-  assert.ok(!channelReady(form, false))
-  form.notification_webhook_enabled = true
-  assert.ok(!channelReady(form, true))
-  form.notification_webhook_url = 'https://example.com'
-  assert.ok(channelReady(form, false))
+import { NOTIFICATION_SECRET_MASK, resolveNotificationChannels } from '../src/shared/notificationChannels.js'
+import { changedSettings } from '../src/frontend/components/admin/securitySettings.js'
+
+test('并行渠道只需一个有效目标，独立校验 SMTP 端口和 Telegram 收件人', () => {
+  const telegram = { type: 'telegram', enabled: true, config: { bot_token: NOTIFICATION_SECRET_MASK, chat_id: '' } }
+  const webhook = { type: 'webhook', enabled: false, config: { url: 'https://example.com' } }
+  const form = { notification_channels: [telegram, webhook] }
+  assert.equal(hasEnabledNotificationChannel(form), false)
+  webhook.enabled = true
+  assert.equal(hasEnabledNotificationChannel(form), true)
+  webhook.config.url = 'invalid'
+  assert.equal(hasEnabledNotificationChannel(form), false)
+  telegram.config.chat_id = 'room'
+  assert.equal(hasEnabledNotificationChannel(form), true)
+  assert.equal(checkChannelDraft({ type: 'smtp', config: { host: 'smtp.example.com', port: 25 } }).valid, false)
 })
 
-test('内置渠道按后端协议判定目标 ID', () => {
-  for (const token of ['smtp://example.com', 'bark:demo', 'server:demo', 'sctp-demo', 'scx-demo',
-    ...[['open','feishu','cn'], ['oapi','dingtalk','com'], ['api','dingtalk','com'], ['api','day','app'],
-      ['qyapi','weixin','qq','com'], ['sctapi','ftqq','com']].map(parts => 'https://' + parts.join('.') + '/')]) {
-    assert.equal(requiresChatId(token), false)
-    assert.equal(channelReady({ tg_bot_token: token, tg_chat_id: '' }, true), true)
-  }
-  for (const token of ['demo_token_placeholder', 'onebot:https://example.com']) {
-    assert.equal(channelReady({ tg_bot_token: token, tg_chat_id: '' }, true), false)
-  }
+test('旧配置合成、掩码回填与局部保存不丢失草稿', () => {
+  const channels = resolveNotificationChannels({ notification_webhook_enabled: true, notification_webhook_url: NOTIFICATION_SECRET_MASK })
+  const before = { notification_channels: channels }
+  const after = structuredClone(before)
+  assert.equal(hasEnabledNotificationChannel(after), true)
+  assert.deepEqual(changedSettings(before, after), {})
+  after.notification_channels[0].config.headers = '{'
+  assert.equal(hasEnabledNotificationChannel(after), false)
+  after.notification_channels[0].enabled = false
+  const patch = changedSettings(before, after)
+  assert.equal(patch.notification_channels[0].config.url, NOTIFICATION_SECRET_MASK)
+  assert.deepEqual(changedSettings(before, { notification_channels: [] }), { notification_channels: [] })
 })
 
 test('外链提示识别背景、图标与脚本内的 HTTPS 资源', () => {

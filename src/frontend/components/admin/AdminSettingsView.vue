@@ -9,7 +9,9 @@ import {
   adminUploadImage,
   buildCloudflareTurnstileDashboardUrl
 } from '../../utils/adminApi.js'
-import { requiresChatId, channelReady, hasExternalResource } from './dependencies.js'
+import { hasEnabledNotificationChannel, checkChannelDraft, hasExternalResource } from './dependencies.js'
+import { resolveNotificationChannels } from '../../../shared/notificationChannels.js'
+import NotificationChannelsEditor from './NotificationChannelsEditor.vue'
 import DependencyChips from './DependencyChips.vue'
 import TokenWizard from './TokenWizard.vue'
 import { useCloudflarePermissions } from './useCloudflarePermissions.js'
@@ -54,15 +56,12 @@ const settingUpTurnstile = ref(false)
 const turnstileSetupStatus = ref(null) // { ok, text, needPermission }
 const turnstileDomain = ref(typeof window !== 'undefined' ? String(window.location?.hostname || '').trim() : '')
 const turnstileMode = ref('managed')
-const testingNotify = ref(false)
 const d1Loading = ref(false)
 const d1Usage = ref(null) // { today: {...}, yesterday: {...} }
 const changePassword = ref(false)
-const tgChannelEnabled = ref(false)
 
 const secretVisible = reactive({
   cfToken: false,
-  tgToken: false,
   turnstileSecret: false
 })
 
@@ -96,18 +95,11 @@ const form = reactive({
   notification_timezone: 'Asia/Shanghai',
   // Notifications
   tg_notify: '0',
-  tg_bot_token: '',
-  tg_chat_id: '',
+  notification_channels: [],
   notification_language: 'zh',
   expire_reminder: '0',
   expire_notification_time: '12',
   traffic_alert_threshold: 80,
-  notification_webhook_enabled: false,
-  notification_webhook_url: '',
-  notification_webhook_method: 'POST',
-  notification_webhook_format: 'json',
-  notification_webhook_headers: '',
-  notification_webhook_body: '',
   notification_template: '',
   // Cloudflare & Unified DDNS
   cloudflare_account_id: '',
@@ -177,23 +169,7 @@ const turnstileScopeHint = computed(() => {
   return t('cfTurnstileScopeOffSub')
 })
 
-const delivery = computed({
-  get: () => form.notification_webhook_enabled ? 'webhook' : tgChannelEnabled.value ? 'builtin' : 'off',
-  set: value => {
-    form.notification_webhook_enabled = value === 'webhook'
-    if (value !== 'webhook') tgChannelEnabled.value = value === 'builtin'
-  }
-})
-const hasConfiguredNotificationChannel = computed(() => channelReady(form, tgChannelEnabled.value))
-const webhookGate = computed(() => {
-  const ready = delivery.value === 'webhook'
-  return {
-    locked: !ready, lockReason: t('needWebhook'),
-    depChips: [{ label: t(ready ? 'customHook' : 'webhookNeeded'), ok: ready }],
-    lockActionLabel: t('goChannels'), onLockAction: () => jumpToSetting('webhook_enabled', 'notifications')
-  }
-})
-
+const hasConfiguredNotificationChannel = computed(() => hasEnabledNotificationChannel(form))
 const channelGate = computed(() => {
   const ready = hasConfiguredNotificationChannel.value
   return {
@@ -346,19 +322,11 @@ const loadSettings = async () => {
     form.notification_timezone = s.notification_timezone || 'Asia/Shanghai'
 
     form.tg_notify = String(s.tg_notify ?? '0')
-    form.tg_bot_token = s.tg_bot_token || ''
-    form.tg_chat_id = s.tg_chat_id || ''
-    tgChannelEnabled.value = Boolean(String(s.tg_bot_token || '').trim())
+    form.notification_channels = resolveNotificationChannels(s)
     form.notification_language = s.notification_language || 'zh'
     form.expire_reminder = String(s.expire_reminder ?? '0')
     form.expire_notification_time = String(s.expire_notification_time ?? '12')
     form.traffic_alert_threshold = Number(s.traffic_alert_threshold ?? 80)
-    form.notification_webhook_enabled = isTrue(s.notification_webhook_enabled)
-    form.notification_webhook_url = s.notification_webhook_url || ''
-    form.notification_webhook_method = s.notification_webhook_method || 'POST'
-    form.notification_webhook_format = s.notification_webhook_format || 'json'
-    form.notification_webhook_headers = s.notification_webhook_headers || ''
-    form.notification_webhook_body = s.notification_webhook_body || ''
     form.notification_template = s.notification_template || ''
 
     form.cloudflare_account_id = s.cloudflare_account_id || ''
@@ -477,31 +445,6 @@ const autoSetupTurnstile = async () => {
   }
 }
 
-const sendTestNotification = async () => {
-  if (testingNotify.value || !hasConfiguredNotificationChannel.value) return
-  testingNotify.value = true
-  try {
-    const res = await adminPost({
-      action: 'send_test_notification',
-      tg_bot_token: delivery.value === 'builtin' ? form.tg_bot_token : '',
-      tg_chat_id: delivery.value === 'builtin' && requiresChatId(form.tg_bot_token) ? form.tg_chat_id : '',
-      notification_timezone: form.notification_timezone,
-      notification_language: form.notification_language,
-      notification_webhook_enabled: form.notification_webhook_enabled ? 'true' : 'false',
-      notification_webhook_url: form.notification_webhook_url,
-      notification_webhook_method: form.notification_webhook_method,
-      notification_webhook_format: form.notification_webhook_format,
-      notification_webhook_headers: form.notification_webhook_headers,
-      notification_webhook_body: form.notification_webhook_body,
-      notification_template: form.notification_template
-    }, props.apiIndex)
-    if (res.error) showAdminToast(res.error, 'error')
-    else showAdminToast('Test notification sent ✓', 'success')
-  } finally {
-    testingNotify.value = false
-  }
-}
-
 const serializeSettings = () => {
   const normalizedSecurity = Object.fromEntries(
     Object.entries(security).map(([k, v]) => [k, typeof v === 'number' ? String(v) : v])
@@ -536,18 +479,11 @@ const serializeSettings = () => {
     long_history_points: String(Number(form.long_history_points) || 120),
     notification_timezone: form.notification_timezone.trim() || 'Asia/Shanghai',
     tg_notify: String(form.tg_notify || '0'),
-    tg_bot_token: tgChannelEnabled.value ? form.tg_bot_token : '',
-    tg_chat_id: tgChannelEnabled.value ? form.tg_chat_id : '',
+    notification_channels: form.notification_channels.map(ch => ({ ...ch, config: { ...ch.config } })),
     notification_language: form.notification_language,
     expire_reminder: String(form.expire_reminder || '0'),
     expire_notification_time: String(form.expire_notification_time || '12'),
     traffic_alert_threshold: String(Math.max(0, Math.min(100, Number(form.traffic_alert_threshold) || 0))),
-    notification_webhook_enabled: form.notification_webhook_enabled ? 'true' : 'false',
-    notification_webhook_url: form.notification_webhook_url,
-    notification_webhook_method: form.notification_webhook_method,
-    notification_webhook_format: form.notification_webhook_format,
-    notification_webhook_headers: form.notification_webhook_headers,
-    notification_webhook_body: form.notification_webhook_body,
     notification_template: form.notification_template,
     // Unified Cloudflare token shared seamlessly by D1 Quota + DDNS
     cloudflare_account_id: form.cloudflare_account_id.trim(),
@@ -608,9 +544,11 @@ const saveAllSettings = async () => {
   saving.value = true
   try {
     const settings = changedSettings(baseline.value, serializeSettings(), panel)
-    if (form.notification_webhook_enabled) {
-      delete settings.tg_bot_token
-      delete settings.tg_chat_id
+    const invalid = settings.notification_channels?.find(ch => ch.enabled && !checkChannelDraft(ch).valid)
+    if (invalid) {
+      jumpToSetting('notif_channels', 'notifications')
+      showAdminToast(invalid.name + ' · ' + checkChannelDraft(invalid).error, 'error')
+      return
     }
     if (settings.cf_dns_enabled === 'true' && (checking.value || !matrix.value.gates.dns.ready)) {
       jumpToSetting('cf_token_check', 'cloudflare')
@@ -619,9 +557,9 @@ const saveAllSettings = async () => {
     }
     if (settings.cloudflare_token === '' && form.cf_dns_enabled) settings.cf_dns_enabled = 'false'
     unifyCredentials(settings, { legacy: legacy.value, cleanup: cleanup.value, hasToken: hasCfToken.value })
-    if (['tg_bot_token', 'tg_chat_id', 'notification_webhook_enabled', 'notification_webhook_url'].some(key => key in settings) &&
-        !hasConfiguredNotificationChannel.value && (delivery.value !== 'off' || Number(form.tg_notify) > 0 ||
-          form.expire_reminder !== '0' || form.resource_alert_rules.length)) {
+    if (['notification_channels', 'tg_notify', 'expire_reminder', 'resource_alert_rules'].some(key => key in settings) &&
+        !hasConfiguredNotificationChannel.value && (Number(form.tg_notify) > 0 ||
+          Number(form.expire_reminder) > 0 || form.resource_alert_rules.length)) {
       jumpToSetting('notif_channels', 'notifications')
       showAdminToast(t('notifLockNeedChannel'), 'error')
       return
@@ -899,63 +837,8 @@ onMounted(() => {
           </div>
           <CollapsibleSection id="notif_channels" default-open icon="tabler:bell" :title="t('notifStep1Title')" :subtitle="t('channelSub')"
             :tone="hasConfiguredNotificationChannel ? 'on' : 'warning'" :badge="t(hasConfiguredNotificationChannel ? 'notifChannelReady' : 'notifChannelMissing')">
-              <SegmentedControl v-model="delivery" data-setting-id="webhook_enabled" wrap :aria-label="t('channelSub')"
-                :options="[{ value: 'off', label: t('stateOff') }, { value: 'builtin', label: t('builtinChannel') }, { value: 'webhook', label: t('customHook') }]" />
-              <div v-if="delivery === 'builtin'">
-                <p class="hint">{{ t('builtinTypes') }}</p>
-                <div class="mt-3.5 grid grid-cols-1 gap-3 border-t border-border/60 pt-3.5 sm:grid-cols-2">
-                  <div>
-                    <label class="mb-1.5 block font-medium text-foreground">{{ t('builtinTarget') }} <FieldHelpTip :text="t('helpTg')" /></label>
-                    <div class="relative">
-                      <input v-model.trim="form.tg_bot_token" :type="secretVisible.tgToken ? 'text' : 'password'" autocomplete="off" placeholder="demo_token_placeholder" class="h-9 w-full rounded-lg border border-input bg-background pl-3 pr-12 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
-                      <button type="button" :aria-label="t('showSecret')" class="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground" @click="secretVisible.tgToken = !secretVisible.tgToken">
-                        <Icon :icon="secretVisible.tgToken ? 'tabler:eye-off' : 'tabler:eye'" width="15" height="15" />
-                      </button>
-                    </div>
-                  </div>
-                  <div v-if="requiresChatId(form.tg_bot_token)">
-                    <label class="mb-1.5 block font-medium text-foreground">{{ form.tg_bot_token.startsWith('onebot:') ? 'OneBot ID' : t('settingsTgChatId') }}</label>
-                    <input v-model.trim="form.tg_chat_id" type="text" placeholder="Chat ID" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
-                  </div>
-                </div>
-              </div>
-              <div v-else-if="delivery === 'webhook'">
-                <p class="notice">{{ t('hookPriority') }}</p>
-                <div class="mt-3.5 space-y-3 border-t border-border/60 pt-3.5">
-                  <div>
-                    <label class="mb-1 block font-medium text-foreground">{{ t('settingsWebhookUrl') }}</label>
-                    <input data-setting-id="notification_webhook_url" v-model.trim="form.notification_webhook_url" type="url" placeholder="https://..." class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
-                  </div>
-                </div>
-              </div>
-              <p v-else-if="form.tg_bot_token || baseline.notification_webhook_enabled === 'true'" class="notice">{{ t('disableChannel') }}</p>
-          </CollapsibleSection>
-          <CollapsibleSection id="webhook_template" v-bind="webhookGate" icon="tabler:code" :title="t('webhookTemplate')" :subtitle="t('helpWebhook')"
-            :badge="form.notification_webhook_enabled ? form.notification_webhook_method + ' · ' + form.notification_webhook_format : t('stateOff')">
-            <LockedControlGuard :locked="!form.notification_webhook_enabled" :reason="t('needWebhook')" :action-label="t('goChannels')" :action="() => jumpToSetting('webhook_enabled')">
-              <div class="space-y-4">
-                  <div class="flex flex-wrap items-center gap-5">
-                    <div class="flex items-center gap-2">
-                      <span class="font-medium text-foreground">{{ t('settingsWebhookMethod') }}</span>
-                      <SegmentedControl
-                        v-model="form.notification_webhook_method"
-                        size="sm"
-                        :options="[{ value: 'POST', label: 'POST' }, { value: 'GET', label: 'GET' }]"
-                      />
-                    </div>
-                    <div class="flex items-center gap-2">
-                      <span class="font-medium text-foreground">{{ t('settingsWebhookFormat') }}</span>
-                      <SegmentedControl
-                        v-model="form.notification_webhook_format"
-                        size="sm"
-                        :options="[{ value: 'json', label: 'JSON' }, { value: 'form', label: 'Form' }, { value: 'text', label: 'Text' }]"
-                      />
-                    </div>
-                  </div>
-                  <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsWebhookHeaders') }} <FieldHelpTip :text="t('helpWebhook')" /></label><textarea v-model="form.notification_webhook_headers" rows="2" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
-                  <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsWebhookBody') }} <FieldHelpTip :text="t('helpWebhook')" /></label><textarea v-model="form.notification_webhook_body" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
-              </div>
-            </LockedControlGuard>
+            <NotificationChannelsEditor v-model="form.notification_channels" :api-index="apiIndex"
+              :context="{ notification_language: form.notification_language, notification_timezone: form.notification_timezone, notification_template: form.notification_template }" />
           </CollapsibleSection>
           <CollapsibleSection id="alert_policy" v-bind="channelGate" icon="tabler:bell-ringing" :title="t('notifStep2Title')" :subtitle="t('alertSub')"
             :badge="hasConfiguredNotificationChannel ? form.traffic_alert_threshold + '%' : t('notifChannelMissing')" :tone="hasConfiguredNotificationChannel ? 'neutral' : 'warning'">
@@ -1040,17 +923,6 @@ onMounted(() => {
                       <textarea v-model="form.notification_template" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" />
                     </div>
 
-                    <div class="flex justify-end">
-                      <button
-                        type="button"
-                        :disabled="testingNotify || !hasConfiguredNotificationChannel"
-                        class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                        @click="sendTestNotification"
-                      >
-                        <Icon icon="tabler:send" width="14" height="14" />
-                        <span>{{ testingNotify ? '...' : t('settingsTestNotifyBtn') }}</span>
-                      </button>
-                    </div>
                   </div>
                 </div>
               </LockedControlGuard>

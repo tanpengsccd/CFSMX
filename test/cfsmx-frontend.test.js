@@ -158,21 +158,15 @@ test('批量限速标注中英必填，单机 DDNS 依赖紧邻下方折叠头',
   assert.match(edit, /v-model="form.name"[\s\S]*?<DdnsDependencies[^>]*>\s*<div[^>]*>\s*<button[^>]*@click="ddnsOpen = !ddnsOpen"/)
 })
 
-test('Webhook 模板使用折叠门禁和依赖徽标，仅自定义 Webhook 就绪后开放', () => {
+test('Webhook 模板仅在各自的渠道卡片中编辑', () => {
   const settings = component('AdminSettingsView')
-  assert.match(settings, /<CollapsibleSection id="webhook_template" v-bind="webhookGate"/)
-  const source = settings.match(/const webhookGate = computed\(\(\) => \{([\s\S]*?)\n\}\)/)[1]
-  const delivery = ref('builtin')
-  const jumps = []
-  const evaluate = new Function('delivery', 't', 'jumpToSetting', source)
-  const gate = () => evaluate(delivery, key => zh[key], (...args) => jumps.push(args))
-  assert.equal(gate().locked, true)
-  assert.deepEqual(gate().depChips, [{ label: '需先选择自定义 Webhook', ok: false }])
-  gate().onLockAction()
-  assert.deepEqual(jumps, [['webhook_enabled', 'notifications']])
-  delivery.value = 'webhook'
-  assert.equal(gate().locked, false)
-  assert.equal(gate().depChips[0].ok, true)
+  assert.doesNotMatch(settings, /webhook_template|notification_webhook_|tg_bot_token/)
+  assert.match(settings, /NotificationChannelsEditor v-model="form.notification_channels"/)
+  const editor = component('NotificationChannelsEditor')
+  assert.match(editor, /channel: single/)
+  assert.match(editor, /notification_channels: targets/)
+  assert.match(editor, /results\?\.find/)
+  assert.match(component('NotificationChannelFields'), /settingsWebhookHeaders.*settingsWebhookBody/)
 })
 
 test('备份导入按风险确认，取消、切站和未知格式均不写入', async t => {

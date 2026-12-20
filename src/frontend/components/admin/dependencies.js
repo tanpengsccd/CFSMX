@@ -1,25 +1,19 @@
-// 与后端通知分发顺序一致。OneBot 同样需要目标 ID。
-export function requiresChatId(value) {
-  const token = String(value || '').trim()
-  if (/^smtp:/i.test(token)) return false
-  if (token.startsWith('onebot:')) return true
-  if (/^(?:bark:|server:|scx-|sctp|SCT[^\s/:]+$)/.test(token)) return false
-  if (/open\.feishu\.cn|o?api\.dingtalk\.com|https:\/\/(?:api\.day\.app\/|qyapi\.weixin\.qq\.com)|\/message\?token=/.test(token)) return false
-  if (/^https?:\/\//i.test(token)) {
-    try {
-      const { hostname, pathname } = new URL(token)
-      if (/^sctapi\.ftqq\.com$|(?:^|\.)(?:push|max)\.ft07\.com$/.test(hostname)) return false
-      if (/^wxpusher\.zjiecode\.com$/.test(hostname) && /^\/api\/send\/message\/SPT_/.test(pathname)) return false
-    } catch {
-      return true
-    }
+import { NOTIFICATION_SECRET_MASK, validateNotificationChannel } from '../../../shared/notificationChannels.js'
+
+// 仅做草稿预检。掩码代表服务端保存的目标，实际发送和保存仍由后端按 ID 回填并复验。
+export function checkChannelDraft(channel) {
+  const { type, config } = channel
+  if (['feishu', 'dingtalk', 'wecom'].includes(type) && config?.webhook_url === NOTIFICATION_SECRET_MASK ||
+      type === 'serverchan' && config?.send_key === NOTIFICATION_SECRET_MASK ||
+      type === 'wxpusher' && config?.spt === NOTIFICATION_SECRET_MASK) return { valid: true }
+  if (['webhook', 'bark'].includes(type) && config?.url === NOTIFICATION_SECRET_MASK) {
+    return validateNotificationChannel({ type, config: { ...config, url: 'https://example.com/saved' } })
   }
-  return true
+  return validateNotificationChannel(channel)
 }
 
-export function channelReady(form, builtinEnabled) {
-  if (form.notification_webhook_enabled) return Boolean(form.notification_webhook_url.trim())
-  return Boolean(builtinEnabled && form.tg_bot_token.trim() && (!requiresChatId(form.tg_bot_token) || form.tg_chat_id.trim()))
+export function hasEnabledNotificationChannel(form) {
+  return form.notification_channels?.some(ch => ch.enabled && checkChannelDraft(ch).valid) ?? false
 }
 
 export function hasExternalResource(form) {

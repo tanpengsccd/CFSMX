@@ -4,7 +4,7 @@ import { behind, matchesServer, serverKey } from '../src/frontend/utils/fleet.js
 import { readFileSync } from 'node:fs'
 import { usageRows, usageBreakdown } from '../src/frontend/utils/usage.js'
 import { appendLiveLatencyPoint, mergeServerSample } from '../src/frontend/utils/sampleMerge.js'
-import { channelReady } from '../src/frontend/components/admin/dependencies.js'
+import { hasEnabledNotificationChannel } from '../src/frontend/components/admin/dependencies.js'
 
 const read = path => readFileSync(new URL('../src/frontend/' + path, import.meta.url), 'utf8')
 
@@ -60,10 +60,11 @@ test('切换站点、进入防护或离开详情时取消旧样本刷新', () =>
 })
 
 test('通知状态只返回布尔值，折叠头不泄露凭据或目标', () => {
-  const form = { tg_bot_token: 'demo_token_placeholder', tg_chat_id: 'room-42' }
-  assert.equal(channelReady(form, true), true)
-  assert.equal(channelReady({ ...form, tg_chat_id: '' }, true), false)
+  const ch = { type: 'telegram', enabled: true, config: { bot_token: 'demo_token_placeholder', chat_id: 'room' } }
+  assert.equal(hasEnabledNotificationChannel({ notification_channels: [ch] }), true)
+  ch.config.chat_id = ''
+  assert.equal(hasEnabledNotificationChannel({ notification_channels: [ch] }), false)
   const view = read('components/admin/AdminSettingsView.vue')
-  assert.match(view, /form.tg_bot_token" :type="secretVisible.tgToken \? 'text' : 'password'"/)
+  assert.match(read('components/admin/NotificationChannelFields.vue'), /secret\(key\) && !visible\[key\] \? 'password'/)
   assert.doesNotMatch(view, /:badge="[^"]*form\.(tg_bot_token|tg_chat_id|notification_webhook_url)/)
 })

@@ -152,7 +152,7 @@ test('保存校验失败时两种接口能定位到同一配置区', () => {
     ['invalidUserAgent', 'invalid_user_agent', ['ua', 'security']],
     ['invalidPingNodeFormat', 'invalid_ping_node', ['ping_nodes', 'ping']],
     ['turnstileSecretKeyRequired', 'turnstile_secret_key_required', ['turnstile_secret_key', 'cloudflare']],
-    ['notificationWebhookUrlRequired', 'webhook_url_required', ['notification_webhook_url', 'notifications']]
+    ['notificationWebhookUrlRequired', 'webhook_url_required', ['notif_channels', 'notifications']]
   ]) {
     assert.deepEqual(settingErrorTarget({ code: 400, error }), target)
     assert.deepEqual(settingErrorTarget({ code }), target)
@@ -204,12 +204,12 @@ test('锁门压过默认展开和受控展开，补权按钮不嵌套，原因�
 
 test('通知与资源告警共用折叠门禁，浏览器超时独立于 WSS 时段', () => {
   const source = component('AdminSettingsView')
-  assert.match(source, /<SegmentedControl v-model="delivery"/)
+  assert.match(source, /<NotificationChannelsEditor v-model="form.notification_channels"/)
   assert.match(source, /id="alert_policy" v-bind="channelGate"/)
   assert.match(source, /<ResourceAlertRules[^>]+:gate="channelGate"/)
   assert.match(source, /:locked="!form.wss_report_enabled".*form.wss_report_hours.*<\/LockedControlGuard>.*frontend_ws_timeout_minutes/s)
   assert.doesNotMatch(source, /:disabled="!form.wss_report_enabled"/)
-  for (const condition of ['!hasCfToken', '!hasTurnstileKeys', '!form.notification_webhook_enabled',
+  for (const condition of ['!hasCfToken', '!hasTurnstileKeys',
     '!hasConfiguredNotificationChannel', 'hasConfiguredNotificationChannel && !expireReminderEnabled']) {
     assert.ok(source.includes(':locked="' + condition + '"'), condition)
   }
@@ -237,4 +237,18 @@ test('主题地址不合法时保留草稿，重置只能显式触发，清空�
   assert.doesNotMatch(db, /window.confirm/)
   assert.match(db, /<DangerConfirmModal/)
   assert.match(db, /await confirmDialog.value.confirm\(.*'CLEAR'\)/)
+})
+
+test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列', async () => {
+  const { NOTIFICATION_CHANNEL_TYPES, normalizeNotificationChannel } = await import('../src/shared/notificationChannels.js')
+  const modelValue = NOTIFICATION_CHANNEL_TYPES.map((type, i) => normalizeNotificationChannel({ type, enabled: false }, i))
+  const html = await render('NotificationChannelsEditor', { modelValue })
+  assert.equal(html.match(/<article/g).length, 11)
+  assert.equal(html.match(/class="cf-collapse-grid"/g).length, 12)
+  assert.doesNotMatch(html, /demo_token_placeholder|Webhook URL 或 SMTP/)
+  for (const ch of modelValue) {
+    for (const prefix of ['channel_', 'guide_', 'summary_']) assert.ok(en[prefix + ch.type] && zh[prefix + ch.type])
+    for (const key in ch.config) assert.ok(html.includes(ch.id + '-' + key + '-label'))
+  }
+  assert.doesNotMatch(component('NotificationChannelFields'), /grid-cols-[2-9]/)
 })
