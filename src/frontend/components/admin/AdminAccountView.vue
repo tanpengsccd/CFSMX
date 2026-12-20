@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { canUsePasskeys } from '../../utils/passkeyLogin.js'
 import { getApiBaseByIndex } from '../../utils/config.js'
 import { currentLang, en, t, zh } from './i18n.js'
 import PasskeyManager from './PasskeyManager.vue'
@@ -20,8 +21,7 @@ const strength = computed(() => {
   const groups = [/[A-Z]/, /[a-z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter(re => re.test(value)).length
   return t(value.length < 10 || groups < 2 ? 'passwordWeak' : value.length >= 14 && groups >= 3 ? 'passwordStrong' : 'passwordFair')
 })
-const passkeySupported = computed(() => typeof window !== 'undefined' && !!window.PublicKeyCredential &&
-  getApiBaseByIndex(props.apiIndex) === window.location.origin)
+const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.apiIndex)))
 </script>
 
 <template>

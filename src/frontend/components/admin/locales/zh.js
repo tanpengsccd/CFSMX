@@ -156,7 +156,7 @@ export default {
   helpJWT: '更换签名密钥会使现有会话失效。请先确认能用密码重新登录，并安全保存新密钥。',
   privateRisk: '切换私有模式将关闭公开访问。请先验证管理员登录方式，避免失去访问权限。',
   passkeyReady: '此浏览器支持 Passkey',
-  passkeyUnsupported: '请在支持 Passkey 的浏览器中通过 HTTPS 打开',
+  passkeyUnsupported: '请在支持 Passkey 的浏览器中，通过 HTTPS 打开接口所在的同源站点（本地可用 HTTP localhost）',
   removeKey: '删除 Passkey',
   removeKeyImpact: '删除后此设备无法再用该密钥登录。请确认已有其他登录方式。',
   lastKeyLock: '请先设置密码或添加另一枚 Passkey',

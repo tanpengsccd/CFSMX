@@ -156,7 +156,7 @@ export default {
   helpJWT: 'Rotating the signing secret invalidates existing sessions. Verify password access first and store the new secret securely.',
   privateRisk: 'Private mode closes public access. Verify an administrator sign-in method first to avoid lockout.',
   passkeyReady: 'This browser supports Passkeys',
-  passkeyUnsupported: 'Open over HTTPS in a browser with Passkey support',
+  passkeyUnsupported: 'Open the API’s own site over HTTPS in a browser with Passkey support. HTTP is allowed on localhost.',
   removeKey: 'Delete Passkey',
   removeKeyImpact: 'This key will stop working on the device. Confirm that you have another sign-in method.',
   lastKeyLock: 'Set a password or add another Passkey first',

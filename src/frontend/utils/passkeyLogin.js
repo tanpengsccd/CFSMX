@@ -1,3 +1,10 @@
+// 对齐后端 passkeyOrigin。部分浏览器也会在 HTTP 回环 IP 上暴露 WebAuthn。
+export function canUsePasskeys(apiBase, win = globalThis.window) {
+  if (!win?.PublicKeyCredential || !apiBase || win.location?.origin !== apiBase) return false
+  const { protocol, hostname } = win.location
+  return protocol === 'https:' || (protocol === 'http:' && hostname === 'localhost')
+}
+
 // Keep one short-lived challenge in memory. Never persist or poll for challenges;
 // the server remains responsible for expiration and atomic single-use checks.
 export function createPasskeyLoginOptions(fetchOptions, now = Date.now) {

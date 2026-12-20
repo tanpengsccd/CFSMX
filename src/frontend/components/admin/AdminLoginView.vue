@@ -6,7 +6,7 @@ import { useTheme } from '../../composables/useTheme.js'
 import { adminLogin, adminPost, loginErrorKey } from '../../utils/adminApi.js'
 import { getApiBases, hasMultipleApiBases } from '../../utils/config.js'
 import { getCachedSiteConfigs } from '../../utils/api.js'
-import { canPreparePasskey, createPasskeyLoginOptions } from '../../utils/passkeyLogin.js'
+import { canPreparePasskey, canUsePasskeys, createPasskeyLoginOptions } from '../../utils/passkeyLogin.js'
 import { safeStorage } from '../../utils/safeStorage.js'
 import { startAuthentication, WebAuthnAbortService } from '@simplewebauthn/browser'
 import { STORAGE } from '../../utils/constants.js'
@@ -33,9 +33,7 @@ const loading = ref(false)
 const errorKey = ref('')
 const errorMsg = computed(() => (errorKey.value ? t(errorKey.value) : ''))
 const passkeyStatus = ref('')
-const passkeySupported = computed(() =>
-  typeof window !== 'undefined' && typeof window.PublicKeyCredential !== 'undefined' && apiBases.value[selectedApiIndex.value] === window.location.origin
-)
+const passkeySupported = computed(() => canUsePasskeys(apiBases.value[selectedApiIndex.value]))
 const requiresTurnstile = computed(() => Boolean(props.turnstileLoginEnabled && props.turnstileSiteKey))
 const turnstileToken = ref('')
 let turnstileWidgetId = null
@@ -51,7 +49,7 @@ const options = createPasskeyLoginOptions(async () => {
 })
 function prepareLogin() {
   const config = getCachedSiteConfigs()?.[selectedApiIndex.value]?.data
-  if (!loading.value && !props.turnstileLoginEnabled && canPreparePasskey(config)) {
+  if (passkeySupported.value && !loading.value && !props.turnstileLoginEnabled && canPreparePasskey(config)) {
     options.prepare().catch(() => {})
   }
 }
