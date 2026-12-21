@@ -260,14 +260,26 @@ test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列'
   assert.match(component('NotificationChannelFields'), /channel\.type === 'webhook' && key === 'body'/)
 })
 
-test('内嵌向导只有一个外链，缺权自动选择对应三栏清单并支持减弱动效', async () => {
+test('内嵌向导仅保留用户级外链，三栏清单对 Turnstile 与 Edge WAF 标出核对提示并支持减弱动效', async () => {
   const html = await render('TokenWizard', { target: 'turnstile', report: { missingKeys: ['dns:edit'] } })
   assert.equal(html.match(/<a /g).length, 1)
+  assert.match(html, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=.*&amp;accountId=%2A&amp;zoneId=all&amp;name=CFSMX"/)
+  assert.doesNotMatch(html, /role="radiogroup"/)
+  assert.doesNotMatch(html, /to=\/:account\/api-tokens/)
   assert.equal(html.match(/<td /g).length, 9)
-  assert.match(html, /Account<\/td>.*Turnstile<\/td>.*Edit<\/td>/s)
-  assert.match(html, /role="radiogroup"/)
+  assert.match(html, /Account<\/td>.*Turnstile.*Turnstile Sites.*<\/td>.*Edit.*data-manual-verify-badge/s)
+  assert.equal((html.match(/data-manual-verify-badge/g) || []).length, 1)
+  assert.match(html, /data-manual-verify-tip/)
   assert.match(html, /aria-expanded="true"/)
   assert.match(html, /cf-collapse-grid.*cf-collapse-inner/s)
+  assert.equal(settingsZh.manualVerifyBadge, '请在 CF 页面核对/补勾')
+
+  // Default all-6-features render marks exactly Turnstile & Edge WAF for manual verification
+  const fullHtml = await render('TokenWizard', { target: '' })
+  assert.equal(fullHtml.match(/<td /g).length, 18)
+  assert.equal((fullHtml.match(/data-manual-verify-badge/g) || []).length, 2)
+  assert.match(fullHtml, /Zone WAF<\/span>.*<\/td>.*Edit.*data-manual-verify-badge/s)
+
   const css = read('styles/main.css')
   assert.match(css, /grid-template-rows 240ms cubic-bezier\(0.23, 1, 0.32, 1\)/)
   assert.match(css, /prefers-reduced-motion: reduce[^}]*cf-chevron[^}]*transition: none/)

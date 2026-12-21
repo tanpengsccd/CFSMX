@@ -189,16 +189,14 @@ export const ddnsFlagsToRecordTypes = ({ a = true, aaaa = true } = {}) => {
 }
 
 const dashboard = 'https://dash.cloudflare.com'
-export const buildCloudflareTokenTemplateUrl = ({ tokenType = 'account', name = 'CFSMX', features, permissions } = {}) => {
+export const buildCloudflareTokenTemplateUrl = ({ name = 'CFSMX', features, permissions } = {}) => {
   const groups = templateKeys({ features, permissions }).map(value => {
     const [key, type] = value.split(':')
     return { key, type }
   })
   const query = 'permissionGroupKeys=' + encodeURIComponent(JSON.stringify(groups))
   const label = '&name=' + encodeURIComponent(name || 'CFSMX')
-  return tokenType === 'user'
-    ? `${dashboard}/profile/api-tokens?${query}&accountId=%2A&zoneId=all${label}`
-    : `${dashboard}/?to=/:account/api-tokens&${query}${label}`
+  return `${dashboard}/profile/api-tokens?${query}&accountId=%2A&zoneId=all${label}`
 }
 
 export const buildCloudflareTurnstileDashboardUrl = (accountId = '') => {

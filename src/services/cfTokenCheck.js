@@ -4,7 +4,7 @@
 //   1. zones          - GET  /zones/{zoneId} or GET /zones?status=active&per_page=50
 //   2. analytics      - GraphQL read-only query (d1AnalyticsAdaptiveGroups limit 1, 1 day)
 //   3. dns            - GET  /zones/{targetZoneId}/dns_records?per_page=1
-//   4. turnstile      - GET  /accounts/{accountId}/challenges/widgets?per_page=1
+//   4. turnstile      - GET  /accounts/{accountId}/challenges/widgets?per_page=5
 //   5. waf            - GET  /zones/{targetZoneId}/rulesets/phases/{custom,ratelimit}/entrypoint
 //   6. workers_routes - GET  /zones/{targetZoneId}/workers/routes
 
@@ -31,10 +31,25 @@ export const CF_TOKEN_REQUIRED_KEYS = Object.freeze({
   zones: 'zone:read',
   analytics: 'account_analytics:read',
   dns: 'dns:edit',
-  turnstile: 'challenge_widgets:edit',
+  turnstile: 'turnstile:edit',
   waf: 'zone_waf:edit',
   workers_routes: 'workers_routes:edit'
 });
+
+export function detectCloudflareTokenKind(token) {
+  const value = String(token || '').trim();
+  if (!value) return 'unknown';
+  if (value.startsWith('cfat_')) return 'account';
+  if (value.startsWith('cfut_')) return 'user';
+  return 'unknown';
+}
+
+function formatCfErrorDetail(cfErrors = []) {
+  return (Array.isArray(cfErrors) ? cfErrors : [])
+    .map(err => [err?.code ? `[${err.code}]` : '', String(err?.message || '').trim()].filter(Boolean).join(' '))
+    .filter(Boolean)
+    .join('; ');
+}
 
 const hasOwn = (obj, key) => Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
 
@@ -419,18 +434,20 @@ async function probeAnalytics(token, accountId, accountIdValid, { fetchImpl = fe
   };
 }
 
-async function probeTurnstile(token, accountId, accountIdValid, opts) {
+async function probeTurnstile(token, accountId, accountIdValid, tokenKind, opts) {
   if (!accountIdValid) {
     return {
       status: 'missing_account_id',
       ok: false,
       requiredKey: CF_TOKEN_REQUIRED_KEYS.turnstile,
+      ...(tokenKind === 'account' ? { unsupportedByAccountToken: true } : {}),
       message: accountId ? 'Cloudflare Account ID 须为 32 位十六进制字符' : '未配置 Cloudflare Account ID'
     };
   }
 
+  // Cloudflare OpenAPI requires per_page >= 5 for /accounts/{account_id}/challenges/widgets
   const res = await cfGetJson(
-    `/accounts/${encodeURIComponent(accountId)}/challenges/widgets?per_page=1`,
+    `/accounts/${encodeURIComponent(accountId)}/challenges/widgets?per_page=5`,
     token,
     opts
   );
@@ -450,19 +467,37 @@ async function probeTurnstile(token, accountId, accountIdValid, opts) {
       message: ''
     };
   }
+  const detail = formatCfErrorDetail(res.cfErrors);
+  const accountTokenRejected = tokenKind === 'account' && (
+    isPermissionDenied(res.status, res.cfErrors) ||
+    (res.status === 400 && /account|token|permission|not supported|unauthorized|forbidden/i.test(detail))
+  );
+  if (accountTokenRejected) {
+    return {
+      status: 'denied',
+      ok: false,
+      requiredKey: CF_TOKEN_REQUIRED_KEYS.turnstile,
+      unsupportedByAccountToken: true,
+      message: '检测到账号级 Token（cfat_），Cloudflare 官方暂不支持账号级 Token 管理 Turnstile，请改用用户级 Token（My Profile → API Tokens）'
+    };
+  }
   if (isPermissionDenied(res.status, res.cfErrors)) {
     return {
       status: 'denied',
       ok: false,
       requiredKey: CF_TOKEN_REQUIRED_KEYS.turnstile,
-      message: '缺少 Account Turnstile 权限（challenge_widgets:edit）'
+      message: '缺少 Account Turnstile 权限（Account → Turnstile → Edit）'
     };
   }
   return {
     status: 'error',
     ok: false,
     requiredKey: CF_TOKEN_REQUIRED_KEYS.turnstile,
-    message: `Cloudflare Turnstile 检测失败（HTTP ${res.status}）`
+    httpStatus: res.status,
+    ...(tokenKind === 'account' ? { unsupportedByAccountToken: true } : {}),
+    message: detail
+      ? `Cloudflare Turnstile 检测失败（HTTP ${res.status}：${detail}）`
+      : `Cloudflare Turnstile 检测失败（HTTP ${res.status}）`
   };
 }
 
@@ -697,6 +732,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
       success: true,
       checkedAt,
       tokenConfigured: false,
+      tokenKind: 'unknown',
       accountIdConfigured: accountIdValid,
       targetZone: null,
       zones: [],
@@ -712,6 +748,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     };
   }
 
+  const detectedTokenKind = detectCloudflareTokenKind(token);
   const candidateHosts = collectCandidateHosts(panelHostsRaw, panelHost);
   const reqOpts = { fetchImpl, timeoutMs };
 
@@ -719,7 +756,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
   const [zoneProbe, analyticsCap, turnstileCap] = await Promise.all([
     probeZones(token, explicitZoneId, candidateHosts, reqOpts),
     probeAnalytics(token, accountId, accountIdValid, { fetchImpl, timeoutMs, now: checkedAt }),
-    probeTurnstile(token, accountId, accountIdValid, reqOpts)
+    probeTurnstile(token, accountId, accountIdValid, detectedTokenKind, reqOpts)
   ]);
 
   const targetZoneId = zoneProbe.targetZone?.id || '';
@@ -740,6 +777,11 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     workers_routes: workersRoutesCap
   };
 
+  const anyCapabilityOk = CF_TOKEN_CAPABILITY_ORDER.some(name => capabilities[name]?.ok === true);
+  const tokenKind = detectedTokenKind !== 'unknown'
+    ? detectedTokenKind
+    : (anyCapabilityOk ? 'user' : 'unknown');
+
   const missingKeys = CF_TOKEN_CAPABILITY_ORDER
     .filter(name => capabilities[name]?.status === 'denied')
     .map(name => capabilities[name].requiredKey);
@@ -748,6 +790,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     success: true,
     checkedAt,
     tokenConfigured: true,
+    tokenKind,
     accountIdConfigured: accountIdValid,
     targetZone: zoneProbe.targetZone,
     zones: zoneProbe.zones,

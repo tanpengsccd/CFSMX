@@ -12,18 +12,23 @@ const report = (denied = []) => ({
 })
 const gates = (data, overrides = {}) => permissionMatrix(data, { ...options, ...overrides }, key => key).gates
 
-test('按功能创建模板固定 Zone Read，叠加权限去重并限制账号范围', () => {
+test('按功能创建用户级模板固定 Zone Read，叠加权限去重并限定用户级入口', () => {
   const template = params => {
-    const url = new URL(buildCloudflareTokenTemplateUrl({ ...params, tokenType: 'user' }))
+    const url = new URL(buildCloudflareTokenTemplateUrl(params))
+    assert.equal(url.origin, 'https://dash.cloudflare.com')
+    assert.equal(url.pathname, '/profile/api-tokens')
     assert.equal(url.searchParams.get('zoneId'), 'all')
     assert.equal(url.searchParams.get('accountId'), '*')
+    assert.equal(url.searchParams.get('name'), 'CFSMX')
     return JSON.parse(url.searchParams.get('permissionGroupKeys')).map(({ key, type }) => key + ':' + type)
   }
+  assert.deepEqual(template(), Object.values(permissions))
   assert.deepEqual(template({}), Object.values(permissions))
   assert.deepEqual(template({ features: [], accountId: 'bad' }), ['zone:read'])
   assert.deepEqual(template({ features: ['workers_routes', 'dns'], permissions: ['dns:edit'], accountId: options.accountId }),
     ['zone:read', 'dns:edit', 'workers_routes:edit'])
   assert.deepEqual(template({ permissions: [{ key: 'zone_waf', type: 'edit' }] }), ['zone:read', 'zone_waf:edit'])
+  assert.deepEqual(template({ permissions: ['challenge_widgets:edit'] }), ['zone:read', 'turnstile:edit'])
 })
 
 test('每项权限单独控制折叠头，未检测默认锁门，已有密钥仅允许手动配置', () => {
@@ -57,6 +62,38 @@ test('缺权补齐预选目标功能、所有已通和缺失能力，阻断、�
   data.capabilities.dns.status = 'blocked_by_zone'
   assert.equal(gates(data).dns.action, 'zone')
   assert.equal(gates(data).analytics.action, 'check')
+})
+
+test('被动诊断 cfat_ 账号级 Token 不支持 Turnstile 并透出 HTTP 400 细节引导补权', () => {
+  const accountReport = {
+    ...report(['turnstile']),
+    tokenKind: 'account'
+  }
+  accountReport.capabilities.turnstile.unsupportedByAccountToken = true
+  const { gates: accountGates, matrix } = permissionMatrix(accountReport, options, key => key)
+  const turnstileChip = matrix.find(item => item.label.startsWith('cap_turnstile'))
+  assert.equal(turnstileChip.ok, false)
+  assert.equal(turnstileChip.tone, 'error')
+  assert.equal(turnstileChip.label, 'cap_turnstile · status_account_token_unsupported')
+  assert.equal(accountGates.turnstile.locked, true)
+  assert.equal(accountGates.turnstile.action, 'upgrade')
+  assert.equal(accountGates.turnstile.actionLabelKey, 'resolve_switch_user_token')
+  assert.equal(accountGates.turnstile.lockReason, 'turnstileAccountTokenUnsupported')
+
+  // HTTP 400 non-permission Turnstile error is surfaced clearly and triggers upgrade guidance
+  const badReqReport = report()
+  badReqReport.capabilities.turnstile = {
+    status: 'error',
+    ok: false,
+    httpStatus: 400,
+    requiredKey: 'turnstile:edit',
+    message: 'Cloudflare Turnstile 检测失败（HTTP 400：Invalid pagination）'
+  }
+  const { gates: badReqGates, matrix: badReqMatrix } = permissionMatrix(badReqReport, options, key => key)
+  assert.match(badReqMatrix.find(item => item.label.startsWith('cap_turnstile')).label, /HTTP 400/)
+  assert.equal(badReqGates.turnstile.action, 'upgrade')
+  assert.match(badReqGates.turnstile.lockReason, /HTTP 400.*Invalid pagination/)
+  assert.ok(upgradeFeatures(badReqReport).includes('turnstile'))
 })
 
 test('主凭据保存或明确清理时才对齐旧配置，局部保存不泄漏掩码', () => {
@@ -111,4 +148,19 @@ test('体检使用草稿和面板域名，省略掩码，配置变更后丢弃�
     assert.equal(cf.gate('waf').locked, true)
     await cf.checkToken()
   }
+
+  // Passive diagnosis: when backend detects cfat_ account token, step 2 Turnstile gate prompts switching to User Token
+  form.cloudflare_account_id = options.accountId
+  const accountReport = {
+    ...report(['turnstile']),
+    tokenKind: 'account'
+  }
+  accountReport.capabilities.turnstile.unsupportedByAccountToken = true
+  cf.report.value = accountReport
+  const tsGate = cf.gate('turnstile')
+  assert.equal(tsGate.locked, true)
+  assert.match(tsGate.lockReason, /账号级 Token 不支持 Turnstile|Account Token does not support Turnstile/)
+  assert.match(tsGate.lockActionLabel, /用户级 Token|User Token/)
+  await tsGate.onLockAction()
+  assert.equal(cf.wizard.value, 'turnstile')
 })

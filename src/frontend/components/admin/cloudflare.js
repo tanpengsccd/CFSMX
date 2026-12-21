@@ -16,12 +16,20 @@ export const consoleGroups = {
   workers_routes: ['Zone', 'Workers Routes', 'Edit']
 }
 export const features = Object.keys(permissions)
+export const USER_TOKEN_MANUAL_VERIFY_FEATURES = Object.freeze(['turnstile', 'waf'])
 export const requirements = {
   analytics: ['account', 'analytics'],
   dns: ['zones', 'dns'],
   turnstile: ['account', 'turnstile'],
   waf: ['zones', 'waf'],
   workers_routes: ['dns', 'workers_routes', 'host']
+}
+
+export function isAccountTokenTurnstileUnsupported(report) {
+  if (!report || report.success === false || report.tokenConfigured === false) return false
+  const cap = report.capabilities?.turnstile
+  if (cap?.status === 'ok') return false
+  return Boolean(cap?.unsupportedByAccountToken || report.tokenKind === 'account')
 }
 
 export function templateKeys({ features: selected, permissions: extra } = {}) {
@@ -31,14 +39,28 @@ export function templateKeys({ features: selected, permissions: extra } = {}) {
     if (key === 'workers_routes') wanted.add(permissions.dns)
     wanted.add(permissions[key])
   }
-  for (const item of extra || []) wanted.add(typeof item === 'string' ? item : item.key + ':' + item.type)
+  for (const item of extra || []) {
+    const raw = typeof item === 'string' ? item : item.key + ':' + item.type
+    wanted.add(raw === 'challenge_widgets:edit' ? permissions.turnstile : raw)
+  }
   return Object.values(permissions).filter(key => wanted.has(key))
 }
 
 export function upgradeFeatures(report, target) {
   const requested = requirements[target] || []
-  return features.filter(key => key === 'zones' || requested.includes(key) ||
-    report?.capabilities?.[key]?.status === 'ok' || report?.missingKeys?.includes(permissions[key]) || report?.capabilities?.[key]?.status === 'denied')
+  const missingSet = new Set(
+    (report?.missingKeys || []).map(k => (k === 'challenge_widgets:edit' ? permissions.turnstile : k))
+  )
+  return features.filter(key => {
+    const cap = report?.capabilities?.[key]
+    return key === 'zones' ||
+      requested.includes(key) ||
+      cap?.status === 'ok' ||
+      missingSet.has(permissions[key]) ||
+      cap?.status === 'denied' ||
+      cap?.unsupportedByAccountToken === true ||
+      (key === 'turnstile' && cap?.status === 'error' && cap?.httpStatus === 400)
+  })
 }
 
 export function permissionMatrix(report, { token, accountId, host, keys, manual }, t) {
@@ -50,22 +72,51 @@ export function permissionMatrix(report, { token, accountId, host, keys, manual 
       : !account && ['analytics', 'turnstile'].includes(key) ? 'missing_account_id'
         : caps?.[key]?.status || 'unchecked'
   }
+  const accountTurnstileUnsupported = Boolean(token && isAccountTokenTurnstileUnsupported(report))
+  const turnstileHttp400 = Boolean(caps?.turnstile?.status === 'error' && caps?.turnstile?.httpStatus === 400)
   const chip = key => {
+    if (key === 'turnstile' && accountTurnstileUnsupported) {
+      return { label: t('dep_turnstile'), ok: false, tone: 'error' }
+    }
     const state = status[key]
     return {
       label: t('dep_' + key), ok: state === 'ok',
       tone: ['denied', 'invalid_zone', 'error'].includes(state) ? 'error' : 'warning'
     }
   }
-  const matrix = features.map(key => ({
-    ...chip(key), label: t('cap_' + key) + ' · ' + t('status_' + status[key])
-  }))
+  const matrix = features.map(key => {
+    if (key === 'turnstile' && accountTurnstileUnsupported) {
+      return {
+        ...chip(key),
+        label: t('cap_turnstile') + ' · ' + t('status_account_token_unsupported')
+      }
+    }
+    if (status[key] === 'error' && caps?.[key]?.message) {
+      return {
+        ...chip(key),
+        label: t('cap_' + key) + ' · ' + caps[key].message
+      }
+    }
+    return {
+      ...chip(key), label: t('cap_' + key) + ' · ' + t('status_' + status[key])
+    }
+  })
   const gates = {}
   for (const [name, deps] of Object.entries(requirements)) {
     const missing = deps.filter(key => status[key] !== 'ok')
-    const denied = missing.some(key => status[key] === 'denied' ||
+    const isTurnstileAccountBlocked = name === 'turnstile' && accountTurnstileUnsupported
+    const isTurnstileHttp400 = name === 'turnstile' && turnstileHttp400
+    const denied = isTurnstileAccountBlocked || isTurnstileHttp400 || missing.some(key => status[key] === 'denied' ||
       (status[key] === 'blocked_by_zone' && status.zones === 'denied'))
-    const reason = missing.map(key => t('dep_' + key) + ' · ' + t('status_' + status[key])).join(' / ')
+    const reason = missing.map(key => {
+      if (key === 'turnstile' && isTurnstileAccountBlocked) {
+        return t('turnstileAccountTokenUnsupported')
+      }
+      if (status[key] === 'error' && caps?.[key]?.message) {
+        return t('dep_' + key) + ' · ' + caps[key].message
+      }
+      return t('dep_' + key) + ' · ' + t('status_' + status[key])
+    }).join(' / ')
     const depChips = deps.map(chip)
     if (name === 'turnstile' && keys) depChips.push({ label: t('manualKeys'), ok: true })
     const bypass = name === 'turnstile' && (keys || manual)
@@ -73,7 +124,15 @@ export function permissionMatrix(report, { token, accountId, host, keys, manual 
     const action = denied ? 'upgrade' : !token ? 'token'
       : missing.includes('account') ? 'account' : invalidZone ? 'zone'
         : missing.length === 1 && missing[0] === 'host' ? 'host' : 'check'
-    gates[name] = { locked: !bypass && !!missing.length, lockReason: reason, depChips, action, ready: !missing.length }
+    const actionLabelKey = isTurnstileAccountBlocked ? 'resolve_switch_user_token' : ''
+    gates[name] = {
+      locked: !bypass && !!missing.length,
+      lockReason: reason,
+      depChips,
+      action,
+      ...(actionLabelKey ? { actionLabelKey } : {}),
+      ready: !missing.length
+    }
   }
   return { gates, matrix }
 }

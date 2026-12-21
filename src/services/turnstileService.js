@@ -289,12 +289,16 @@ export async function autoSetupCloudflareTurnstile({
     };
   } catch (err) {
     if (isTurnstilePermissionError(err?.status, err?.cfErrors, err?.message)) {
+      const isAccountToken = cleanToken.startsWith('cfat_');
       return {
         ok: false,
         status: 403,
         error: 'turnstilePermissionDenied',
         code: 'turnstile_permission_denied',
-        message: err?.message || 'Cloudflare API Token lacks Account Turnstile Sites: Edit permission'
+        ...(isAccountToken ? { unsupportedByAccountToken: true } : {}),
+        message: isAccountToken
+          ? '检测到账号级 Token（cfat_），Cloudflare 官方暂不支持账号级 Token 管理 Turnstile，请改用用户级 Token（My Profile → API Tokens）'
+          : (err?.message || 'Cloudflare API Token lacks Account Turnstile Sites: Edit permission')
       };
     }
     return {

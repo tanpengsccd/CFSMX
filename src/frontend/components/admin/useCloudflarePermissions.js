@@ -41,7 +41,7 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
       const res = await adminPost(payload, apiIndex, { timeoutMs: 60000 })
       if (current !== version) return
       report.value = res.data?.success ? res.data : null
-      // 后端体检沿用旧权限标识，模板和权限表统一使用控制台短键。
+      // 兼容旧版后端可能返回的 challenge_widgets:edit，统一归一化为 turnstile:edit。
       if (report.value?.missingKeys) {
         report.value.missingKeys = report.value.missingKeys.map(key => key === 'challenge_widgets:edit' ? 'turnstile:edit' : key)
       }
@@ -73,7 +73,7 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
     jumpToSetting('cf_wizard', 'cloudflare')
   }
   const gate = name => {
-    const { action, ready, ...props } = matrix.value.gates[name]
+    const { action, actionLabelKey, ready, ...props } = matrix.value.gates[name]
     const onLockAction = () => {
       if (action === 'upgrade') return openWizard(name)
       if (action === 'host') return jumpToSetting('agent_report_host', 'security')
@@ -83,7 +83,7 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
     }
     return {
       ...props, onLockAction,
-      lockActionLabel: t('resolve_' + action)
+      lockActionLabel: t(actionLabelKey || ('resolve_' + action))
     }
   }
   const guard = name => {

@@ -165,8 +165,8 @@ test('multi-FQDN DDNS helpers validate, deduplicate and convert A/AAAA checkbox 
   assert.equal(ddnsFlagsToRecordTypes({ a: false, aaaa: false }), '')
 })
 
-test('buildCloudflareTokenTemplateUrl generates official CFSM preset with six scopes', () => {
-  const genericUrl = buildCloudflareTokenTemplateUrl({ tokenType: 'user' })
+test('buildCloudflareTokenTemplateUrl generates official CFSMX user token preset with six scopes', () => {
+  const genericUrl = buildCloudflareTokenTemplateUrl()
   const parsedGeneric = new URL(genericUrl)
   assert.equal(parsedGeneric.origin, 'https://dash.cloudflare.com')
   assert.equal(parsedGeneric.pathname, '/profile/api-tokens')
@@ -183,14 +183,8 @@ test('buildCloudflareTokenTemplateUrl generates official CFSM preset with six sc
     { key: 'workers_routes', type: 'edit' }
   ])
 
-  const scopedUrl = buildCloudflareTokenTemplateUrl({ tokenType: 'user', accountId: 'a1b2'.repeat(8) })
-  assert.match(scopedUrl, /&accountId=%2A&zoneId=all&name=CFSMX$/)
-  const account = new URL(buildCloudflareTokenTemplateUrl())
-  assert.equal(account.origin, parsedGeneric.origin)
-  assert.match(account.search, /^\?to=\/:account\/api-tokens&permissionGroupKeys=/)
-  assert.equal(account.searchParams.has('accountId'), false)
-  assert.equal(account.searchParams.has('zoneId'), false)
-  assert.deepEqual(JSON.parse(account.searchParams.get('permissionGroupKeys')), perms)
+  const scopedUrl = buildCloudflareTokenTemplateUrl({ accountId: 'a1b2'.repeat(8) })
+  assert.match(scopedUrl, /^https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=.*&accountId=%2A&zoneId=all&name=CFSMX$/)
 
   assert.equal(
     buildCloudflareTurnstileDashboardUrl('a1b2'.repeat(8)),

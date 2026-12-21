@@ -16,6 +16,7 @@ import { clearHarnessCaches, createApiToken } from '../src/services/harnessStora
 import { resolveDdnsToken, testCloudflareDdnsConnection } from '../src/services/ddnsService.js';
 import { runEdgeAction } from '../src/services/cfEdgeProtection.js';
 import { CF_TOKEN_MASK, checkCloudflareToken } from '../src/services/cfTokenCheck.js';
+import { autoSetupCloudflareTurnstile } from '../src/services/turnstileService.js';
 
 const miniflare = new Miniflare({
   modules: true,
@@ -56,6 +57,7 @@ function createCfMock({
   analyticsAccounts = null,
   dnsStatus = 200,
   turnstileStatus = 200,
+  turnstileErrors = null,
   wafCustomStatus = 200,
   wafCustomRules = [],
   wafRateStatus = 200,
@@ -130,13 +132,24 @@ function createCfMock({
       return Response.json({ success: true, result: [] }, { status: 200 });
     }
 
-    // 4. Turnstile widgets read
+    // 4. Turnstile widgets read (Cloudflare OpenAPI enforces per_page >= 5)
     if (/^\/client\/v4\/accounts\/[^/]+\/challenges\/widgets$/.test(u.pathname)) {
+      const perPage = Number(u.searchParams.get('per_page'));
+      assert.ok(
+        Number.isInteger(perPage) && perPage >= 5,
+        `Turnstile widgets probe must pass per_page >= 5 (got ${u.searchParams.get('per_page')})`
+      );
       if (turnstileStatus === 401 || turnstileStatus === 403) {
-        return Response.json({ success: false, errors: [{ code: 9109, message: 'Unauthorized to access requested resource' }] }, { status: turnstileStatus });
+        return Response.json({
+          success: false,
+          errors: turnstileErrors || [{ code: 9109, message: 'Unauthorized to access requested resource' }]
+        }, { status: turnstileStatus });
       }
       if (turnstileStatus >= 400) {
-        return Response.json({ success: false, errors: [{ message: 'Turnstile failure' }] }, { status: turnstileStatus });
+        return Response.json({
+          success: false,
+          errors: turnstileErrors || [{ code: 10001, message: 'Turnstile bad request' }]
+        }, { status: turnstileStatus });
       }
       return Response.json({ success: true, result: [] }, { status: 200 });
     }
@@ -341,11 +354,14 @@ test('cf_token_check probes all 6 capabilities: mixed ok/denied, WAF 404=ok vs 4
     assert.equal(res.capabilities.workers_routes.status, 'denied');
 
     assert.deepEqual(res.missingKeys, [
-      'challenge_widgets:edit',
+      'turnstile:edit',
       'zone_waf:edit',
       'workers_routes:edit'
     ]);
+    assert.equal(res.capabilities.turnstile.requiredKey, 'turnstile:edit');
+    assert.match(res.capabilities.turnstile.message, /Account → Turnstile → Edit/);
     assert.ok(calls.some(c => c.pathname === '/client/v4/zones/zone_demo/dns_records' && c.search === '?per_page=1'));
+    assert.ok(calls.some(c => c.pathname === `/client/v4/accounts/${VALID_ACCOUNT_ID}/challenges/widgets` && c.search === '?per_page=5'));
     assert.ok(calls.some(c => c.pathname === '/client/v4/zones/zone_demo/workers/routes'));
   }
 
@@ -444,6 +460,73 @@ test('cf_token_check probes all 6 capabilities: mixed ok/denied, WAF 404=ok vs 4
     assert.equal(res.capabilities.waf.status, 'blocked_by_zone');
     assert.equal(res.capabilities.workers_routes.status, 'blocked_by_zone');
     assert.deepEqual(res.missingKeys, ['zone:read', 'account_analytics:read']);
+  }
+
+  // Case G: Account-owned token (cfat_) reports tokenKind='account' and unsupportedByAccountToken=true with clear guidance
+  {
+    const { fetchImpl } = createCfMock({ turnstileStatus: 403 });
+    const res = await checkCloudflareToken(
+      { cloudflare_token: 'cfat_demo_account_token_placeholder_01', cloudflare_account_id: VALID_ACCOUNT_ID },
+      {},
+      { panelHost: 'panel.example.com', fetchImpl }
+    );
+    assert.equal(res.success, true);
+    assert.equal(res.tokenKind, 'account');
+    assert.equal(res.capabilities.zones.status, 'ok');
+    assert.equal(res.capabilities.turnstile.status, 'denied');
+    assert.equal(res.capabilities.turnstile.ok, false);
+    assert.equal(res.capabilities.turnstile.requiredKey, 'turnstile:edit');
+    assert.equal(res.capabilities.turnstile.unsupportedByAccountToken, true);
+    assert.match(res.capabilities.turnstile.message, /账号级 Token（cfat_）.*用户级 Token/);
+    assert.deepEqual(res.missingKeys, ['turnstile:edit']);
+
+    // turnstileService auto-setup mirrors passive cfat_ diagnostic when invoked directly
+    const setupRes = await autoSetupCloudflareTurnstile({
+      accountId: VALID_ACCOUNT_ID,
+      token: 'cfat_demo_account_token_placeholder_01',
+      fallbackHost: 'panel.example.com',
+      fetchImpl
+    });
+    assert.equal(setupRes.ok, false);
+    assert.equal(setupRes.code, 'turnstile_permission_denied');
+    assert.equal(setupRes.unsupportedByAccountToken, true);
+    assert.match(setupRes.message, /账号级 Token（cfat_）.*用户级 Token/);
+  }
+
+  // Case H: User token prefix (cfut_) and valid unprefixed token report tokenKind='user'; empty token reports 'unknown'
+  {
+    const { fetchImpl } = createCfMock();
+    const cfutRes = await checkCloudflareToken(
+      { cloudflare_token: 'cfut_demo_user_token_placeholder_01', cloudflare_account_id: VALID_ACCOUNT_ID },
+      {},
+      { panelHost: 'panel.example.com', fetchImpl }
+    );
+    assert.equal(cfutRes.tokenKind, 'user');
+    assert.equal(cfutRes.capabilities.turnstile.status, 'ok');
+
+    const emptyRes = await checkCloudflareToken(
+      { cloudflare_token: '', cloudflare_account_id: VALID_ACCOUNT_ID },
+      {},
+      { panelHost: 'panel.example.com', fetchImpl }
+    );
+    assert.equal(emptyRes.tokenKind, 'unknown');
+  }
+
+  // Case I: Non-permission HTTP 400 on Turnstile preserves httpStatus and upstream Cloudflare detail
+  {
+    const { fetchImpl } = createCfMock({
+      turnstileStatus: 400,
+      turnstileErrors: [{ code: 10012, message: 'Invalid pagination parameter' }]
+    });
+    const res = await checkCloudflareToken(
+      { cloudflare_token: DEMO_SAVED_TOKEN, cloudflare_account_id: VALID_ACCOUNT_ID },
+      {},
+      { panelHost: 'panel.example.com', fetchImpl }
+    );
+    assert.equal(res.tokenKind, 'user');
+    assert.equal(res.capabilities.turnstile.status, 'error');
+    assert.equal(res.capabilities.turnstile.httpStatus, 400);
+    assert.match(res.capabilities.turnstile.message, /HTTP 400.*\[10012\].*Invalid pagination parameter/);
   }
 });
 

@@ -73,6 +73,7 @@
   "success": true,
   "checkedAt": 1800000000000,
   "tokenConfigured": true,
+  "tokenKind": "user",
   "accountIdConfigured": true,
   "targetZone": {
     "id": "zone_demo",
@@ -108,8 +109,8 @@
     "turnstile": {
       "status": "denied",
       "ok": false,
-      "requiredKey": "challenge_widgets:edit",
-      "message": "缺少 Account Turnstile 权限（challenge_widgets:edit）"
+      "requiredKey": "turnstile:edit",
+      "message": "缺少 Account Turnstile 权限（Account → Turnstile → Edit）"
     },
     "waf": {
       "status": "denied",
@@ -127,7 +128,7 @@
     }
   },
   "missingKeys": [
-    "challenge_widgets:edit",
+    "turnstile:edit",
     "zone_waf:edit",
     "workers_routes:edit"
   ]
@@ -136,7 +137,7 @@
 
 </details>
 
-即使部分或全部能力返回 `denied` / `missing_account_id` / `blocked_by_zone` / `invalid_zone` / `missing_token`，顶层 `success` 仍为 `true`，便于前端一次性渲染 6 枚状态芯片和 `missingKeys` 清单。仅参数非法（如 `invalid_token`）时顶层 `success` 为 `false`。
+即使部分或全部能力返回 `denied` / `missing_account_id` / `blocked_by_zone` / `invalid_zone` / `missing_token`，顶层 `success` 仍为 `true`，便于前端一次性渲染 6 枚状态芯片和 `missingKeys` 清单。顶层 `tokenKind`（`'account' | 'user' | 'unknown'`）为只读提示字段：以 `cfat_` 开头识别为 `'account'`（Cloudflare 官方账号级 Token 暂不支持 Turnstile API），以 `cfut_` 开头或探测通过的非 `cfat_` 令牌识别为 `'user'`，未配置或无法判别时为 `'unknown'`。仅参数非法（如 `invalid_token`）时顶层 `success` 为 `false`。
 
 #### 六维能力状态枚举与附加字段
 
@@ -145,21 +146,21 @@
 | `zones` | `GET /zones/{zoneId}` 或 `GET /zones?status=active&per_page=50` | `ok` / `denied` / `invalid_zone` / `missing_token` / `error` | 404 判 `invalid_zone`；401/403（code 10000/9109）或活跃 Zone 列表为空判 `denied` |
 | `analytics` | GraphQL `d1AnalyticsAdaptiveGroups(limit: 1)`（当日 1 天） | `ok` / `denied` / `missing_account_id` / `missing_token` / `error` | 依赖 32 位 hex `cloudflare_account_id`；空数组视为有权限（`ok`） |
 | `dns` | `GET /zones/{targetZoneId}/dns_records?per_page=1` | `ok` / `denied` / `blocked_by_zone` / `missing_token` / `error` | 固定附带 `writeVerified: false` 与 `writeNote: true`；无 `zoneId` 时只要定位到 `targetZone` 仍实测 DNS 读权限 |
-| `turnstile` | `GET /accounts/{accountId}/challenges/widgets?per_page=1` | `ok` / `denied` / `missing_account_id` / `missing_token` / `error` | 仅只读列表，绝不创建 Widget |
+| `turnstile` | `GET /accounts/{accountId}/challenges/widgets?per_page=5` | `ok` / `denied` / `missing_account_id` / `missing_token` / `error` | 遵循 Cloudflare OpenAPI `per_page >= 5` 约束，仅只读列表，绝不创建 Widget；检测到 `cfat_` 账号级 Token 被拒绝时返回 `status: "denied"`、`unsupportedByAccountToken: true` 并引导改用用户级 Token；非权限 HTTP 400 保留 `httpStatus` 与上游错误细节 |
 | `waf` | 并行 `GET .../rulesets/phases/{http_request_firewall_custom,http_ratelimit}/entrypoint` | `ok` / `denied` / `blocked_by_zone` / `missing_token` / `error` | 404（code 10003）视为有权限且规则集为空（`ok`）；返回非 `cfsmx_` 规则摘要 `preservedCustomCount`（数字）与 `rateLimitOccupiedByOther`（布尔） |
 | `workers_routes` | `GET /zones/{targetZoneId}/workers/routes` | `ok` / `denied` / `blocked_by_zone` / `missing_token` / `error` | 依赖 `targetZone` 定位，用于隐藏上报域零 CT 自动建路前置检查 |
 
 #### `missingKeys` 与 Cloudflare 官方 `permissionGroupKeys` 映射
 
-`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端一键跳转 Cloudflare Token 模板页（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=...&zoneId=all&name=CFSMX`）时，可直接按 `:` 拆分为 `{ key, type }`：
+`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端向导仅生成**用户级 API Token** 模板链接（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=%2A&zoneId=all&name=CFSMX`；因 Cloudflare 账号级 Token `cfat_` 官方不支持 Turnstile），按 `:` 拆分为 `{ key, type }`。由于 `turnstile` 与 `zone_waf` 不在 Cloudflare 官方 User Token URL 短键参考表内，可能被控制台静默跳过预填，前端三栏权限对照表对这两项显式标注「请在 CF 页面核对/补勾」：
 
 | 能力键 | `requiredKey` | `permissionGroupKeys` 项 | Cloudflare 控制台权限项 | 对应功能 |
 | --- | --- | --- | --- | --- |
 | `zones` | `zone:read` | `{"key":"zone","type":"read"}` | Zone → Zone → Read | Token 有效性、Zone 列表与目标 Zone 定位 |
 | `analytics` | `account_analytics:read` | `{"key":"account_analytics","type":"read"}` | Account → Account Analytics → Read | Cloudflare 免费额度统计（D1 / Workers / DO） |
 | `dns` | `dns:edit` | `{"key":"dns","type":"edit"}` | Zone → DNS → Edit | DDNS 自动/手动同步与隐藏上报域 DNS 建路 |
-| `turnstile` | `challenge_widgets:edit` | `{"key":"challenge_widgets","type":"edit"}` | Account → Turnstile → Edit | Turnstile Widget 一键自动配置 |
-| `waf` | `zone_waf:edit` | `{"key":"zone_waf","type":"edit"}` | Zone → Zone WAF → Edit | Edge WAF 自定义规则与 10s 限流同步 |
+| `turnstile` | `turnstile:edit` | `{"key":"turnstile","type":"edit"}` | Account → Turnstile（或 Turnstile Sites）→ Edit | Turnstile Widget 一键自动配置（需在 CF 页面核对/补勾；仅用户级 Token 支持） |
+| `waf` | `zone_waf:edit` | `{"key":"zone_waf","type":"edit"}` | Zone → Zone WAF → Edit | Edge WAF 自定义规则与 10s 限流同步（需在 CF 页面核对/补勾） |
 | `workers_routes` | `workers_routes:edit` | `{"key":"workers_routes","type":"edit"}` | Zone → Workers Routes → Edit | 隐藏上报域零 CT Workers Route 自动建路 |
 
 ### 预览 cf_waf_preview
