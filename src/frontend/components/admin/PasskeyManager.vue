@@ -7,7 +7,6 @@ import { passkeyErrorKey } from '../../utils/passkeyErrors.js'
 import LockedControlGuard from './LockedControlGuard.vue'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
-import FieldHelpTip from './FieldHelpTip.vue'
 import { t } from './i18n.js'
 
 const confirmDialog = ref(null)
@@ -144,7 +143,7 @@ const remove = async (key) => {
   <CollapsibleSection id="sec_passkey" icon="tabler:fingerprint" :title="t('secPasskeyTitle')"
     :subtitle="available ? t('passkeyReady') : t('passkeyUnsupported')"
     :badge="loading ? '—' : credentials.length ? t('keyCount', { n: credentials.length }) : t('noKeys')" :tone="credentials.length ? 'on' : 'neutral'">
-    <span>{{ t('secPasskeyAddBtn') }}<FieldHelpTip :text="t('helpPasskey')" /></span>
+    <span>{{ t('secPasskeyAddBtn') }}</span>
     <LockedControlGuard :locked="!available" :reason="t('passkeyUnsupported')">
       <div class="mt-1 flex flex-wrap items-center gap-2">
         <input v-model.trim="name" :aria-label="t('secPasskeyNamePlaceholder')" :placeholder="t('secPasskeyNamePlaceholder')" class="setting-input !mt-0 flex-1 basis-52">
@@ -152,6 +151,7 @@ const remove = async (key) => {
         <LockedControlGuard :locked="!password" :reason="trans.passkeyPasswordHint">
           <button type="button" :disabled="busy" class="action" @click="add">{{ t('secPasskeyAddBtn') }}</button>
         </LockedControlGuard>
+    <p class="hint">{{ t('helpPasskey') }}</p>
       </div>
     </LockedControlGuard>
     <p v-if="message" role="status">{{ message }}</p>

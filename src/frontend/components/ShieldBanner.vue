@@ -1,11 +1,12 @@
 <script setup>
 import { Icon } from '@iconify/vue'
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { buildAdminEntryUrl, hasMultipleApiBases } from '../utils/config.js'
 import { t } from '../utils/i18n.js'
 import { shields } from '../utils/shieldMonitor.js'
 
 const props = defineProps({ apiIndex: Number })
+const { visitorOnly } = inject('appState')
 const sites = computed(() => [...shields].filter(([index]) => props.apiIndex == null || props.apiIndex === index))
 </script>
 
@@ -18,10 +19,12 @@ const sites = computed(() => [...shields].filter(([index]) => props.apiIndex == 
         {{ t(shield.mode === 'always_static' ? 'shieldSaving' : 'shieldProtect') }}
       </strong>
       <span class="tabular-nums">{{ t('shieldRefresh', { n: shield.snapshotTtlSec }) }}</span>
-      <span class="hidden text-muted-foreground sm:inline">· {{ t('shieldLive') }}</span>
-      <a class="ml-auto inline-flex min-h-8 items-center gap-1 font-semibold hover:underline" :href="buildAdminEntryUrl({ apiIndex: index })" target="_blank" rel="noopener noreferrer" :title="t('shieldLive')">
-        {{ t('shieldLogin') }} ↗
-      </a>
+      <template v-if="!visitorOnly">
+        <span class="hidden text-muted-foreground sm:inline">· {{ t('shieldLive') }}</span>
+        <a class="ml-auto inline-flex min-h-8 items-center gap-1 font-semibold hover:underline" :href="buildAdminEntryUrl({ apiIndex: index })" target="_blank" rel="noopener noreferrer" :title="t('shieldLive')">
+          {{ t('shieldLogin') }} ↗
+        </a>
+      </template>
     </div>
   </div>
 </template>

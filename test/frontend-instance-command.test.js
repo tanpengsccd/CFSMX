@@ -333,26 +333,27 @@ test('auto discovery command: empty host falls back to upstream script and cfsm-
 const modals = ['CopyCommandModal', 'AutoDiscoveryPanel', 'DeleteServerModal'].map(name =>
   readSource('src/frontend/components/admin/' + name + '.vue'))
 
-test('三个命令面板复用共享构造器和实例名校验', () => {
+test('三个命令面板复用按需接口和实例名校验', () => {
   for (const source of modals) {
-    assert.match(source, /shared\/installCommand.js/)
+    assert.match(source, /useAgentCommand\(props/)
+    assert.doesNotMatch(source, /apiSecret|shared\/installCommand/)
     assert.match(source, /hasInvalidInstanceChars\(instance.value\)/)
     assert.match(source, /v-model.trim="instance"/)
     assert.match(source, /role="alert"[^>]*>.*t\('instanceError'\)/)
     assert.doesNotMatch(source, /const (normalizeInstanceName|buildGhRawUrl|quotePosixShellArg)\s*=/)
   }
-  assert.match(modals[0], /buildCustomInstallCommand\(\{/)
-  assert.match(modals[1], /buildAutoDiscoveryInstallCommand\(\{/)
-  assert.match(modals[2], /buildUninstallCommand\(\{/)
+  assert.match(modals[0], /mode: 'server', serverId: props.server.id/)
+  assert.match(modals[1], /mode: 'auto'/)
+  assert.match(modals[2], /uninstall: true/)
 })
 
 test('安装使用独立上报地址与多面板提示，Docker 隐藏实例，卸载全部时不显示实例警告', () => {
   for (const source of modals.slice(0, 2)) {
-    assert.match(source, /reportUrl: buildReportUrl\(getApiBaseByIndex\(props.apiIndex\), props.settings\)/)
+    assert.match(source, /t\('privateCommand'\)/)
     assert.match(source, /t\('multiPanelInstallHint'\)/)
   }
   assert.match(modals[0], /t\('pingSource'\)[\s\S]*v-model.trim="pingSource"/)
-  assert.match(modals[0], /pingSource: targetOs.value === 'docker' \? '' : pingSource.value/)
+  assert.match(modals[0], /probeSource: targetOs.value === 'docker' \? '' : pingSource.value/)
   assert.match(modals[0], /v-if="targetOs !== 'docker'"[\s\S]*v-model.trim="instance"/)
   assert.match(modals[2], /v-if="instanceHasInvalidChars && !deleteAllInstances"/)
 })

@@ -14,6 +14,7 @@ import PerformancePopover from './PerformancePopover.vue'
 const AdminBreadcrumb = defineAsyncComponent(() => import('./admin/AdminBreadcrumb.vue'))
 const props = defineProps({
   siteTitle: { type: String, default: 'CFSMX' },
+  visitorOnly: Boolean,
   isLoggedIn: { type: Boolean, default: false },
   wsStatus: { type: String, default: 'disconnected' },
   showAdminChrome: { type: Boolean, default: false }
@@ -199,7 +200,7 @@ const handleOpenAdmin = () => {
 
         <!-- In-SPA Admin Login / Back to Monitor Toggle (shown when not logged in) -->
         <button
-          v-if="!isLoggedIn && isAdminLoginRoute"
+          v-if="!visitorOnly && !isLoggedIn && isAdminLoginRoute"
           type="button"
           class="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           :title="t('backHome')"
@@ -209,7 +210,7 @@ const handleOpenAdmin = () => {
           <span class="hidden sm:inline">{{ t('backHome') }}</span>
         </button>
         <button
-          v-else-if="!isLoggedIn"
+          v-else-if="!visitorOnly && !isLoggedIn"
           type="button"
           class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           :title="t('adminPanel')"

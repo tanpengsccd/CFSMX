@@ -140,7 +140,6 @@ const LIVE_OVERLAY_DYNAMIC_FIELDS = Object.freeze([
   'loss_node_1', 'loss_node_2', 'loss_node_3', 'loss_node_4'
 ]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SECRET_SETTING_FIELDS = ['tg_bot_token', 'cloudflare_token', 'cf_dns_token', 'cf_waf_token', 'turnstile_secret_key', 'app_password'];
 const CREDENTIAL_FIELDS = ['username', 'password', 'jwt_secret'];
 const ALLOWED_HISTORY_HOURS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168];
 
@@ -1640,7 +1639,7 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
 
   const resolvedChannels = resolveNotificationChannels(full);
   const secretConfigured = {};
-  for (const key of SECRET_SETTING_FIELDS) {
+  for (const key of ADMIN_SECRET_FIELDS) {
     const raw = String(full?.[key] ?? '').trim();
     secretConfigured[key] = raw.length > 0 && !isSecretMaskSentinel(raw);
   }
@@ -1666,7 +1665,7 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
       settings[key + '_configured'] = Boolean(settings[key]);
       delete settings[key];
     }
-    for (const key of SECRET_SETTING_FIELDS) {
+    for (const key of ADMIN_SECRET_FIELDS) {
       if (settings[key] && String(settings[key]).trim().length > 0) {
         settings[key] = maskSecretPreview(String(settings[key]));
       }

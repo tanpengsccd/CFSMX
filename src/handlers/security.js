@@ -70,6 +70,9 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
     }
     if (result.resolvedAccountId) {
       updates.cloudflare_account_id = result.resolvedAccountId;
+    } else if (result.accountSelectionRequired) {
+      // 原账户已不在候选列表中，保持待选择状态与缓存一致。
+      updates.cloudflare_account_id = '';
     }
 
     const tokenFingerprint = await computeSecretFingerprint(effectiveToken);

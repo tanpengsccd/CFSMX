@@ -1,13 +1,12 @@
 <script setup>
+import { useAgentCommand } from './useAgentCommand.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
-import { adminPost, copyTextToClipboard } from '../../utils/adminApi.js'
-import { getApiBaseByIndex } from '../../utils/config.js'
+import { adminPost } from '../../utils/adminApi.js'
 import { t } from './i18n.js'
-import { buildUninstallCommand } from '../../../shared/installCommand.js'
 import { hasInvalidInstanceChars } from '../../../shared/instanceCommand.js'
 import SegmentedControl from './SegmentedControl.vue'
 
@@ -30,34 +29,21 @@ const instance = ref('')
 const instanceHasInvalidChars = computed(() => hasInvalidInstanceChars(instance.value))
 const deleteAllInstances = ref(false)
 const deleting = ref(false)
-const copied = ref(false)
 const errorMsg = ref('')
 
-watch([targetOs, instance, deleteAllInstances], () => { copied.value = false })
 watch(() => props.open, (isOpen) => {
   if (!isOpen) return
   instance.value = ''
   targetOs.value = 'linux'
   deleteAllInstances.value = false
-  copied.value = false
   errorMsg.value = ''
 })
 
-const uninstallCommand = computed(() => buildUninstallCommand({
-  host: getApiBaseByIndex(props.apiIndex),
-  targetOs: targetOs.value,
-  version: 'go',
-  instance: instance.value,
-  all: deleteAllInstances.value
-}))
-
-const copyUninstall = async () => {
-  if (instanceHasInvalidChars.value && !deleteAllInstances.value) return
-  if (await copyTextToClipboard(uninstallCommand.value)) {
-    copied.value = true
-    setTimeout(() => { copied.value = false }, 1600)
-  }
-}
+const blocked = computed(() => !deleteAllInstances.value && instanceHasInvalidChars.value ? t('instanceError') : '')
+const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAgentCommand(props, () => props.open && props.server && ({
+  mode: 'server', serverId: props.server.id, os: targetOs.value, uninstall: true,
+  uninstallAll: deleteAllInstances.value, instanceName: deleteAllInstances.value ? '' : instance.value
+}), blocked)
 
 const confirmDelete = async () => {
   if (!props.server || deleting.value) return
@@ -126,11 +112,13 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             <p v-if="instanceHasInvalidChars && !deleteAllInstances" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('instanceError') }}</p>
           </CollapsibleSection>
             <div class="flex items-center gap-2 rounded-lg border border-border bg-muted/50 p-2">
-              <pre class="min-w-0 flex-1 overflow-x-auto px-1 font-mono text-[11px] text-foreground">{{ instanceHasInvalidChars && !deleteAllInstances ? '—' : uninstallCommand }}</pre>
-              <button type="button" class="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium hover:bg-muted" @click="copyUninstall">
-                {{ copied ? t('copiedBtn') : t('copyBtn') }}
+              <pre class="min-w-0 flex-1 overflow-x-auto px-1 font-mono text-[11px] text-foreground">{{ commandLock || preview }}</pre>
+              <button type="button" class="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium hover:bg-muted" :disabled="!!commandLock || copying" @click="copyCmd">
+                {{ copied ? t('copiedBtn') : t('copyFullCommand') }}
               </button>
             </div>
+            <p class="mt-2 text-xs leading-relaxed text-muted-foreground">{{ t('commandHint') }}</p>
+            <button v-if="error" type="button" @click="refresh">{{ t('retry') }}</button>
           </div>
 
           <p v-if="errorMsg" class="text-rose-500">{{ errorMsg }}</p>

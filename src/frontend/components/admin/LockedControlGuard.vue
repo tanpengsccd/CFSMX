@@ -1,9 +1,10 @@
 <script setup>
+import { computed, inject, provide } from 'vue'
 import { Icon } from '@iconify/vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
 import FieldHelpTip from './FieldHelpTip.vue'
 
-defineProps({
+const props = defineProps({
   locked: Boolean,
   reason: { type: String, required: true },
   block: { type: Boolean, default: true },
@@ -14,6 +15,10 @@ defineProps({
   secondaryAction: Function,
   visibleReason: { type: Boolean, default: true }
 })
+// 祖先已整体锁定时，只渲染一层可聚焦锁罩。
+const inherited = inject('ancestorLocked', null)
+const locked = computed(() => props.locked && !inherited?.value)
+provide('ancestorLocked', computed(() => props.locked || inherited?.value))
 </script>
 
 <template>

@@ -6,7 +6,6 @@ import { shieldPresets } from './securitySettings.js'
 import SegmentedControl from './SegmentedControl.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import LockedControlGuard from './LockedControlGuard.vue'
-import FieldHelpTip from './FieldHelpTip.vue'
 import { jumpToSetting } from './settingFocus.js'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 const confirmDialog = ref(null)
@@ -107,7 +106,7 @@ onBeforeUnmount(() => {
     <p v-if="!isPublic" class="notice">{{ t('privateShield') }}</p>
     <div data-setting-id="surge_shield_mode" class="flex flex-wrap items-center gap-1">
     <SegmentedControl v-model="form.surge_shield_mode" :options="modes" aria-label="Surge Shield" />
-      <FieldHelpTip :text="t('helpSurge')" />
+      <span class="hint">{{ t('helpSurge') }}</span>
     </div>
     <div ref="card" class="space-y-3 rounded-xl border border-border p-3 tabular-nums sm:p-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -137,9 +136,10 @@ onBeforeUnmount(() => {
       </LockedControlGuard>
     </div>
     <div v-if="permanent">
-      <p class="mb-2">{{ thresholds[4][1] }} <FieldHelpTip :text="t('help_surge_shield_snapshot_ttl_sec')" /></p>
+      <p class="mb-2">{{ thresholds[4][1] }}</p>
       <SegmentedControl v-model="form.surge_shield_snapshot_ttl_sec" :aria-label="thresholds[4][1]"
         :options="['30','45','60'].map(value => ({ value, label: value + 's' }))" />
+      <p class="hint">{{ t('help_surge_shield_snapshot_ttl_sec') }}</p>
     </div>
     <LockedControlGuard v-else :locked="form.surge_shield_mode === 'off'" :reason="t('needSurge')"
       :action-label="t('goSurge')" :action="() => jumpToSetting('surge_shield_mode')">
@@ -150,7 +150,7 @@ onBeforeUnmount(() => {
       :badge="permanent ? form.surge_shield_snapshot_ttl_sec + 's' : t(sensitivity || 'customized')">
       <dl class="divide-y divide-border">
         <div v-for="[key, label] in permanent ? thresholds.slice(4) : thresholds" :key="key" class="flex justify-between gap-2 py-2">
-          <dt>{{ label }} <FieldHelpTip :text="t('help_' + key)" /></dt>
+          <dt>{{ label }} <span class="hint">{{ t('help_' + key) }}</span></dt>
           <dd class="tabular-nums">{{ form[key] }}</dd>
         </div>
       </dl>

@@ -14,3 +14,9 @@ export const settingsSections = {
   security: 'navSettingsSecurity',
   ping: 'navSettingsPing'
 }
+
+export const adminIcons = {
+  cloudflare: 'tabler:cloud', notifications: 'tabler:bell', display: 'tabler:palette', security: 'tabler:shield-lock',
+  account: 'tabler:user-shield', ping: 'tabler:radar-2', servers: 'tabler:server-2', settings: 'tabler:settings',
+  database: 'tabler:database', apiMcp: 'tabler:plug-connected', themeStore: 'tabler:palette'
+}

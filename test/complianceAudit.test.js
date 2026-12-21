@@ -56,6 +56,8 @@ test('Gen-2 compliance: visitor modules stay strictly clean of admin APIs & no s
     // Collect every /api/... path literal (strip trailing punctuation from prose comments)
     const apiMatches = (content.match(/\/api\/[a-zA-Z0-9_./-]+/g) || []).map(m => m.replace(/\.+$/, ''))
     for (const m of apiMatches) {
+      // 游客域隔离说明列出 404 路径，不发起请求。
+      if (m === '/api/v1' && /^src\/frontend\/components\/admin\/locales\/(zh|en)\.js$/.test(rel)) continue
       foundApiPaths.add(m)
       const ok = ALLOWED_VISITOR_API_PATHS.has(m) || (isAdminFile && ALLOWED_ADMIN_ONLY_API_PATHS.has(m))
       assert.ok(ok, `Disallowed API path "${m}" found in ${rel}`)

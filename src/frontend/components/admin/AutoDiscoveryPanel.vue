@@ -1,12 +1,10 @@
 <script setup>
+import { useAgentCommand } from './useAgentCommand.js'
 import { Icon } from '@iconify/vue'
 import { computed, ref } from 'vue'
-import { adminSettingUrl, copyTextToClipboard, GH_PROXY_OPTIONS } from '../../utils/adminApi.js'
-import { buildReportUrl } from '../../../shared/agentReport.js'
-import { getApiBaseByIndex } from '../../utils/config.js'
+import { adminSettingUrl, GH_PROXY_OPTIONS } from '../../utils/adminApi.js'
 import { currentLang, t } from './i18n.js'
 import LockedControlGuard from './LockedControlGuard.vue'
-import { buildAutoDiscoveryInstallCommand } from '../../../shared/installCommand.js'
 import { hasInvalidInstanceChars } from '../../../shared/instanceCommand.js'
 import SegmentedControl from './SegmentedControl.vue'
 
@@ -17,9 +15,7 @@ const TARGET_OS_OPTIONS = [
 
 const props = defineProps({
   enabled: { type: Boolean, default: false },
-  apiSecret: { type: String, default: '' },
   settings: { type: Object, default: () => ({}) },
-  siteUa: { type: String, default: 'cfsm' },
   apiIndex: { type: Number, default: 0 }
 })
 
@@ -31,7 +27,6 @@ const ghProxy = ref('')
 const name = ref('')
 const version = ref('')
 const autoUpdate = ref(false)
-const copied = ref(false)
 
 const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
   value: o.value,
@@ -40,31 +35,13 @@ const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
     : (currentLang.value === 'zh' ? o.labelZh : o.labelEn)
 })))
 
-const command = computed(() => {
-  const ua = String(props.siteUa || '').trim()
-  return buildAutoDiscoveryInstallCommand({
-    host: getApiBaseByIndex(props.apiIndex),
-    reportUrl: buildReportUrl(getApiBaseByIndex(props.apiIndex), props.settings),
-    targetOs: targetOs.value,
-    installMode: 'current-user',
-    ghProxy: ghProxy.value,
-    instance: instance.value,
-    name: name.value,
-    version: version.value,
-    autoUpdate: autoUpdate.value,
-    secret: props.apiSecret,
-    ua: ua && ua !== 'cfsm' ? ua : ''
-  })
-})
+const blocked = computed(() => instanceHasInvalidChars.value ? t('instanceError') : !props.enabled ? t('autoDiscoveryDisabledWarn') : '')
+const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAgentCommand(props, () => ({
+  os: targetOs.value, instanceName: instance.value, version: version.value,
+  useProxy: !!ghProxy.value, proxyUrl: ghProxy.value,
+  mode: 'auto', name: name.value, autoUpdate: autoUpdate.value
+}), blocked)
 
-const commandLock = computed(() => instanceHasInvalidChars.value ? t('instanceError') : !props.enabled ? t('autoDiscoveryDisabledWarn') : !props.apiSecret.trim() ? t('missingSecret') : '')
-const copyCmd = async () => {
-  if (commandLock.value) return
-  if (await copyTextToClipboard(command.value)) {
-    copied.value = true
-    setTimeout(() => { copied.value = false }, 1600)
-  }
-}
 </script>
 
 <template>
@@ -111,18 +88,17 @@ const copyCmd = async () => {
     <p class="leading-relaxed text-muted-foreground">{{ t('multiPanelInstallHint') }}</p>
     <p v-if="settings.agent_report_host || settings.agent_report_path" class="rounded-lg bg-amber-500/10 px-3 py-2 leading-5 text-amber-800 dark:text-amber-300">{{ t('privateCommand') }}</p>
     <p v-if="settings.agent_report_host" class="rounded-lg bg-amber-100 px-3 py-2 text-amber-950 dark:bg-amber-950 dark:text-amber-100">{{ t('routeReminder') }}</p>
-    <p v-if="!apiSecret.trim()" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('missingSecret') }}</p>
-    <LockedControlGuard :locked="!!commandLock" :reason="commandLock" :visible-reason="false">
-      <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : command }}</pre>
-    </LockedControlGuard>
+    <p class="text-xs leading-relaxed text-muted-foreground">{{ t('commandHint') }}</p>
+    <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">{{ t('retry') }}</button></p>
+    <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : preview }}</pre>
   </div>
 
   <div class="flex shrink-0 justify-end gap-2 border-t border-border/70 px-5 py-3">
     <button type="button" class="h-8 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted" @click="emit('close')">{{ t('cancelBtn') }}</button>
     <LockedControlGuard :block="false" :locked="!!commandLock" :reason="commandLock" :visible-reason="false">
-      <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="copyCmd">
+      <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950" :disabled="copying" @click="copyCmd">
         <Icon :icon="copied ? 'tabler:check' : 'tabler:copy'" width="14" height="14" />
-        <span>{{ copied ? t('copiedBtn') : t('copyBtn') }}</span>
+        <span>{{ copied ? t('copiedBtn') : t('copyFullCommand') }}</span>
       </button>
     </LockedControlGuard>
   </div>

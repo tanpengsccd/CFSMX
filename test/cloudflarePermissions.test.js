@@ -35,8 +35,8 @@ test('按功能创建用户级模板固定 Zone Read，叠加权限去重并限�
   assert.equal(template().includes('turnstile:edit'), false)
 })
 
-test('每项权限单独控制折叠头，未检测默认锁门，已有密钥仅允许手动配置', () => {
-  const affected = { zones: ['dns','waf'], dns: ['dns','workers_routes'], analytics: ['analytics'],
+test('每项权限单独控制折叠头，未检测默认锁门，已有密钥不能绕过权限', () => {
+  const affected = { zones: ['dns','waf','workers_routes'], dns: ['dns','workers_routes'], analytics: ['analytics'],
     turnstile: ['turnstile'], waf: ['waf'], workers_routes: ['workers_routes'] }
   for (const gate of Object.values(gates(null))) assert.equal(gate.locked, true)
   for (const key of features) {
@@ -52,7 +52,7 @@ test('每项权限单独控制折叠头，未检测默认锁门，已有密钥�
   assert.equal(gates(report(), { accountId: '' }).analytics.action, 'account')
   for (const override of [{ keys: true }, { manual: true }]) {
     const g = gates(null, override).turnstile
-    assert.equal(g.locked, false)
+    assert.equal(g.locked, true)
     assert.equal(g.ready, false)
   }
 })
@@ -115,56 +115,199 @@ test('主凭据保存或明确清理时才对齐旧配置，局部保存不泄�
   assert.deepEqual(unifyCredentials({ cf_dns_notify: 'false' }, { hasToken: true }), { cf_dns_notify: 'false' })
 })
 
-test('体检使用草稿和面板域名，省略掩码，配置变更后丢弃迟到响应', async t => {
-  const { effectScope, ref, reactive, nextTick } = await import('vue')
+test('D1 缓存恢复无请求，重测省略掩码，仅用户提交时持久化，多账户未选锁定', async t => {
+  const { effectScope, reactive, nextTick } = await import('vue')
   const { useCloudflarePermissions } = await import('../src/frontend/components/admin/useCloudflarePermissions.js')
-  const form = reactive({ cloudflare_token: tokenMask, cloudflare_account_id: options.accountId, cf_dns_zone_id: '' })
-  const security = reactive({ cf_waf_panel_hosts: 'panel.example.com', agent_report_host: '' })
+  const form = reactive({ cloudflare_token: '', cloudflare_account_id: '', visitor_only_hosts: 'status.example.com' })
+  const security = reactive({ agent_report_host: '' })
   const scope = effectScope()
   t.after(() => scope.stop())
-  const loading = ref(true)
-  const active = ref(true)
+  const cf = scope.run(() => useCloudflarePermissions(form, security, 0))
+  const mask = 'demo••••lder'
+  const accounts = [{ id: options.accountId }, { id: 'c'.repeat(32) }]
+  const cache = { capabilities: report(['waf']).capabilities, discoveredAccounts: accounts,
+    accountId: options.accountId, checkedAt: new Date().toISOString(), stale: false }
+  const saved = { cloudflare_token: mask, cloudflare_account_id: options.accountId, cf_token_check_cache: cache }
   const calls = []
-  let finish
-  const ready = new Promise(resolve => { finish = resolve })
+  let response = { success: true, persisted: true, cloudflare_token_masked: mask, cf_token_check_cache: cache }
   t.mock.method(globalThis, 'fetch', async (_, init) => {
     calls.push(JSON.parse(init.body))
-    if (calls.length === 1) await ready
-    return Response.json(report())
+    return Response.json(response)
   })
-  const cf = scope.run(() => useCloudflarePermissions(form, security, ref(false), active, loading, 0))
-  loading.value = false
-  await nextTick()
-  assert.deepEqual(calls, [{ action: 'cf_token_check', cloudflare_account_id: options.accountId,
-    cf_dns_zone_id: '', cf_waf_panel_hosts: 'panel.example.com' }])
-  form.cloudflare_token = 'demo_token_placeholder'
-  finish()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(cf.stale.value, true)
-  assert.equal(cf.report.value, null)
-  assert.equal(cf.gate('dns').locked, true)
-  await cf.checkToken()
-  assert.equal(calls[1].cloudflare_token, form.cloudflare_token)
+  cf.hydrate({ ...saved, cf_token_check_cache: { ...cache, stale: true } })
+  assert.equal(cf.locked.value, true)
   assert.equal(cf.gate('dns').locked, false)
-  for (const [source, field] of [[form, 'cloudflare_account_id'], [form, 'cf_dns_zone_id'], [security, 'cf_waf_panel_hosts']]) {
-    source[field] = 'demo'
-    assert.equal(cf.report.value, null)
-    assert.equal(cf.gate('waf').locked, true)
-    await cf.checkToken()
-  }
+  cf.hydrate(saved)
+  await nextTick()
+  assert.equal(calls.length, 0)
+  assert.equal(cf.locked.value, false)
+  assert.equal(cf.report.value.checkedAt, cache.checkedAt)
+  assert.equal(cf.gate('waf').locked, true)
+  assert.equal(cf.gate('workers_routes').locked, false)
+  await cf.gate('waf').onLockAction()
+  assert.equal(cf.wizard.value, 'waf')
+  await cf.checkToken()
+  assert.deepEqual(calls, [{ action: 'cf_token_check', persist: true }])
+  form.cloudflare_token = 'demo_token_placeholder'
+  assert.equal(cf.locked.value, true)
+  form.cloudflare_token = mask
+  assert.equal(cf.locked.value, false)
+  form.cloudflare_token = 'demo_token_placeholder'
+  response.cf_token_check_cache = { ...cache, accountId: '' }
+  await cf.checkToken()
+  assert.equal(calls[1].cloudflare_token, 'demo_token_placeholder')
+  assert.equal(cf.locked.value, true)
+  assert.equal(cf.selection.value, true)
+  assert.equal(form.cloudflare_token, mask)
+  response.cf_token_check_cache = cache
+  await cf.checkToken(options.accountId)
+  assert.deepEqual(calls[2], { action: 'cf_token_check', persist: true, cloudflare_account_id: options.accountId })
+  assert.equal(cf.locked.value, false)
+  response = { success: true, persisted: false, tokenInvalid: true }
+  await cf.checkToken()
+  assert.equal(cf.locked.value, true)
+  assert.equal(cf.report.value, null)
+  cf.hydrate(saved)
+  assert.equal(cf.locked.value, true, '已判定失效的令牌不可因重新加载旧缓存解锁')
+  assert.equal(calls.length, 4)
+  response = { success: true, persisted: true, cloudflare_token_masked: mask, cf_token_check_cache: cache }
+  await cf.checkToken()
+  assert.equal(cf.locked.value, false)
+  cf.hydrate({ ...saved, cloudflare_account_id: '', cf_token_check_cache: { ...cache, accountId: '', discoveredAccounts: [] } })
+  assert.equal(cf.manual.value, true)
+  const pending = cf.checkToken()
+  form.cloudflare_token = ''
+  await pending
+  assert.equal(cf.report.value, null)
+})
 
-  // Passive diagnosis: when backend detects cfat_ account token, step 2 Turnstile gate prompts switching to User Token
-  form.cloudflare_account_id = options.accountId
-  const accountReport = {
-    ...report(['turnstile']),
-    tokenKind: 'account'
+test('顶栏即时开关只交单字段，Turnstile 先检查共享域，取消不写入，删除失败再确认本地清空', async t => {
+  const { effectScope, reactive, ref } = await import('vue')
+  const { useCloudflareActions } = await import('../src/frontend/components/admin/useCloudflareActions.js')
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const form = reactive({ cf_dns_enabled: false, turnstile_enabled: false, turnstile_login_enabled: false })
+  const calls = [], dialogs = []
+  const locked = ref(true), saving = ref(false)
+  const matrix = ref({ gates: gates(report()) })
+  let approve = false
+  const confirmDialog = ref({ confirm(...args) { dialogs.push(args); return approve } })
+  const baseline = ref({ visitor_only_hosts: 'status.example.com' })
+  const actions = scope.run(() => useCloudflareActions({ form, locked, saving, matrix, baseline, confirmDialog, apiIndex: 0 }))
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const req = JSON.parse(init.body)
+    calls.push(req)
+    switch (req.action) {
+      case 'save_settings': return Response.json({ success: true })
+      case 'turnstile_auto_setup': return Response.json({
+        success: true, persisted: true, sitekey: 'demo', secretMasked: 'demo••••lder', scope: req.scope,
+        domains: ['status.example.com']
+      })
+      case 'turnstile_inspect_widget': return Response.json({
+        success: true, remoteChecked: true, sitekey: 'demo', domains: ['status.example.com', 'blog.example.com'],
+        otherDomains: ['blog.example.com']
+      })
+      case 'turnstile_disable_and_delete': return req.forceLocalOnly ? Response.json({ success: true })
+        : Response.json({ success: false, remoteDeleteFailed: true, canForceLocalOnly: true })
+      default: throw new Error(req.action)
+    }
+  })
+  await actions.setDns('cf_dns_enabled', true)
+  locked.value = false
+  matrix.value.gates = gates(report(['dns']))
+  await actions.setDns('cf_dns_enabled', true)
+  assert.equal(calls.length, 0)
+  matrix.value.gates = gates(report())
+  await actions.setDns('cf_dns_enabled', true)
+  assert.deepEqual(calls[0], { action: 'save_settings', settings: { cf_dns_enabled: 'true' } })
+  assert.equal(form.cf_dns_enabled, true)
+  await actions.toggleTurnstile(true)
+  assert.deepEqual(calls[1], {
+    action: 'turnstile_auto_setup', mode: 'managed', persist: true, scope: 'login', includeVisitorHosts: true
+  })
+  assert.equal(form.turnstile_secret_key, 'demo••••lder')
+  assert.equal(actions.turnstileOn.value, true)
+  await actions.changeScope('global')
+  assert.equal(form.turnstile_enabled, true)
+  await actions.toggleTurnstile(false)
+  assert.equal(calls.at(-1).action, 'turnstile_inspect_widget')
+  assert.match(dialogs[0][1], /demo\nstatus\.example\.com/)
+  assert.equal(dialogs[0][3], 'DELETE')
+  assert.match(dialogs[0][4], /blog\.example\.com/)
+  assert.equal(actions.turnstileOn.value, true)
+  approve = true
+  await actions.toggleTurnstile(false)
+  assert.deepEqual(calls.slice(-2).map(item => item.forceLocalOnly), [false, true])
+  assert.equal(dialogs.length, 3)
+  assert.equal(form.turnstile_secret_key, '')
+  assert.equal(actions.turnstileOn.value, false)
+  assert.equal(saving.value, false)
+})
+
+test('探针预览防抖并丢弃旧响应，复制仅揭示一次，组件始终保留脱敏值', async t => {
+  const { effectScope, ref } = await import('vue')
+  const { useAgentCommand } = await import('../src/frontend/components/admin/useAgentCommand.js')
+  const scope = effectScope()
+  const calls = [], writes = []
+  const oldNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: {
+    writeText: async value => writes.push(value)
+  } } })
+  t.after(() => {
+    scope.stop()
+    if (oldNavigator) Object.defineProperty(globalThis, 'navigator', oldNavigator)
+    else delete globalThis.navigator
+  })
+  const first = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const masked = 'demo••••lder'
+  const os = ref('linux')
+  const blocked = ref('')
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const req = JSON.parse(init.body)
+    calls.push(req)
+    if (calls.length === 1) {
+      started.resolve()
+      await first.promise
+    }
+    return Response.json({
+      success: true, masked: !req.reveal, command: req.os + ' ' + (req.reveal ? 'demo_token_placeholder' : masked)
+    })
+  })
+  const cmd = scope.run(() => useAgentCommand({ apiIndex: 0 }, () => ({ os: os.value }), blocked))
+  await started.promise
+  os.value = 'docker'
+  os.value = 'windows'
+  await new Promise(resolve => setTimeout(resolve, 250))
+  first.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls.map(item => [item.os, item.reveal]), [['linux', false], ['windows', false]])
+  assert.equal(cmd.preview.value, 'windows ' + masked)
+  await Promise.all([cmd.copyCmd(), cmd.copyCmd()])
+  assert.deepEqual(writes, ['windows demo_token_placeholder'])
+  assert.deepEqual(calls.map(item => item.reveal), [false, false, true])
+  assert.ok(calls.every(item => item.action === 'get_agent_install_command'))
+  assert.equal(cmd.preview.value, 'windows ' + masked)
+  const oldItem = Object.getOwnPropertyDescriptor(globalThis, 'ClipboardItem')
+  t.after(() => {
+    if (oldItem) Object.defineProperty(globalThis, 'ClipboardItem', oldItem)
+    else delete globalThis.ClipboardItem
+  })
+  globalThis.ClipboardItem = class {
+    constructor(parts) { this.text = parts['text/plain'] }
   }
-  accountReport.capabilities.turnstile.unsupportedByAccountToken = true
-  cf.report.value = accountReport
-  const tsGate = cf.gate('turnstile')
-  assert.equal(tsGate.locked, true)
-  assert.match(tsGate.lockReason, /账号级 Token 不支持 Turnstile|Account Token does not support Turnstile/)
-  assert.match(tsGate.lockActionLabel, /用户级 Token|User Token/)
-  await tsGate.onLockAction()
-  assert.equal(cf.wizard.value, 'turnstile')
+  let startedWrite = false
+  navigator.clipboard.write = async ([item]) => {
+    startedWrite = true
+    writes.push(await (await item.text).text())
+  }
+  const copying = cmd.copyCmd()
+  assert.equal(startedWrite, true)
+  await copying
+  assert.equal(writes.at(-1), 'windows demo_token_placeholder')
+  assert.equal(calls.length, 4)
+  blocked.value = 'invalid'
+  await cmd.copyCmd()
+  assert.equal(calls.length, 4)
+  assert.equal(cmd.preview.value, '')
 })

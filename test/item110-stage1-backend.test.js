@@ -13,6 +13,7 @@ import {
 } from '../src/utils/settings.js';
 import { generateToken } from '../src/middleware/auth.js';
 import { clearHarnessCaches, createApiToken } from '../src/services/harnessStorage.js';
+import { getSettingsForHarness } from '../src/services/assetManager.js';
 import {
   computeSecretFingerprint,
   isSecretMaskSentinel,
@@ -602,6 +603,12 @@ test('Module 2: Account ID auto-discovery (single, multi, /accounts fallback) + 
     if (mode === 'invalid') {
       return Response.json({ success: false, errors: [{ code: 10000, message: 'Authentication error' }] }, { status: 401 });
     }
+    if (mode === 'multi' && u.pathname === '/client/v4/zones') {
+      return Response.json({ success: true, result: [
+        { id: 'z2', name: 'example.com', account: { id: ACCOUNT_ID_B, name: 'Demo B' } },
+        { id: 'z3', name: 'example.org', account: { id: 'c'.repeat(32), name: 'Demo C' } }
+      ] });
+    }
     if (u.pathname === '/client/v4/zones') {
       return Response.json({
         success: true,
@@ -658,10 +665,20 @@ test('Module 2: Account ID auto-discovery (single, multi, /accounts fallback) + 
   assert.equal(get1.settings.cf_token_check_cache.stale, false);
   assert.equal(get1.settings.cf_token_check_cache.allPassed, true);
 
+  // 切换到不含原绑定账户的多账户 Token，重载后仍须提供候选并保持待选。
+  mode = 'multi';
+  const pending = await (await postAdmin({
+    action: 'cf_token_check', cloudflare_token: DEMO_CF_TOKEN_ALT, persist: true
+  })).json();
+  assert.equal(pending.accountSelectionRequired, true);
+  const reloaded = await (await postAdmin({ action: 'get_settings' })).json();
+  assert.equal(reloaded.settings.cloudflare_account_id, '');
+  assert.deepEqual(reloaded.settings.cf_token_check_cache.discoveredAccounts, pending.discoveredAccounts);
+
   // Modifying cloudflare_token via save_settings clears cf_token_check_cache
   const saveNewTok = await postAdmin({
     action: 'save_settings',
-    settings: { cloudflare_token: DEMO_CF_TOKEN_ALT }
+    settings: { cloudflare_token: DEMO_CF_TOKEN }
   });
   assert.equal(saveNewTok.status, 200);
   const get2 = await (await postAdmin({ action: 'get_settings' })).json();
@@ -808,6 +825,33 @@ test('Module 3: Turnstile persist:true merges visitor_only_hosts via PUT, never 
 // ============================================================================
 // 5. Module 4: End-to-End Masking + Sentinel Preservation + get_agent_install_command
 // ============================================================================
+
+test('旧版 Webhook 地址和请求头在管理端与只读接口均脱敏，回传掩码保留原值', async () => {
+  const legacy = {
+    notification_webhook_url: 'https://example.com/demo_token_placeholder',
+    notification_webhook_headers: '{"X-Key":"demo_token_placeholder"}'
+  };
+  const sys = await resetBaseSettings(legacy);
+  const env = buildEnv();
+  const adminJwt = await generateToken(env, sys);
+  const post = body => worker.fetch(new Request(`${PANEL_ORIGIN}/admin/api`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminJwt}` },
+    body: JSON.stringify(body)
+  }), env, { waitUntil() {} });
+  const admin = await (await post({ action: 'get_settings' })).json();
+  const reader = await getSettingsForHarness(env, { authenticated: true, canRead: true });
+  const masked = {};
+  for (const [key, raw] of Object.entries(legacy)) {
+    masked[key] = maskSecretPreview(raw);
+    assert.equal(admin.settings[key], masked[key]);
+    assert.equal(reader.settings[key], masked[key]);
+  }
+  assert.equal(JSON.stringify([admin, reader]).includes('demo_token_placeholder'), false);
+  assert.equal((await post({ action: 'save_settings', settings: { ...masked, site_title: 'Demo' } })).status, 200);
+  const stored = await loadSiteSettings(db, { forceRefresh: true });
+  for (const [key, raw] of Object.entries(legacy)) assert.equal(stored[key], raw);
+});
 
 test('Module 4: get_settings removes plaintext api_secret & masks all secrets; sentinel saves preserve D1; get_agent_install_command masks preview and reveals on demand', async () => {
   const sys = await resetBaseSettings({

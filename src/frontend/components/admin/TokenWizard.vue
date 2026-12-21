@@ -30,8 +30,8 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
 <template>
   <div data-setting-id="cf_wizard" class="rounded-xl border border-input" @reveal-setting="!open && $emit('open')"
     @keydown.esc.stop="$emit('close')">
-    <div class="p-3">
-      <a :href="url" class="inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950"
+    <div class="px-3 pt-3">
+      <a :href="url" class="action"
         target="_blank" rel="noopener noreferrer">{{ t(open ? 'goCreate' : 'createDedicated') }} ↗</a>
     </div>
     <button type="button" data-focus-anchor class="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-muted"

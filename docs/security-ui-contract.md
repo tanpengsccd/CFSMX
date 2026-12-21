@@ -920,7 +920,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
   - 若 `tokenInvalid === true`（401 或认证彻底无效）：**绝不覆写 D1**，返回 `persisted: false`；
   - 若 Token 身份有效（即使部分可选权限缺失）且 `persist: true`：
     - 传入新明文 Token 时落库 `cloudflare_token` 并自动清空历史拆分令牌（`cf_dns_token=""`、`cf_waf_token=""`、`cf_dns_reuse_cf_token="true"`、`cf_waf_reuse_cf_token="true"`）；
-    - 若已解析出 `resolvedAccountId`，落库 `cloudflare_account_id`；
+    - 若已解析出 `resolvedAccountId`，落库 `cloudflare_account_id`。多账户待选择且原账户已不在候选中时清空旧绑定，刷新后仍可从缓存选择账户；
     - 计算 `tokenFingerprint = sha256_hex_16(effectiveToken)` 并持久化精简 `cf_token_check_cache`（零明文 Token）；
     - 响应新增：`persisted: true`、`resolvedAccountId`、`discoveredAccounts`、`accountSelectionRequired`、`tokenInvalid: false`、`allPassed`、`cloudflare_token_masked`、`cf_token_check_cache`（含 `stale: false`）。
 - 手动通过 `save_settings` 或 `PATCH /api/v1/settings` 修改/清空 `cloudflare_token` 或 `cloudflare_account_id` 时，后端自动清空 `cf_token_check_cache`。
@@ -1029,7 +1029,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 #### 5.2 `get_settings` / REST / 写入哨兵防覆写
 
 - `POST /admin/api`（`action: "get_settings"`）彻底禁发完整明文：
-  - `cloudflare_token`、`turnstile_secret_key`、`tg_bot_token`、`cf_dns_token`、`cf_waf_token`、`app_password` 均输出 `maskSecretPreview(v)`，并附 `settings.secret_configured: { <field>: boolean }`；
+  - `cloudflare_token`、`turnstile_secret_key`、`tg_bot_token`、旧版 `notification_webhook_url` 和 `notification_webhook_headers`、`cf_dns_token`、`cf_waf_token`、`app_password` 均输出 `maskSecretPreview(v)`，并附 `settings.secret_configured: { <field>: boolean }`；
   - `settings.notification_channels` 所有敏感子字段均输出 `maskSecretPreview(v)`；
   - **彻底移除响应顶层明文 `api_secret` 字段**，改为下发 `api_secret_masked: maskSecretPreview(apiSecret)` 与 `api_secret_configured: boolean`（`Cache-Control: private, no-store`）。
 - REST `GET /api/v1/settings` 与 MCP `cfsmx_get_settings` 在 `include_secrets !== true` 时同步输出首尾掩码，并附 `api_secret_masked` / `api_secret_configured` / `secret_configured`。
@@ -1047,7 +1047,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
   "os": "linux",
   "reveal": false,
   "useProxy": true,
-  "proxyUrl": "https://ghfast.top",
+  "proxyUrl": "https://proxy.example.com",
   "probeSource": "",
   "instanceName": "",
   "installMode": "current-user",

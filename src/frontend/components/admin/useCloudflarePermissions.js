@@ -1,70 +1,107 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { adminPost } from '../../utils/adminApi.js'
+import { safeStorage } from '../../utils/safeStorage.js'
+import { isSecretMaskSentinel, maskSecretPreview } from '../../../shared/secretMask.js'
 import { t } from './i18n.js'
 import { jumpToSetting } from './settingFocus.js'
 import { permissionMatrix } from './cloudflare.js'
-import { tokenMask } from './securitySettings.js'
 
-export function useCloudflarePermissions(form, security, hasKeys, active, loading, apiIndex) {
-  const hasCfToken = computed(() => !!form.cloudflare_token.trim())
-  const checking = ref(false)
-  const stale = ref(false)
-  const failure = ref('')
-  const report = shallowRef(null)
-  const manualKeys = ref(false)
-  const wizard = ref(null)
-  let version = 0
-  function invalidate() {
-    version++
-    report.value = null
-    checking.value = false
-    failure.value = ''
-    stale.value = !loading.value
+// D1 仅存权限报告，不存实时响应的流程标志。
+export function restoreReport(cache) {
+  if (!cache?.capabilities || cache.stale || cache.tokenInvalid || cache.success === false || cache.tokenConfigured === false) return null
+  const discoveredAccounts = Array.isArray(cache.discoveredAccounts) ? cache.discoveredAccounts : []
+  const accountId = cache.accountId || cache.resolvedAccountId || ''
+  return {
+    ...cache, discoveredAccounts, success: true, tokenConfigured: true,
+    resolvedAccountId: accountId, accountIdConfigured: !!accountId,
+    accountSelectionRequired: !!cache.accountSelectionRequired ||
+      (discoveredAccounts.length > 1 && !discoveredAccounts.some(item => item.id === accountId))
   }
-  const draft = computed(() => ({
-    cloudflare_token: form.cloudflare_token.trim(),
-    cloudflare_account_id: form.cloudflare_account_id.trim(),
-    cf_dns_zone_id: form.cf_dns_zone_id.trim(),
-    cf_waf_panel_hosts: security.cf_waf_panel_hosts
-  }))
-  watch(draft, invalidate, { flush: 'sync' })
-  onScopeDispose(invalidate)
-  async function checkToken() {
-    if (!hasCfToken.value || checking.value || loading.value) return
-    const current = ++version
-    checking.value = true
-    stale.value = false
+}
+
+export function useCloudflarePermissions(form, security, apiIndex) {
+  // 无效令牌不覆写 D1。本机仅记下已失效报告的时间，避免刷新后再次放行。
+  const rejectedCheck = 'cfsmx:rejected-check:' + apiIndex
+  const savedToken = ref('')
+  const checking = ref(false)
+  const failure = ref('')
+  const cached = shallowRef(null)
+  const wizard = ref(null)
+  const manualId = ref('')
+  const changed = computed(() => form.cloudflare_token !== savedToken.value)
+  const hasCfToken = computed(() => !!form.cloudflare_token.trim())
+  const report = computed(() => changed.value ? null : cached.value)
+  const accounts = computed(() => report.value?.discoveredAccounts || [])
+  const selection = computed(() => !!report.value?.accountSelectionRequired)
+  const manual = computed(() => !!report.value && !accounts.value.length && !form.cloudflare_account_id)
+  const locked = computed(() => !hasCfToken.value || !report.value || selection.value || checking.value)
+  const reason = computed(() => t(checking.value ? 'checking' : selection.value ? 'selectAccount' :
+    !hasCfToken.value ? 'cfLockNeedToken' : 'checkToUnlock'))
+  let revision = 0
+  function invalidate() {
+    revision++
     failure.value = ''
-    const payload = { action: 'cf_token_check', ...draft.value }
-    if (payload.cloudflare_token === tokenMask) delete payload.cloudflare_token
+    checking.value = false
+    manualId.value = ''
+  }
+  watch(() => form.cloudflare_token, invalidate, { flush: 'sync' })
+  onScopeDispose(invalidate)
+
+  function hydrate(settings) {
+    invalidate()
+    savedToken.value = form.cloudflare_token = maskSecretPreview(settings.cloudflare_token)
+    form.cloudflare_account_id = settings.cloudflare_account_id || ''
+    const cache = settings.cf_token_check_cache
+    const rejected = cache?.checkedAt && safeStorage.getItem(rejectedCheck) === String(cache.checkedAt)
+    cached.value = savedToken.value && !rejected ? restoreReport(cache) : null
+    wizard.value = null
+  }
+
+  async function checkToken(accountId) {
+    if (checking.value) return
+    const token = form.cloudflare_token.trim()
+    if (!token || (changed.value && isSecretMaskSentinel(token))) {
+      failure.value = t('cfPasteToken')
+      return
+    }
+    if (accountId !== undefined && !/^[a-f0-9]{32}$/i.test(accountId)) {
+      failure.value = t('accountFormat')
+      return
+    }
+    const current = ++revision
+    const payload = { action: 'cf_token_check', persist: true }
+    if (!isSecretMaskSentinel(token)) payload.cloudflare_token = token
+    if (accountId) payload.cloudflare_account_id = accountId
+    checking.value = true
+    failure.value = ''
     try {
       const res = await adminPost(payload, apiIndex, { timeoutMs: 60000 })
-      if (current !== version) return
-      report.value = res.data?.success ? res.data : null
-      // 兼容旧版后端可能返回的 turnstile:edit，统一归一化为实测生效的 challenge_widgets:edit。
-      if (report.value?.missingKeys) {
-        report.value.missingKeys = report.value.missingKeys.map(key => key === 'turnstile:edit' ? 'challenge_widgets:edit' : key)
+      if (current !== revision) return
+      const data = res.data
+      if (!data?.success || !data.persisted || data.tokenInvalid) {
+        if (!changed.value && data?.tokenInvalid && cached.value?.checkedAt) {
+          safeStorage.setItem(rejectedCheck, String(cached.value.checkedAt))
+        }
+        if (!changed.value) cached.value = null
+        failure.value = data?.message || res.message || t('checkFailed')
+        return
       }
-      if (!report.value) failure.value = res.data?.message || res.message || t('checkFailed')
-    } catch {
-      if (current === version) {
-        report.value = null
-        failure.value = t('checkFailed')
-      }
+      const cache = data.cf_token_check_cache || data
+      safeStorage.removeItem(rejectedCheck)
+      hydrate({
+        cloudflare_token: data.cloudflare_token_masked || savedToken.value,
+        cloudflare_account_id: data.resolvedAccountId || cache.accountId,
+        cf_token_check_cache: { ...cache, accountSelectionRequired: data.accountSelectionRequired }
+      })
+      return data
     } finally {
-      if (current === version) checking.value = false
+      if (current === revision) checking.value = false
     }
   }
-  watch([active, loading], ([shown, busy]) => {
-    wizard.value = null
-    if (busy) {
-      invalidate()
-      manualKeys.value = false
-    } else if (shown && !stale.value) checkToken()
-  })
+
   const matrix = computed(() => permissionMatrix(report.value, {
-    token: hasCfToken.value, accountId: form.cloudflare_account_id, host: security.agent_report_host.trim(),
-    keys: hasKeys.value, manual: manualKeys.value
+    token: hasCfToken.value, accountId: form.cloudflare_account_id,
+    host: security.agent_report_host.trim() || form.visitor_only_hosts
   }, t))
   const openWizard = async (target = 'upgrade') => {
     wizard.value = null
@@ -72,24 +109,19 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
     wizard.value = target
     jumpToSetting('cf_wizard', 'cloudflare')
   }
-  const gate = name => {
+  const focusCredential = () => jumpToSetting(selection.value ? 'cloudflare_account_id' :
+    hasCfToken.value ? 'cf_token_check' : 'cloudflare_token', 'cloudflare')
+  function gate(name) {
+    if (locked.value) return { locked: false, depChips: [] }
     const { action, actionLabelKey, ready, ...props } = matrix.value.gates[name]
     const onLockAction = () => {
       if (action === 'upgrade') return openWizard(name)
       if (action === 'host') return jumpToSetting('agent_report_host', 'security')
-      const fields = { token: 'cloudflare_token', account: 'cloudflare_account_id', zone: 'cf_dns_zone_id', check: 'cf_token_check' }
-      jumpToSetting(fields[action], 'cloudflare')
-      if (action === 'check') checkToken()
+      if (action === 'account') return jumpToSetting('manual_account', 'cloudflare')
+      focusCredential()
     }
-    return {
-      ...props, onLockAction,
-      lockActionLabel: t(actionLabelKey || ('resolve_' + action))
-    }
+    return { ...props, onLockAction, lockActionLabel: t(actionLabelKey || ('resolve_' + action)) }
   }
-  const guard = name => {
-    const { lockReason, onLockAction, lockActionLabel } = gate(name)
-    return { locked: !!lockReason || checking.value, reason: checking.value ? t('checking') : lockReason,
-      action: onLockAction, actionLabel: checking.value ? '' : lockActionLabel }
-  }
-  return { hasCfToken, report, checking, stale, failure, manualKeys, wizard, openWizard, checkToken, matrix, gate, guard }
+  return { savedToken, report, checking, failure, wizard, openWizard, checkToken, matrix, gate,
+    hydrate, locked, reason, accounts, selection, manual, manualId, focusCredential }
 }

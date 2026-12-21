@@ -18,7 +18,7 @@ export function localIcons() {
       if (!id.startsWith(prefix)) return
       const icons = {}
       for (const file of fs.readdirSync('src/frontend', { recursive: true })) {
-        if (!file.endsWith('.vue') || prefix + group(file.replaceAll('\\', '/')) !== id) continue
+        if (!/\.(vue|js)$/.test(file) || prefix + group(file.replaceAll('\\', '/')) !== id) continue
         const source = path.resolve('src/frontend', file)
         this.addWatchFile(source)
         for (const [, name] of fs.readFileSync(source, 'utf8').matchAll(/tabler:([a-z0-9-]+)/g)) {

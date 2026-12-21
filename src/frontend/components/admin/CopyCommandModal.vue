@@ -1,13 +1,11 @@
 <script setup>
+import { useAgentCommand } from './useAgentCommand.js'
 import { Icon } from '@iconify/vue'
 import { computed, ref, watch } from 'vue'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
-import { copyTextToClipboard, GH_PROXY_OPTIONS } from '../../utils/adminApi.js'
-import { buildReportUrl } from '../../../shared/agentReport.js'
-import { getApiBaseByIndex } from '../../utils/config.js'
+import { GH_PROXY_OPTIONS } from '../../utils/adminApi.js'
 import { currentLang, t } from './i18n.js'
 import LockedControlGuard from './LockedControlGuard.vue'
-import { buildCustomInstallCommand } from '../../../shared/installCommand.js'
 import { hasInvalidInstanceChars } from '../../../shared/instanceCommand.js'
 import SegmentedControl from './SegmentedControl.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
@@ -21,9 +19,7 @@ const TARGET_OS_OPTIONS = [
 const props = defineProps({
   open: { type: Boolean, default: false },
   server: { type: Object, default: null },
-  apiSecret: { type: String, default: '' },
   settings: { type: Object, default: () => ({}) },
-  siteUa: { type: String, default: 'cfsm' },
   apiIndex: { type: Number, default: 0 }
 })
 
@@ -36,12 +32,10 @@ const installMode = ref('current-user')
 const ghProxy = ref('')
 const version = ref('')
 const pingSource = ref('')
-const copied = ref(false)
 
 watch(targetOs, os => {
   if (os !== 'linux') installMode.value = 'current-user'
   if (os === 'docker') ghProxy.value = pingSource.value = instance.value = ''
-  copied.value = false
 }, { flush: 'sync' })
 
 watch(() => props.open, (isOpen) => {
@@ -52,7 +46,6 @@ watch(() => props.open, (isOpen) => {
   ghProxy.value = ''
   version.value = ''
   pingSource.value = ''
-  copied.value = false
 })
 
 const installModeOptions = computed(() => [
@@ -67,33 +60,12 @@ const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
     : (currentLang.value === 'zh' ? o.labelZh : o.labelEn)
 })))
 
-const installCommand = computed(() => {
-  if (!props.server) return ''
-  const ua = String(props.siteUa || '').trim()
-  return buildCustomInstallCommand({
-    host: getApiBaseByIndex(props.apiIndex),
-    reportUrl: buildReportUrl(getApiBaseByIndex(props.apiIndex), props.settings),
-    targetOs: targetOs.value,
-    installMode: installMode.value,
-    ghProxy: targetOs.value === 'docker' ? '' : ghProxy.value,
-    version: version.value,
-    instance: targetOs.value === 'docker' ? '' : instance.value,
-    pingSource: targetOs.value === 'docker' ? '' : pingSource.value,
-    autoUpdate: Boolean(props.server.auto_update === 1 || props.server.auto_update === '1' || props.server.auto_update === true),
-    serverId: props.server.id,
-    secret: props.apiSecret,
-    ua: ua && ua !== 'cfsm' ? ua : ''
-  })
-})
-
-const commandLock = computed(() => instanceHasInvalidChars.value ? t('instanceError') : !props.apiSecret.trim() ? t('missingSecret') : '')
-const copyCmd = async () => {
-  if (commandLock.value) return
-  if (await copyTextToClipboard(installCommand.value)) {
-    copied.value = true
-    setTimeout(() => { copied.value = false }, 1600)
-  }
-}
+const blocked = computed(() => instanceHasInvalidChars.value ? t('instanceError') : '')
+const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAgentCommand(props, () => props.open && props.server && ({
+  os: targetOs.value, instanceName: instance.value, version: version.value,
+  useProxy: !!ghProxy.value, proxyUrl: targetOs.value === 'docker' ? '' : ghProxy.value,
+  mode: 'server', serverId: props.server.id, installMode: installMode.value, probeSource: targetOs.value === 'docker' ? '' : pingSource.value
+}), blocked)
 
 const isVisible = computed(() => Boolean(props.open && props.server))
 useStackedModalLayer(isVisible, () => emit('close'))
@@ -157,21 +129,20 @@ useStackedModalLayer(isVisible, () => emit('close'))
           </CollapsibleSection>
           <p v-if="settings.agent_report_host || settings.agent_report_path" class="rounded-lg bg-amber-500/10 px-3 py-2 leading-5 text-amber-800 dark:text-amber-300">{{ t('privateCommand') }}</p>
           <p v-if="settings.agent_report_host" class="rounded-lg bg-amber-100 px-3 py-2 text-amber-950 dark:bg-amber-950 dark:text-amber-100">{{ t('routeReminder') }}</p>
-          <p v-if="!apiSecret.trim()" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('missingSecret') }}</p>
-          <LockedControlGuard :locked="!!commandLock" :reason="commandLock" :visible-reason="false">
-            <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : installCommand }}</pre>
-          </LockedControlGuard>
+          <p class="text-xs leading-relaxed text-muted-foreground">{{ t('commandHint') }}</p>
+          <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">{{ t('retry') }}</button></p>
+          <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : preview }}</pre>
         </div>
 
         <div class="flex shrink-0 items-center justify-end border-t border-border/70 px-5 py-3">
           <div class="flex gap-2">
             <button type="button" class="h-8 rounded-lg border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted" @click="emit('close')">{{ t('cancelBtn') }}</button>
             <LockedControlGuard :block="false" :locked="!!commandLock" :reason="commandLock" :visible-reason="false">
-            <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="copyCmd">
-              <Icon :icon="copied ? 'tabler:check' : 'tabler:copy'" width="14" height="14" />
-              <span>{{ copied ? t('copiedBtn') : t('copyBtn') }}</span>
-            </button>
-          </LockedControlGuard>
+              <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950" :disabled="copying" @click="copyCmd">
+                <Icon :icon="copied ? 'tabler:check' : 'tabler:copy'" width="14" height="14" />
+                <span>{{ copied ? t('copiedBtn') : t('copyFullCommand') }}</span>
+              </button>
+            </LockedControlGuard>
           </div>
         </div>
       </div>

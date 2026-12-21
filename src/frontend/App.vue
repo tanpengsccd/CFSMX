@@ -52,6 +52,7 @@ const configLoaded = ref(false)
 const configError = ref('')
 const isPublicSite = ref(true)
 const siteConfigs = ref([])
+const visitorOnly = computed(() => siteConfigs.value.some(site => site.data?.visitor_only === true))
 const loginConfig = computed(() => siteConfigs.value[selectedApiIndex.value]?.data)
 const turnstileSiteKey = computed(() => String(loginConfig.value?.turnstile_site_key || '').trim())
 const turnstileLoginEnabled = computed(() =>
@@ -114,9 +115,10 @@ const applyConfigResults = (configs) => {
 
   const primary = valid[0].data
   serverVersion.value = valid.map(c => c.data.version).filter(Boolean).join(' / ')
-  isLoggedIn.value = valid.some(c => Boolean(c.data.authorization))
   wsTimeoutMinutes.value = normalizeLiveSocketTimeoutMinutes(primary.frontend_ws_timeout_minutes)
   siteConfigs.value = [...configs]
+  isLoggedIn.value = !visitorOnly.value && valid.some(c => Boolean(c.data.authorization))
+  if (visitorOnly.value && isAdminRoute.value) router.replace('/')
   embedAllowedOrigins.value = Array.isArray(primary.embed_allowed_origins) ? primary.embed_allowed_origins : []
   adminEmbedAllowedOrigins.value = Array.isArray(primary.admin_embed_allowed_origins) ? primary.admin_embed_allowed_origins : []
 
@@ -147,7 +149,7 @@ const applyConfigResults = (configs) => {
   }
 
   // Private site check: route in-SPA to /admin login without infinite reload loop!
-  isPublicSite.value = isTruthyConfig(primary.is_public)
+  isPublicSite.value = visitorOnly.value || isTruthyConfig(primary.is_public)
   if (!isPublicSite.value && !isLoggedIn.value && !isAdminRoute.value) {
     router.replace('/admin').catch(() => {})
   }
@@ -218,6 +220,7 @@ const onAdminLogout = async () => {
 
 provide('appState', {
   isLoggedIn,
+  visitorOnly,
   siteTitle,
   turnstileSiteKey,
   turnstileLoginEnabled,
@@ -326,6 +329,7 @@ const showAdminChrome = computed(() => !embedMode.value && showApp.value && isLo
       <AppHeader
         v-if="!embedMode"
         :site-title="siteTitle"
+        :visitor-only="!configLoaded || visitorOnly"
         :is-logged-in="isLoggedIn"
         :ws-status="wsStatus"
         :show-admin-chrome="showAdminChrome"

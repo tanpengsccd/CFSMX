@@ -1,15 +1,13 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { Icon } from '@iconify/vue'
-import { NOTIFICATION_CHANNEL_SECRET_FIELDS, NOTIFICATION_SECRET_MASK, NOTIFICATION_WEBHOOK_FORMATS,
+import { computed } from 'vue'
+import SecretField from './SecretField.vue'
+import { NOTIFICATION_CHANNEL_SECRET_FIELDS, NOTIFICATION_WEBHOOK_FORMATS,
   NOTIFICATION_WEBHOOK_METHODS } from '../../../shared/notificationChannels.js'
 import { t } from './i18n.js'
-import FieldHelpTip from './FieldHelpTip.vue'
 import SegmentedControl from './SegmentedControl.vue'
 
-const props = defineProps({ channel: { type: Object, required: true } })
+const props = defineProps({ saved: Object, channel: { type: Object, required: true } })
 const emit = defineEmits(['change'])
-const visible = ref({})
 const config = computed(() => props.channel.config)
 const recipients = computed(() => String(config.value.to || '').split(',').filter(Boolean))
 const secret = key => NOTIFICATION_CHANNEL_SECRET_FIELDS[props.channel.type].includes(key)
@@ -34,19 +32,6 @@ const choices = computed(() => ({
   format: NOTIFICATION_WEBHOOK_FORMATS.map(value => ({ value, label: value.toUpperCase() }))
 }))
 const labels = { method: 'settingsWebhookMethod', format: 'settingsWebhookFormat', headers: 'settingsWebhookHeaders', body: 'settingsWebhookBody' }
-// 密码输入框会吞掉换行。保留整段请求头，隐藏时只允许替换，展开后可逐行编辑。
-function pasteHeaders(event, key) {
-  if (key !== 'headers') return
-  const text = event.clipboardData?.getData('text/plain')
-  if (!text || !/[\r\n]/.test(text)) return
-  event.preventDefault()
-  const { value, selectionStart, selectionEnd } = event.target
-  set(key, (value.slice(0, selectionStart) + text + value.slice(selectionEnd)).slice(0, 4000))
-}
-function concealed(key) {
-  return config.value[key] === NOTIFICATION_SECRET_MASK ||
-    (key === 'headers' && !visible.value[key] && /[\r\n]/.test(config.value[key]))
-}
 function commitRecipients(event) {
   const input = event.target
   const values = input.value.split(/[\s,;，；]+/).filter(Boolean)
@@ -68,8 +53,6 @@ function recipientKey(event) {
     <div v-for="(_, key) in config" :key="key" class="min-w-0 space-y-1">
       <div class="flex items-center gap-1">
         <label :id="channel.id + '-' + key + '-label'" :for="channel.id + '-' + key">{{ t(labels[key] || 'field_' + key) }}</label>
-        <FieldHelpTip v-if="channel.type === 'webhook' && key === 'body'" :text="t('helpWebhook')" />
-        <FieldHelpTip v-else-if="secret(key)" :text="t('secretHint')" />
       </div>
       <SegmentedControl v-if="choices[key]" :model-value="config[key]" :options="choices[key]"
         :aria-labelledby="channel.id + '-' + key + '-label'" @update:model-value="set(key, $event)" />
@@ -79,22 +62,17 @@ function recipientKey(event) {
         <input :id="channel.id + '-' + key" class="min-h-8 min-w-0 flex-1 basis-40 font-mono" :placeholder="examples.to"
           @blur="commitRecipients" @keydown="recipientKey" @input="!$event.isComposing && /[,;，；\s]/.test($event.target.value) && commitRecipients($event)">
       </div>
-      <div v-else class="relative">
-        <textarea v-if="key === 'body' || key === 'headers' && visible[key]" :id="channel.id + '-' + key"
-          :value="concealed(key) ? '' : config[key]" :rows="key === 'body' ? 5 : 3" :maxlength="key === 'body' ? 8000 : 4000"
-          :placeholder="concealed(key) ? t('replaceToken') : examples[key]" class="w-full rounded-lg border border-input bg-background py-2 pr-12 pl-3 font-mono"
-          @input="set(key, $event.target.value)" />
-        <input v-else :id="channel.id + '-' + key" :value="concealed(key) ? '' : config[key]"
-          @paste="pasteHeaders($event, key)" :maxlength="key === 'headers' ? 4000 : undefined"
-          :type="key === 'port' ? 'number' : secret(key) && !visible[key] ? 'password' : 'text'" autocomplete="off"
-          :placeholder="concealed(key) ? t('replaceToken') : key === 'webhook_url' ? prefix : examples[key] || t('hint_' + key)"
-          class="setting-input" :class="{ 'pr-12!': secret(key) }"
-          @input="set(key, key === 'port' && $event.target.value ? Number($event.target.value) : $event.target.value)" />
-        <button v-if="key === 'headers' || secret(key) && config[key] !== NOTIFICATION_SECRET_MASK" type="button" class="absolute top-0 right-0 grid size-9 place-items-center text-muted-foreground"
-          :aria-label="t('showSecret')" :aria-pressed="!!visible[key]" @click="visible[key] = !visible[key]">
-          <Icon :icon="visible[key] ? 'tabler:eye-off' : 'tabler:eye'" width="16" />
-        </button>
-      </div>
+      <SecretField v-else-if="secret(key)" :id="channel.id + '-' + key" :model-value="config[key]"
+        :saved="saved?.[key]" :multiline="key === 'headers'" :maxlength="key === 'headers' ? 4000 : undefined"
+        :placeholder="key === 'webhook_url' ? prefix : examples[key] || t('hint_' + key)" @update:model-value="set(key, $event)" />
+      <textarea v-else-if="key === 'body'" :id="channel.id + '-' + key" :value="config[key]" rows="5" maxlength="8000"
+        :placeholder="examples[key]" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono"
+        @input="set(key, $event.target.value)" />
+      <input v-else :id="channel.id + '-' + key" :value="config[key]" :type="key === 'port' ? 'number' : 'text'"
+        autocomplete="off" :placeholder="examples[key] || t('hint_' + key)" class="setting-input"
+        @input="set(key, key === 'port' && $event.target.value ? Number($event.target.value) : $event.target.value)">
+      <p v-if="channel.type === 'webhook' && key === 'body'" class="hint">{{ t('helpWebhook') }}</p>
+      <p v-else-if="secret(key)" class="hint">{{ t('secretHint') }}</p>
     </div>
   </div>
 </template>

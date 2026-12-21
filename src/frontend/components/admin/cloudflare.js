@@ -21,7 +21,7 @@ export const requirements = {
   dns: ['zones', 'dns'],
   turnstile: ['account', 'turnstile'],
   waf: ['zones', 'waf'],
-  workers_routes: ['dns', 'workers_routes', 'host']
+  workers_routes: ['zones', 'dns', 'workers_routes', 'host']
 }
 
 export function isAccountTokenTurnstileUnsupported(report) {
@@ -62,7 +62,7 @@ export function upgradeFeatures(report, target) {
   })
 }
 
-export function permissionMatrix(report, { token, accountId, host, keys, manual }, t) {
+export function permissionMatrix(report, { token, accountId, host }, t) {
   const account = /^[a-f0-9]{32}$/i.test(accountId) && report?.accountIdConfigured !== false
   const status = { account: account ? 'ok' : 'missing_account_id', host: host ? 'ok' : 'missing_host' }
   const caps = report?.success && report.tokenConfigured !== false ? report.capabilities : null
@@ -117,15 +117,13 @@ export function permissionMatrix(report, { token, accountId, host, keys, manual 
       return t('dep_' + key) + ' · ' + t('status_' + status[key])
     }).join(' / ')
     const depChips = deps.map(chip)
-    if (name === 'turnstile' && keys) depChips.push({ label: t('manualKeys'), ok: true })
-    const bypass = name === 'turnstile' && (keys || manual)
     const invalidZone = status.zones === 'invalid_zone' && (deps.includes('zones') || deps.includes('dns'))
     const action = denied ? 'upgrade' : !token ? 'token'
       : missing.includes('account') ? 'account' : invalidZone ? 'zone'
         : missing.length === 1 && missing[0] === 'host' ? 'host' : 'check'
     const actionLabelKey = isTurnstileAccountBlocked ? 'resolve_switch_user_token' : ''
     gates[name] = {
-      locked: !bypass && !!missing.length,
+      locked: !!missing.length,
       lockReason: reason,
       depChips,
       action,

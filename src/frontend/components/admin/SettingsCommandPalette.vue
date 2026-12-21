@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAdminSession } from '../../composables/useAdminSession.js'
 import { currentLang, t } from '../../utils/i18n.js'
 
+import { adminIcons } from './navigation.js'
 import { settingsCatalog } from './settingsCatalog.js'
 import { jumpToSetting } from './settingFocus.js'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
@@ -23,12 +24,7 @@ const inputRef = ref(null)
 const query = ref('')
 const activeIndex = ref(0)
 
-const icons = {
-  cloudflare: 'tabler:cloud', notifications: 'tabler:bell', display: 'tabler:palette', security: 'tabler:shield-lock',
-  account: 'tabler:user-shield', ping: 'tabler:radar-2', servers: 'tabler:server-2', settings: 'tabler:settings',
-  database: 'tabler:database', apiMcp: 'tabler:plug-connected', themeStore: 'tabler:brush'
-}
-const CATALOG = settingsCatalog.map(item => ({ ...item, icon: icons[item.section || item.tab] }))
+const CATALOG = settingsCatalog.map(item => ({ ...item, icon: adminIcons[item.section || item.tab] }))
 useStackedModalLayer(settingsPaletteOpen, closeSettingsPalette)
 let previous
 const filteredItems = computed(() => {

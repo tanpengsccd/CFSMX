@@ -9,6 +9,8 @@ export const ADMIN_SECRET_FIELDS = Object.freeze([
   'cloudflare_token',
   'turnstile_secret_key',
   'tg_bot_token',
+  'notification_webhook_url',
+  'notification_webhook_headers',
   'cf_dns_token',
   'cf_waf_token',
   'app_password'

@@ -50,22 +50,24 @@ add('settings', 'notifications', [
 ])
 add('settings', 'cloudflare', [
   ['cf_token_template', 'cfUnifiedCredTitle', '凭证 创建 模板 权限 template cfsmx cfsm'],
-  ['cloudflare_account_id', 'Cloudflare Account ID', '账户 账号'],
+  ['manual_account', 'manualAccount', '选择 Cloudflare 账户 账号 Account ID'],
   ['cloudflare_token', 'Cloudflare API Token', '主令牌 凭据'],
-  ['cf_dns_zone_id', 'cfDdnsZoneIdLabel', '区域 默认 zone'],
+  ['cf_integrations', 'integrations', '集成能力 integrations zone'],
   ['cf_wizard', 'cfCreateTokenBtn', 'token template 预填 生成 权限 向导'],
-  ['cf_token_check', 'resolve_check', '权限体检 permission check tokens'],
+  ['cf_token_check', 'verifySave', '重新校验权限 权限体检 permission check tokens', 'action'],
   ['cf_quota_test', 'cfVerifyQuotaTitle', 'd1 workers durable objects quota 免费额度 配额 用量 测试 连接 dns test'],
-  ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关'],
-  ['cf_dns_notify', 'cfDdnsNotifyGlobal', 'ddns notifications 变动 通知'],
-  ['sec_turnstile', 'secTurnstileSectionTitle', 'captcha site key secret key scope managed 一键配置 自动配置 校验 验证码 防护 范围'],
-])
-add('settings', 'security', [
+  ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关', 'switch'],
+  ['cf_dns_notify', 'cfDdnsNotifyGlobal', 'ddns notifications 变动 通知', 'switch'],
+  ['sec_turnstile', 'secTurnstileSectionTitle', 'captcha site key secret key scope managed 一键配置 自动配置 校验 验证码 防护 范围', 'switch'],
+  ['cf_visitor_route', 'visitorRoute', '游客专用域 DNS workers route'],
   ['sec_edge', 'edgeTitle', 'rate limit 10s 限流 预览 规则 diff 撤销 合并 同步'],
   ['cf_waf_panel_hosts', 'protectedHosts', 'waf host 面板域名'],
   ['cf_ingest_route', 'routeTitle', 'dns workers route 脚本名 独立 隐藏 零 CT 建路'],
   ['waf_manual', 'manualWaf', '表达式 expression'],
-  ['auto_discovery', 'settingsAutoDiscovery', '自动接入 自动发现 auto discovery'],
+])
+add('settings', 'security', [
+  ['visitor_only_hosts', 'visitorHosts', '游客专用域 独立 域名 访客 visitor only public host 404'],
+  ['auto_discovery', 'discoveryTitle', '自动接入 自动发现 auto discovery', 'switch'],
   ['sec_surge', 'surgeTitle', 'surge shield auto 静态 熔断 强制 解除'],
   ['surge_thresholds', 'thresholds', 'surge shield cooldown snapshot ttl req ws 并发 建连 冷却 周期'],
   ['sec_report', 'reportTitle', 'agent ws 握手 鉴权 过渡 旧入口 /update'],

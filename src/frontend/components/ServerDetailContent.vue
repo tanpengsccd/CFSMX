@@ -1,6 +1,6 @@
 <script setup>
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
 import { showAdminToast } from '../composables/useAdminSession.js'
 import { fetchHistoryAll, getFlagRegionCode, isServerOnline } from '../utils/api.js'
 import { buildAdminEntryUrl, getBackendStaticAssetUrl } from '../utils/config.js'
@@ -51,6 +51,8 @@ const RANGE_OPTIONS = [
   { hours: 168, label: '7d' }
 ]
 
+const { visitorOnly } = inject('appState')
+const historyRanges = computed(() => visitorOnly.value ? RANGE_OPTIONS.filter(item => item.hours <= 24) : RANGE_OPTIONS)
 const selectedHours = ref(DEFAULT_HISTORY_HOURS)
 const historyRows = ref([])
 const historyDeferred = ref(false)
@@ -90,6 +92,7 @@ const loadHistory = async (hours = selectedHours.value) => {
 
 const selectRange = (hours) => {
   if (hours > 24 && !props.isLoggedIn) {
+    if (visitorOnly.value) return
     guestBlocked.value = true
     showAdminToast(t('guestLongHistoryTip'), 'error')
     return
@@ -430,7 +433,7 @@ const handleCopyIp = async (ip) => {
       <span class="text-xs font-semibold text-muted-foreground">{{ t('historyRange') }}</span>
       <div class="flex min-w-0 max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border/70 bg-muted/40 p-0.5">
         <button
-          v-for="item in RANGE_OPTIONS"
+          v-for="item in historyRanges"
           :key="item.hours"
           type="button"
           :title="item.hours > 24 && !isLoggedIn ? t('guestLongHistoryTip') : undefined"
@@ -451,7 +454,7 @@ const handleCopyIp = async (ip) => {
 
     <!-- Guest >24h prompt -->
     <div
-      v-if="guestBlocked"
+      v-if="guestBlocked && !visitorOnly"
       class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300"
     >
       <span>{{ t('guestLongHistoryTip') }}</span>
@@ -479,7 +482,7 @@ const handleCopyIp = async (ip) => {
 
     <div v-else-if="historyDeferred" role="status" class="flex items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/30 bg-emerald-500/5 px-4 py-8 text-xs leading-5 text-emerald-800 dark:text-emerald-200">
       <Icon icon="tabler:shield-pause" width="18" class="shrink-0" />
-      {{ t('shieldHistory') }}
+      {{ t(visitorOnly ? 'visitorShieldHistory' : 'shieldHistory') }}
     </div>
     <div v-else-if="historyRows.length === 0" class="py-8 text-center text-xs text-muted-foreground">
       {{ t('noHistoryData') }}

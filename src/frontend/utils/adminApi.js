@@ -189,6 +189,7 @@ export const ddnsFlagsToRecordTypes = ({ a = true, aaaa = true } = {}) => {
 }
 
 const dashboard = 'https://dash.cloudflare.com'
+export { dashboard as cloudflareDashboard }
 export const buildCloudflareTokenTemplateUrl = ({ name = 'CFSMX', features, permissions } = {}) => {
   const groups = templateKeys({ features, permissions }).map(value => {
     const [key, type] = value.split(':')
@@ -281,18 +282,20 @@ export const copyTextToClipboard = async (text) => {
   } catch {
     // fallback below
   }
+  let el, parent
   try {
-    const el = document.createElement('textarea')
+    el = document.createElement('textarea')
     el.value = str
     el.style.position = 'fixed'
     el.style.opacity = '0'
     document.body.appendChild(el)
+    parent = document.body
     el.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(el)
-    return ok
+    return document.execCommand('copy')
   } catch {
     return false
+  } finally {
+    parent?.removeChild(el)
   }
 }
 
@@ -565,7 +568,6 @@ export async function hydrateAdminServerForEdit(server, apiIndex = 0) {
       error: 'Missing server id',
       server: null,
       settings: null,
-      apiSecret: '',
       globalDdnsEnabled: false
     }
   }
@@ -574,7 +576,6 @@ export async function hydrateAdminServerForEdit(server, apiIndex = 0) {
     adminPost({ action: 'get_settings' }, apiIndex)
   ])
   const settings = (!cfgRes.error && cfgRes.data?.settings) ? cfgRes.data.settings : null
-  const apiSecret = (!cfgRes.error && cfgRes.data?.api_secret) ? cfgRes.data.api_secret : ''
   const globalDdnsEnabled = Boolean(
     !cfgRes.error &&
     (cfgRes.data?.settings?.cf_dns_enabled === true || cfgRes.data?.settings?.cf_dns_enabled === 'true')
@@ -584,7 +585,6 @@ export async function hydrateAdminServerForEdit(server, apiIndex = 0) {
       error: listRes.error || cfgRes.error || 'Settings unavailable',
       server: null,
       settings,
-      apiSecret,
       globalDdnsEnabled
     }
   }
@@ -595,7 +595,6 @@ export async function hydrateAdminServerForEdit(server, apiIndex = 0) {
       error: 'Server not found in admin list',
       server: null,
       settings,
-      apiSecret,
       globalDdnsEnabled
     }
   }
@@ -604,7 +603,6 @@ export async function hydrateAdminServerForEdit(server, apiIndex = 0) {
     server: mergeAdminServerFields(server, adminSrv, { apiIndex }),
     settings,
     ddnsLock: ddnsIssue(settings),
-    apiSecret,
     globalDdnsEnabled
   }
 }

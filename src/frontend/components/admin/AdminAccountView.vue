@@ -5,7 +5,6 @@ import { getApiBaseByIndex } from '../../utils/config.js'
 import { currentLang, en, t, zh } from './i18n.js'
 import PasskeyManager from './PasskeyManager.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
-import FieldHelpTip from './FieldHelpTip.vue'
 
 import LockedControlGuard from './LockedControlGuard.vue'
 
@@ -32,16 +31,18 @@ const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.a
   <CollapsibleSection id="sec_credentials" default-open icon="tabler:user-shield" :title="t('secAdminUserTitle')" :subtitle="t('loginSub')"
     :badge="form.password_configured ? t('passwordReady') : t('passwordNeeded')" :tone="form.password_configured ? 'neutral' : 'warning'">
     <div>
-      <label for="username">{{ t('adminUsername') }}</label><FieldHelpTip :text="t('helpUsername')" />
+      <label for="username">{{ t('adminUsername') }}</label>
       <input id="username" data-setting-id="username" v-model.trim="form.username" class="setting-input" autocomplete="username">
+      <p class="hint">{{ t('helpUsername') }}</p>
     </div>
-    <div class="flex items-center">
+    <div>
       <button type="button" class="action" :aria-expanded="changePassword" @click="togglePassword">
         {{ changePassword ? t('cancelBtn') : t('secChangePasswordBtn') }}
       </button>
-      <FieldHelpTip :text="t('helpPassword')" />
+      <span class="hint">{{ t('helpPassword') }}</span>
     </div>
-    <div v-show="changePassword" data-setting-id="password" class="space-y-3" @reveal-setting="changePassword = true">
+    <div class="cf-collapse-grid" :data-open="changePassword" :inert="!changePassword" data-setting-id="password" @reveal-setting="changePassword = true">
+      <div class="cf-collapse-inner"><div class="space-y-3">
       <label class="block">{{ t('secNewPassword') }}
         <input v-model="form.password" type="password" class="setting-input" autocomplete="new-password">
       </label>
@@ -50,6 +51,7 @@ const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.a
         <input v-model="form.confirm_password" type="password" class="setting-input" autocomplete="new-password">
       </label>
       <p v-if="form.confirm_password && form.password !== form.confirm_password" role="alert" class="text-rose-700 dark:text-rose-300">{{ t('passwordMismatch') }}</p>
+      </div></div>
     </div>
   </CollapsibleSection>
 
@@ -61,7 +63,7 @@ const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.a
     <div>
       <p v-if="!form.is_public" class="notice">{{ t('privateScope') }}</p>
       <label class="inline-flex items-center gap-2"><input v-model="form.is_public" type="checkbox">{{ t('settingsPublicAccess') }}</label>
-      <FieldHelpTip :text="t('helpPublic')" />
+      <span class="hint">{{ t('helpPublic') }}</span>
       <p class="notice">{{ t('privateRisk') }}</p>
     </div>
     <div v-if="hasLegacyPassword" data-setting-id="app_password" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-3 text-amber-900 dark:text-amber-200">

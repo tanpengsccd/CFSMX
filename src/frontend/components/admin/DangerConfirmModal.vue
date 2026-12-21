@@ -14,10 +14,10 @@ function finish(answer) {
   settle?.(answer)
   settle = null
 }
-function confirm(title, target, impact, word = '') {
+function confirm(title, target, impact, word = '', warning = '') {
   if (request.value) return Promise.resolve(false)
   typed.value = ''
-  request.value = { title, target, impact, word }
+  request.value = { title, target, impact, word, warning }
   nextTick(() => dialog.value?.showModal())
   return new Promise(resolve => { settle = resolve })
 }
@@ -31,7 +31,8 @@ defineExpose({ confirm })
     <div v-if="request" class="space-y-4 p-5 text-sm">
       <h2 class="font-semibold">{{ request.title }}</h2>
       <p class="rounded-lg bg-muted p-3 font-mono text-xs whitespace-pre-line wrap-anywhere">{{ request.target }}</p>
-      <p class="whitespace-pre-line">{{ request.impact }}</p>
+      <p class="whitespace-pre-line wrap-anywhere">{{ request.impact }}</p>
+      <p v-if="request.warning" role="alert" class="rounded-lg bg-rose-100 p-3 font-semibold whitespace-pre-line wrap-anywhere text-rose-900 dark:bg-rose-950 dark:text-rose-100">{{ request.warning }}</p>
       <label v-if="request.word" class="block">
         {{ t('confirmWord', { word: request.word }) }}
         <input v-model="typed" autocomplete="off" class="mt-1 block w-full rounded-lg border border-input bg-background p-2">

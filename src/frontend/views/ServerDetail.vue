@@ -42,7 +42,6 @@ const userDeclinedTimeout = ref(false)
 
 // Admin-only lazy hydration & stacked modal state
 const adminSettings = ref({})
-const adminApiSecret = ref('')
 const ddnsLock = ref('globalDdnsOff')
 const adminGlobalDdnsEnabled = ref(false)
 const adminHydrated = ref(false)
@@ -120,7 +119,6 @@ const hydrateAdminData = async ({ silent = true } = {}) => {
       sysConfig: server.value?.sysConfig || hydrated.server.sysConfig
     }
     adminSettings.value = hydrated.settings || {}
-    adminApiSecret.value = hydrated.apiSecret || ''
     adminGlobalDdnsEnabled.value = Boolean(hydrated.globalDdnsEnabled)
     ddnsLock.value = hydrated.ddnsLock
     adminHydrated.value = true
@@ -156,7 +154,6 @@ const handleOpenEdit = async () => {
     }
     editSettings.value = hydrated.settings || {}
     adminSettings.value = hydrated.settings || {}
-    adminApiSecret.value = hydrated.apiSecret || ''
     adminGlobalDdnsEnabled.value = Boolean(hydrated.globalDdnsEnabled)
     ddnsLock.value = hydrated.ddnsLock
     if (adminMode.value) {
@@ -449,7 +446,6 @@ watch([serverId, apiIndex], () => {
   server.value = null
   adminSettings.value = {}
   editSettings.value = {}
-  adminApiSecret.value = ''
   userDeclinedTimeout.value = false
   adminHydrateSeq++
   adminHydrated.value = false
@@ -577,9 +573,7 @@ onBeforeUnmount(() => {
       v-if="adminMode && Boolean(copyCmdServer)"
       :open="Boolean(copyCmdServer)"
       :server="copyCmdServer"
-      :api-secret="adminApiSecret"
       :settings="adminSettings"
-      :site-ua="adminSettings.ua || 'cfsm'"
       :api-index="apiIndex"
       @close="copyCmdServer = null"
     />

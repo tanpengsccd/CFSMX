@@ -81,6 +81,6 @@ test('通知状态只返回布尔值，折叠头不泄露凭据或目标', () =>
   ch.config.chat_id = ''
   assert.equal(hasEnabledNotificationChannel({ notification_channels: [ch] }), false)
   const view = read('components/admin/AdminSettingsView.vue')
-  assert.match(read('components/admin/NotificationChannelFields.vue'), /secret\(key\) && !visible\[key\] \? 'password'/)
+  assert.match(read('components/admin/NotificationChannelFields.vue'), /<SecretField v-else-if="secret\(key\)"/)
   assert.doesNotMatch(view, /:badge="[^"]*form\.(tg_bot_token|tg_chat_id|notification_webhook_url)/)
 })

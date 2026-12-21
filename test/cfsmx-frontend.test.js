@@ -231,7 +231,7 @@ test('访客默认值单一保存，兼容旧地图字段，本机地图与省�
   const settings = component('AdminSettingsView')
   assert.doesNotMatch(settings, /form\.display_mode|turnstileMode|wss_report_hours|long_history_points/)
   assert.doesNotMatch(settings.split('v-model="form.default_language"')[1].split('/>')[0], /zh-TW|日本語/)
-  assert.match(settings, /mode: 'managed'/)
+  assert.match(readFileSync(new URL('../src/frontend/components/admin/useCloudflareActions.js', import.meta.url), 'utf8'), /mode: 'managed'/)
   assert.match(settings, /appearance\.defaultViewMode/)
   assert.match(settings, /v-if="hasExternalTheme".*theme_extra/)
   assert.match(settings, /theme_options: \{ ...extensions, ...fields/)
@@ -258,7 +258,7 @@ test('Docker 切换清理不受支持参数，编辑节点仅跳转 DDNS', () =>
   const copy = component('CopyCommandModal')
   assert.match(copy, /if \(os === 'docker'\) ghProxy.value = pingSource.value = instance.value = ''/)
   for (const key of ['ghProxy', 'pingSource']) {
-    assert.ok(copy.includes(key + ": targetOs.value === 'docker' ? ''"))
+    assert.ok(copy.includes((key === 'ghProxy' ? 'proxyUrl' : 'probeSource') + ": targetOs.value === 'docker' ? ''"))
     assert.match(copy, new RegExp('v-if="targetOs !== .docker."[^>]*>\\s*(?:<label[^>]*>)?\\s*{{ t...?' + key))
   }
   assert.match(copy, /<CollapsibleSection id="install_options"/)

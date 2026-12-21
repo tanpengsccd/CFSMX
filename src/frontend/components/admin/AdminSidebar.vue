@@ -7,7 +7,7 @@ import { useTheme } from '../../composables/useTheme.js'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 import { getApiBases, hasMultipleApiBases } from '../../utils/config.js'
 import { currentLang, t, toggleLanguage } from '../../utils/i18n.js'
-import { adminTabs, settingsSections } from './navigation.js'
+import { adminTabs, settingsSections, adminIcons as icons } from './navigation.js'
 import ControlIcon from '../ui/ControlIcon.vue'
 import FieldHelpTip from './FieldHelpTip.vue'
 
@@ -21,10 +21,6 @@ const {
 } = useAdminSession()
 const { themeMode, cycleThemeMode } = useTheme()
 const themeTitle = computed(() => t({ light: 'themeLight', dark: 'themeDark', auto: 'themeAuto' }[themeMode.value]))
-const icons = {
-  servers: 'tabler:server-2', settings: 'tabler:settings', account: 'tabler:user-shield',
-  apiMcp: 'tabler:plug-connected', database: 'tabler:database', themeStore: 'tabler:palette'
-}
 const active = computed(() => route.path === '/admin' ? activeAdminTab.value : route.path === '/' ? 'servers' : '')
 const expanded = computed(() => sidebarExpanded.value || mobileSidebarOpen.value)
 const flyout = ref(false)

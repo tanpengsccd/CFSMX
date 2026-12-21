@@ -2,7 +2,6 @@
 import { t } from './i18n.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import LockedControlGuard from './LockedControlGuard.vue'
-import FieldHelpTip from './FieldHelpTip.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import { jumpToSetting } from './settingFocus.js'
 
@@ -25,7 +24,7 @@ function add() {
           <input v-model.trim="rule.name" class="setting-input !mt-0" :aria-label="t('ruleName')" :placeholder="t('ruleName')" maxlength="64">
           <button type="button" class="action shrink-0" @click="rules.splice(i,1)">{{ t('deleteBtn') }}</button>
         </div>
-        <div class="grid gap-3 sm:grid-cols-3">
+        <div class="grid items-end gap-3 sm:grid-cols-3">
           <label>{{ t('metricLabel') }}
             <select v-model="rule.metric" class="setting-input cf-select">
               <option v-for="(label, metric) in metrics" :key="metric" :value="metric">{{ label }}</option>
@@ -39,11 +38,11 @@ function add() {
         <div class="flex flex-wrap items-center gap-2">
           <SegmentedControl v-model="rule.mode" :options="[{ value:'average', label:t('averageMode') }, { value:'continuous', label:t('continuousMode') }]" />
           <span class="hint">{{ t('allNodes') }}</span>
-          <FieldHelpTip v-if="rule.servers?.length" :text="t('legacyScope', { n: rule.servers.length })" />
+          <span v-if="rule.servers?.length" class="hint">{{ t('legacyScope', { n: rule.servers.length }) }}</span>
         </div>
       </div>
       <button v-if="rules.length < 20" type="button" class="action" @click="add">{{ t('addRule') }}</button>
-      <FieldHelpTip :text="t('helpResource')" />
+      <span class="hint">{{ t('helpResource') }}</span>
     </LockedControlGuard>
   </CollapsibleSection>
 </template>

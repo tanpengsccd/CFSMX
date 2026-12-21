@@ -1,8 +1,10 @@
+import { ADMIN_SECRET_FIELDS, LEGACY_SECRET_MASK, isSecretMaskSentinel } from '../../../shared/secretMask.js'
 import { REPORT_DEFAULTS, normalizeReportSettings } from '../../../shared/agentReport.js'
 import { SECURITY_DEFAULTS, SECURITY_RANGES, hostname, normalizeSecuritySettings } from '../../../shared/securitySettings.js'
 
 export { generateReportPath } from '../../../shared/agentReport.js'
-export const tokenMask = '***configured***'
+const secretFields = new Set([...ADMIN_SECRET_FIELDS, 'jwt_secret', 'password'])
+export const tokenMask = LEGACY_SECRET_MASK
 export const ranges = SECURITY_RANGES
 export const securityDefaults = Object.fromEntries(
   Object.entries({ ...REPORT_DEFAULTS, ...SECURITY_DEFAULTS }).map(([key, value]) =>
@@ -57,7 +59,7 @@ function normalizeReportSettingsSafe(value) {
 export function changedSettings(before, after, panel) {
   const patch = {}
   for (const [key, raw] of Object.entries(after)) {
-    if (raw === undefined || String(raw).trim() === tokenMask) continue
+    if (raw === undefined || (isSecretMaskSentinel(raw) && (raw.trim() === tokenMask || secretFields.has(key)))) continue
     if (JSON.stringify(before[key]) === JSON.stringify(raw)) continue
     let value
     try {

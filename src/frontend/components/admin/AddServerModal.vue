@@ -10,7 +10,6 @@ import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
-  apiSecret: String,
   settings: { type: Object, default: () => ({}) },
   groups: { type: Array, default: () => [] },
   apiIndex: { type: Number, default: 0 }
@@ -77,8 +76,8 @@ const submit = async () => {
           <SegmentedControl v-model="mode" :aria-label="t('addServerTitle')" :disabled="saving"
             :options="[{ value: 'manual', label: t('manualAdd') }, { value: 'auto', label: t('autoDiscoveryBtn') }]" />
         </div>
-        <AutoDiscoveryPanel v-if="mode === 'auto'" :api-index="apiIndex" :api-secret="apiSecret" :settings="settings"
-          :site-ua="settings.ua || 'cfsm'" :enabled="String(settings.auto_discovery) === 'true'" @close="emit('close')" />
+        <AutoDiscoveryPanel v-if="mode === 'auto'" :api-index="apiIndex" :settings="settings"
+          :enabled="String(settings.auto_discovery) === 'true'" @close="emit('close')" />
         <form v-else class="min-h-0 overflow-y-auto" @submit.prevent="submit">
         <div class="space-y-3.5 px-5 py-4 text-xs">
           <div>

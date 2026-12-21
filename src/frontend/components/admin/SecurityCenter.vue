@@ -6,7 +6,6 @@ import { currentLang, t } from './i18n.js'
 import { generateReportPath, reportLock } from './securitySettings.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import LockedControlGuard from './LockedControlGuard.vue'
-import FieldHelpTip from './FieldHelpTip.vue'
 import { jumpToSetting } from './settingFocus.js'
 import SurgeShield from './SurgeShield.vue'
 
@@ -36,37 +35,38 @@ const generate = () => {
 </script>
 
 <template>
-  <SurgeShield :form="form" :is-public="isPublic" :api-index="apiIndex" :panel="panel" />
   <CollapsibleSection id="sec_report" icon="tabler:route" :title="t('reportTitle')" :subtitle="t('reportSub')"
     :badge="summary" :tone="form.agent_report_host || form.agent_report_path ? 'on' : 'neutral'">
     <div class="grid gap-4">
       <div>
-        <label for="report-host">{{ t('reportHost') }}</label><FieldHelpTip :text="t('helpHost')" />
+        <label for="report-host">{{ t('reportHost') }}</label>
         <input id="report-host" data-setting-id="agent_report_host" class="setting-input" v-model.trim="form.agent_report_host" autocomplete="off" spellcheck="false" placeholder="ingest.example.com">
+        <p class="hint">{{ t('helpHost') }}</p>
       </div>
       <div>
-        <label for="report-path">{{ t('reportPath') }}</label><FieldHelpTip :text="t('helpPath')" />
+        <label for="report-path">{{ t('reportPath') }}</label>
         <input id="report-path" data-setting-id="agent_report_path" class="setting-input" v-model.trim="form.agent_report_path" autocomplete="off" spellcheck="false" placeholder="/update">
+        <p class="hint">{{ t('helpPath') }}</p>
       </div>
     </div>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="hint">{{ zh ? '留空时使用面板域名和 /update。路径区分大小写。' : 'Defaults to the panel and /update. Paths are case-sensitive.' }}</span>
-        <button type="button" class="action" @click="generate">
-          <Icon icon="tabler:dice" width="16" />{{ zh ? '一键生成 144 位高熵路径' : 'Generate 144-bit path' }}
-        </button>
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <button type="button" class="action" @click="generate">
+        <Icon icon="tabler:dice" width="16" />{{ zh ? '一键生成 144 位高熵路径' : 'Generate 144-bit path' }}
+      </button>
+    </div>
     <CollapsibleSection id="ua" :title="t('secCustomUa')" :badge="ua && ua !== 'cfsm' ? t('customized') : t('stateDefault')">
-      <label for="agent-ua">{{ t('secCustomUa') }}</label><FieldHelpTip :text="t('helpUA')" />
+      <label for="agent-ua">{{ t('secCustomUa') }}</label>
       <input id="agent-ua" class="setting-input" v-model.trim="ua">
+      <p class="hint">{{ t('helpUA') }}</p>
     </CollapsibleSection>
     <div v-if="reportChanged" class="notice space-y-2">
       <p>{{ t('reportChanged') }}</p>
-      <button type="button" class="action" @click="jumpToSetting('sec_edge')">{{ t('goEdge') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
     </div>
     <div class="divide-y divide-border">
       <div v-for="[key, title, hint] in switches" :key="key" class="py-2">
         <div class="flex items-center gap-1">
-          <strong>{{ title }}</strong><FieldHelpTip :text="t('help_' + key)" />
+          <strong>{{ title }}</strong>
         </div>
         <LockedControlGuard :locked="Boolean(reportLock(key, form))" :reason="reportLock(key, form) ? t('need_' + reportLock(key, form)) : ''"
           :action-label="t(reportLock(key, form) === 'agent_report_path' ? 'goPath' : 'goHost')" :action="() => jumpToSetting(reportLock(key, form))">
@@ -75,6 +75,7 @@ const generate = () => {
             <span :class="key === 'agent_ws_require_handshake_auth' ? 'text-rose-700 dark:text-rose-300' : 'hint'">{{ hint }}</span>
           </label>
         </LockedControlGuard>
+        <p class="hint">{{ t('help_' + key) }}</p>
       </div>
     </div>
     <CollapsibleSection id="report_guide" icon="tabler:list-check" :title="t('migrationTitle')" :subtitle="t('migrationSub')" badge="4">
@@ -86,8 +87,9 @@ const generate = () => {
         </ol>
     </CollapsibleSection>
     <div class="flex flex-wrap gap-2">
-      <button type="button" class="action" @click="jumpToSetting('cf_ingest_route')">{{ t('goRoute') }} ↗</button>
-      <button type="button" class="action" @click="jumpToSetting('sec_edge')">{{ t('goEdge') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('cf_ingest_route', 'cloudflare')">{{ t('goRoute') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
     </div>
   </CollapsibleSection>
+  <SurgeShield :form="form" :is-public="isPublic" :api-index="apiIndex" :panel="panel" />
 </template>

@@ -12,7 +12,7 @@ import DangerConfirmModal from './DangerConfirmModal.vue'
 import NotificationChannelFields from './NotificationChannelFields.vue'
 
 const channels = defineModel({ type: Array, required: true })
-const props = defineProps({ apiIndex: Number, context: Object })
+const props = defineProps({ apiIndex: Number, context: Object, saved: Array })
 const icons = {
   telegram: 'tabler:brand-telegram', feishu: 'tabler:feather', dingtalk: 'tabler:brand-dingtalk',
   wecom: 'tabler:brand-wechat', bark: 'tabler:device-mobile-message', smtp: 'tabler:mail',
@@ -158,7 +158,7 @@ async function testChannels(single) {
       </div>
       <div :id="'fields-' + ch.id" class="cf-collapse-grid" :data-open="expanded.has(ch.id)" :inert="!expanded.has(ch.id)">
         <div class="cf-collapse-inner">
-          <NotificationChannelFields :channel="ch" @change="update(ch, { config: $event })" />
+          <NotificationChannelFields :channel="ch" :saved="saved?.find(item => item.id === ch.id && item.type === ch.type)?.config" @change="update(ch, { config: $event })" />
         </div>
       </div>
     </article>

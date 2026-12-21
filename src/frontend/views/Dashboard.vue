@@ -154,7 +154,6 @@ const regionStats = ref({})
 const searchQuery = ref('')
 
 // Admin-only management state (only populated when adminMode is true or hydrated on demand)
-const adminApiSecret = ref('')
 const ddnsLock = ref('globalDdnsOff')
 const adminSettings = ref({})
 const adminSettingsLoaded = ref(false)
@@ -439,7 +438,6 @@ const loadAdminOverlay = async () => {
     if (destroyed || !adminMode.value || request !== overlayRequest || selectedApiIndex.value !== apiIdx) return
 
     if (!cfgRes.error && cfgRes.data?.settings) {
-      adminApiSecret.value = cfgRes.data.api_secret || ''
       adminSettings.value = cfgRes.data.settings || {}
       adminSettingsLoaded.value = true
       ddnsLock.value = ddnsIssue(adminSettings.value)
@@ -451,7 +449,6 @@ const loadAdminOverlay = async () => {
       adminSettingsLoaded.value = false
       ddnsLock.value = 'globalDdnsOff'
       adminSettings.value = {}
-      adminApiSecret.value = ''
       showAdminToast(cfgRes.error || t('loadError'), 'error')
     }
 
@@ -566,7 +563,6 @@ watch([adminMode, selectedApiIndex], () => {
   quickDdnsServer.value = copyCmdServer.value = deleteServerTarget.value = editServerTarget.value = null
   adminSettingsLoaded.value = false
   adminSettings.value = {}
-  adminApiSecret.value = ''
   if (adminMode.value) loadAdminOverlay()
 }, { flush: 'sync' })
 
@@ -1500,7 +1496,7 @@ const handleOpenEditServer = async (server) => {
       />
       <AddServerModal
         :open="showAddModal"
-        :key="selectedApiIndex" :api-secret="adminApiSecret" :settings="adminSettings"
+        :key="selectedApiIndex" :settings="adminSettings"
         :groups="groups.filter(g => g !== 'all')"
         :api-index="selectedApiIndex"
         @close="showAddModal = false"
@@ -1517,9 +1513,7 @@ const handleOpenEditServer = async (server) => {
         :key="`command-${selectedApiIndex}`"
         :open="Boolean(copyCmdServer)"
         :server="copyCmdServer"
-        :api-secret="adminApiSecret"
         :settings="adminSettings"
-        :site-ua="adminSettings.ua || 'cfsm'"
         :api-index="copyCmdServer?.apiIndex ?? selectedApiIndex"
         @close="copyCmdServer = null"
       />

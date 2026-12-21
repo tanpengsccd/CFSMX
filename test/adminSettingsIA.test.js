@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { createServer } from 'vite'
-import { h, nextTick, ref } from 'vue'
+import { createSSRApp, h, nextTick, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import { adminTabs, settingsSections } from '../src/frontend/components/admin/navigation.js'
+import { adminTabs, settingsSections, adminIcons } from '../src/frontend/components/admin/navigation.js'
 import { settingsCatalog } from '../src/frontend/components/admin/settingsCatalog.js'
 import { changedSettings, createSessionSecret, isPanelHost, reportLock, securityForm, shieldPresets, tokenMask } from '../src/frontend/components/admin/securitySettings.js'
 import { areAdminRouteQueriesEqual, buildAdminRouteQuery, parseDdnsDomains, resolveAdminTab } from '../src/frontend/utils/adminApi.js'
@@ -20,14 +20,17 @@ import { normalizeSecuritySettings } from '../src/shared/securitySettings.js'
 const read = file => readFileSync(new URL('../src/frontend/' + file, import.meta.url), 'utf8')
 const component = name => read('components/admin/' + name + '.vue')
 let server
-async function render(name, props, slots) {
+async function loadView(name) {
   server ??= await createServer({
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     appType: 'custom'
   })
   const { default: view } = await server.ssrLoadModule('/src/frontend/components/admin/' + name + '.vue')
-  return renderToString(h(view, props, slots))
+  return view
+}
+async function render(name, props, slots) {
+  return renderToString(h(await loadView(name), props, slots))
 }
 after(async () => server?.close())
 
@@ -77,7 +80,7 @@ test('全部折叠区都有唯一双语命令和正确的路由归属', () => {
   }
   for (const [name, section] of Object.entries({
     AdminAccountView: 'account', SecurityCenter: 'security', SurgeShield: 'security',
-    EdgeProtection: 'security', ResourceAlertRules: 'notifications', AdminSettingsView: ''
+    EdgeProtection: 'cloudflare', ResourceAlertRules: 'notifications', AdminSettingsView: ''
   })) {
     const source = component(name)
     for (const [, id] of source.matchAll(/<CollapsibleSection id="([^"]+)"/g)) {
@@ -156,7 +159,7 @@ test('保存校验失败时两种接口能定位到同一配置区', () => {
     ['invalidAppPassword', 'invalid_app_password', ['app_password', '', 'account']],
     ['invalidUserAgent', 'invalid_user_agent', ['ua', 'security']],
     ['invalidPingNodeFormat', 'invalid_ping_node', ['ping_nodes', 'ping']],
-    ['turnstileSecretKeyRequired', 'turnstile_secret_key_required', ['turnstile_secret_key', 'cloudflare']],
+    ['turnstileSecretKeyRequired', 'turnstile_secret_key_required', ['sec_turnstile', 'cloudflare']],
     ['notificationWebhookUrlRequired', 'webhook_url_required', ['notif_channels', 'notifications']]
   ]) {
     assert.deepEqual(settingErrorTarget({ code: 400, error }), target)
@@ -215,7 +218,7 @@ test('通知与资源告警共用折叠门禁，浏览器超时独立于 WSS 时
   assert.doesNotMatch(source, /wss_report_hours|long_history_points/)
   assert.match(source, /frontend_ws_timeout_minutes/)
   assert.doesNotMatch(source, /:disabled="!form.wss_report_enabled"/)
-  for (const condition of ['!hasCfToken', '!hasTurnstileKeys',
+  for (const condition of ['locked', '!savedChannel',
     '!hasConfiguredNotificationChannel', 'hasConfiguredNotificationChannel && !expireReminderEnabled']) {
     assert.ok(source.includes(':locked="' + condition + '"'), condition)
   }
@@ -352,7 +355,7 @@ test('默认用户令牌、低频高级项和单层管理入口', async () => {
   assert.match(dashboard, /offlineLast: !canReorder.value/)
   assert.match(component('AddServerModal'), /<AutoDiscoveryPanel/)
   assert.match(component('AutoDiscoveryPanel'), /'security', 'auto_discovery'/)
-  assert.match(component('AdminSettingsView'), /=== 'security'">.*<SecurityCenter.*<EdgeProtection.*id="auto_discovery"/s)
+  assert.match(component('AdminSettingsView'), /=== 'cloudflare'">.*<EdgeProtection.*=== 'security'">.*id="visitor_only_hosts".*<SecurityCenter.*id="auto_discovery"/s)
   assert.match(component('AdminThemeStoreView'), /themeVisitorTitle.*<CollapsibleSection id="advanced_admin_theme"/s)
   for (const [name, ids] of Object.entries({
     EditServerModal: ['node_probes', 'node_agent', 'node_extra', 'node_overage'],
@@ -366,4 +369,130 @@ test('默认用户令牌、低频高级项和单层管理入口', async () => {
   assert.match(component('ServerDetailAdminPanel'), /emit\('copy-cmd', server\)/)
   assert.match(component('AdminRowActions'), /v-if="compact"/)
   assert.doesNotMatch(read('components/ColumnManagerPopover.vue'), /toggle-pin|tabler:pin/)
+})
+
+test('双菜单归属和命令类型一致，凭据卡只在无账户时提供手填兜底', () => {
+  for (const [section, ids] of Object.entries({
+    cloudflare: ['cf_quota_test', 'cf_dns_enabled', 'sec_turnstile', 'cf_ingest_route', 'cf_visitor_route', 'sec_edge'],
+    security: ['visitor_only_hosts', 'sec_report', 'sec_surge', 'auto_discovery']
+  })) {
+    for (const id of ids) assert.equal(settingsCatalog.find(item => item.id === id)?.section, section)
+  }
+  for (const id of ['cf_dns_enabled', 'cf_dns_notify', 'sec_turnstile']) {
+    assert.equal(settingsCatalog.find(item => item.id === id).badgeType, 'switch')
+  }
+  const source = component('AdminSettingsView')
+  assert.match(source, /v-if="manual" id="manual_account"[\s\S]*v-model.trim="manualId"/)
+  assert.doesNotMatch(source, /v-model(?:\.trim)?="form\.(?:cloudflare_account_id|cf_dns_zone_id|turnstile_secret_key|cf_dns_enabled)"/)
+  assert.match(source, /data-setting-id="cf_integrations"[\s\S]*<LockedControlGuard :locked="locked"[\s\S]*id="cf_quota_test"[\s\S]*<IntegrationSwitch id="cf_dns_enabled"[\s\S]*<IntegrationSwitch id="sec_turnstile"[\s\S]*<EdgeProtection[\s\S]*<\/LockedControlGuard>/)
+  assert.match(component('EdgeProtection'), /zones\.value\.every/)
+  assert.match(component('EdgeProtection'), /visitorZones/)
+})
+
+test('大容器锁只有一层可聚焦触发器，子项开关始终处于禁用的 fieldset 内', async () => {
+  const props = { locked: true, reason: 'token' }
+  await render('LockedControlGuard', props)
+  const { default: toggle } = await server.ssrLoadModule('/src/frontend/components/admin/IntegrationSwitch.vue')
+  const html = await render('LockedControlGuard', props, { default: () => h(toggle, {
+    id: 'sec_turnstile', title: 'Turnstile', icon: 'tabler:shield-check', show: true,
+    gate: { locked: true, lockReason: 'permission', depChips: [] }
+  }) })
+  assert.equal(html.match(/data-lock-trigger/g)?.length, 1)
+  assert.match(html, /<fieldset disabled inert[\s\S]*role="switch"[\s\S]*<\/fieldset>/)
+  assert.equal(html.match(/role="switch"/g)?.length, 1)
+})
+
+test('游客域标签拆分和去重，防自锁错误定位到本地域名页，访客导航先检查配置', async () => {
+  const { normalizeFqdnHost, validateVisitorHostPolicy } = await import('../src/shared/visitorHost.js')
+  const tags = parseDdnsDomains('A.example.com; b.example.com,A.example.com')
+  assert.deepEqual(tags, ['a.example.com', 'b.example.com'])
+  assert.ok(tags.every(normalizeFqdnHost))
+  assert.ok(!normalizeFqdnHost('bad/path'))
+  assert.match(component('DdnsDomainTagInput'), /e\.isComposing \|\| composing\.value/)
+  assert.match(component('DdnsDomainTagInput'), /@paste="handlePaste"/)
+  const policy = { currentHost: 'admin.example.com', visitorHostsRaw: tags.join(','), isPublic: true }
+  for (const [code, overrides] of Object.entries({
+    invalid_visitor_only_host: { visitorHostsRaw: 'bad/path' },
+    visitor_host_self_lockout: { currentHost: tags[0] },
+    visitor_host_conflict: { agentReportHost: tags[1] },
+    visitor_host_requires_public: { isPublic: false }
+  })) {
+    assert.equal(validateVisitorHostPolicy({ ...policy, ...overrides }).code, code)
+    assert.deepEqual(settingErrorTarget({ code }), ['visitor_only_hosts', 'security'])
+  }
+  const router = read('router/index.js')
+  assert.match(router, /router\.beforeEach[\s\S]*admin\|login[\s\S]*await loadSiteConfigsOnce\(\)[\s\S]*visitor_only === true[\s\S]*path: '\/', replace: true/)
+  assert.match(read('components/AppHeader.vue'), /!visitorOnly && !isLoggedIn/)
+  assert.match(read('App.vue'), /:visitor-only="!configLoaded \|\| visitorOnly"/)
+})
+
+test('游客专用域在熔断横幅及节点历史中也不展示后台入口，普通访客保留登录引导', async t => {
+  const banner = await loadView('../ShieldBanner')
+  const detail = await loadView('../ServerDetailContent')
+  const { shields } = await server.ssrLoadModule('/src/frontend/utils/shieldMonitor.js')
+  shields.set(0, { active: true, snapshotTtlSec: 45 })
+  t.after(() => shields.delete(0))
+  const renderPublic = (view, visitorOnly, props = {}) => {
+    const app = createSSRApp(view, props)
+    app.provide('appState', { visitorOnly: ref(visitorOnly) })
+    return renderToString(app)
+  }
+  const props = { server: {}, pingOnly: true }
+  assert.match(await renderPublic(banner, false), /href="[^"]*admin/)
+  assert.match(await renderPublic(detail, false, props), /aria-label="7d - /)
+  const shield = await renderPublic(banner, true)
+  const history = await renderPublic(detail, true, props)
+  assert.match(shield, /45/)
+  assert.match(history, /aria-label="24h"/)
+  assert.doesNotMatch(shield + history, /href=|登录|sign in|admin login|aria-label="(?:3d|7d)/i)
+})
+
+test('已存密钥只读，重新输入可核对和取消，通知渠道所有敏感字段均使用服务端掩码', async () => {
+  const { NOTIFICATION_CHANNEL_SECRET_FIELDS, maskNotificationChannel } = await import('../src/shared/notificationChannels.js')
+  const { checkChannelDraft } = await import('../src/frontend/utils/notificationDraft.js')
+  const mask = 'demo••••lder'
+  const stored = await render('SecretField', { saved: mask, modelValue: mask })
+  assert.match(stored, /readonly/)
+  assert.doesNotMatch(stored, /aria-pressed/)
+  const fresh = await render('SecretField', { saved: mask, modelValue: 'demo_token_placeholder' })
+  assert.match(fresh, /type="password"/)
+  assert.match(fresh, /aria-pressed="false"/)
+  assert.match(component('SecretField'), /value\.value = props\.saved/)
+  assert.deepEqual(changedSettings({}, { cloudflare_token: mask, turnstile_secret_key: mask }), {})
+  for (const [type, keys] of Object.entries(NOTIFICATION_CHANNEL_SECRET_FIELDS)) {
+    const config = Object.fromEntries(keys.map(key => [key, 'demo_token_placeholder']))
+    const channel = maskNotificationChannel({ id: type, type, config })
+    const html = await render('NotificationChannelFields', { channel, saved: channel.config })
+    assert.equal(html.match(/readonly/g)?.length, keys.length, type)
+    assert.doesNotMatch(html, /demo_token_placeholder|aria-pressed/)
+  }
+  assert.equal(checkChannelDraft({ type: 'webhook', config: {
+    url: 'https://••••hook', headers: '{"Au••••de"}', method: 'POST', format: 'json', body: '{}'
+  } }).valid, true)
+})
+
+test('后台表单无问号，保留侧栏、依赖锁和看板提示，探针命令统一按需生成', () => {
+  for (const file of readdirSync(new URL('../src/frontend/components/admin/', import.meta.url))) {
+    if (!file.endsWith('.vue')) continue
+    const text = read('components/admin/' + file)
+    if (['AdminSidebar.vue', 'LockedControlGuard.vue'].includes(file)) assert.match(text, /<FieldHelpTip[^>]*\bblock\b/)
+    else assert.doesNotMatch(text, /<FieldHelpTip\b/, file)
+    assert.doesNotMatch(text, /\bapi_secret\b|\bapiSecret\b/, file)
+  }
+  assert.match(read('components/NodeList.vue'), /<HoverTooltip/)
+  for (const name of ['CopyCommandModal', 'AutoDiscoveryPanel', 'DeleteServerModal']) {
+    assert.match(component(name), /useAgentCommand\(props/)
+  }
+  for (const page of ['Dashboard', 'ServerDetail']) assert.doesNotMatch(read('views/' + page + '.vue'), /\bapi_secret\b|\bapiSecret\b/)
+})
+
+test('导航所有图标由管理端离线包提供', async () => {
+  const { localIcons } = await import('../scripts/local-icons.js')
+  const plugin = localIcons()
+  const id = plugin.resolveId('@iconify/vue', '/src/frontend/components/admin/AdminSidebar.vue')
+  const bundle = plugin.load.call({ addWatchFile() {}, error(message) { throw new Error(message) } }, id)
+  for (const key of Object.keys({ ...adminTabs, ...settingsSections })) {
+    const name = adminIcons[key].split(':')[1]
+    assert.ok(bundle.includes(JSON.stringify(name) + ':'), key)
+  }
 })

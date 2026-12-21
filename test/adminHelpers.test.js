@@ -497,10 +497,10 @@ test('mergeAdminServerFields passes through full protocol diagnostics, agent con
   assert.equal(adminOnly._adminHydrated, true)
 })
 
-test('hydrateAdminServerForEdit returns merged admin fields plus apiSecret and globalDdnsEnabled', async () => {
+test('hydrateAdminServerForEdit returns merged admin fields and DDNS status without probe credentials', async () => {
   const missing = await hydrateAdminServerForEdit(null, 0)
   assert.equal(missing.error, 'Missing server id')
-  assert.equal(missing.apiSecret, '')
+  assert.ok(!Object.hasOwn(missing, 'apiSecret'))
   assert.equal(missing.globalDdnsEnabled, false)
 
   const origFetch = globalThis.fetch
@@ -534,7 +534,7 @@ test('hydrateAdminServerForEdit returns merged admin fields plus apiSecret and g
   try {
     const res = await hydrateAdminServerForEdit({ id: 'srv-hyd-1', cpu: 42.1 }, 0)
     assert.equal(res.error, '')
-    assert.equal(res.apiSecret, 'demo_secret_placeholder')
+    assert.ok(!Object.hasOwn(res, 'apiSecret'))
     assert.equal(res.globalDdnsEnabled, true)
     assert.equal(res.settings.ua, 'cfsm-custom')
     assert.equal(res.server._adminHydrated, true)

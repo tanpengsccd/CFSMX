@@ -115,9 +115,10 @@ defineExpose({
         type="text"
         :disabled="disabled"
         :placeholder="domains.length === 0 ? (placeholder || t('ddnsMultiDomainPlaceholder')) : t('ddnsMultiDomainMorePlaceholder')"
-        class="min-w-[min(10rem,100%)] flex-1 bg-transparent py-0.5 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground/75 focus:outline-none"
+        class="min-w-0 max-w-full flex-[1_1_14rem] bg-transparent py-0.5 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground/75 focus:outline-none"
         :aria-label="label"
         :aria-invalid="Boolean(invalidHint)"
+        @input="invalidHint = ''"
         @compositionstart="composing = true"
         @compositionend="composing = false"
         @keydown="handleKeydown"
@@ -130,7 +131,7 @@ defineExpose({
       <Icon icon="tabler:alert-circle" width="13" height="13" />
       <span>{{ invalidHint }}</span>
     </div>
-    <p v-else class="text-xs text-muted-foreground">
+    <p class="text-xs leading-relaxed text-muted-foreground">
       {{ hint || t('ddnsMultiDomainHint') }}
     </p>
   </div>
