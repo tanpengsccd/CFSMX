@@ -469,7 +469,7 @@ const assetSummaryText = computed(() => {
           <Icon icon="tabler:adjustments-horizontal" width="15" height="15" class="shrink-0 text-emerald-500" />
           <h3 class="truncate font-semibold text-foreground">{{ t('adminDetailConfigTitle') }}</h3>
         </div>
-        <button type="button" class="action ml-auto" @click="emit('copy-cmd', server)">
+        <button type="button" class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent ml-auto" @click="emit('copy-cmd', server)">
           <Icon icon="tabler:terminal-2" width="14" />{{ t('copyCmdShort') }}
         </button>
         <button

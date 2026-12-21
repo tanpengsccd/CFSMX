@@ -43,15 +43,12 @@ const emit = defineEmits([
 
 // Strictly allowed hours values from theme-ai-prompt.md Section 3 Rule 5
 const RANGE_OPTIONS = [
-  { hours: 0.167, labelKey: 'range10m' },
-  { hours: 0.5, labelKey: 'range30m' },
-  { hours: 1, labelKey: 'range1h' },
-  { hours: 6, labelKey: 'range6h' },
-  { hours: 12, labelKey: 'range12h' },
-  { hours: 24, labelKey: 'range24h' },
-  { hours: 48, labelKey: 'range48h' },
-  { hours: 96, labelKey: 'range96h' },
-  { hours: 168, labelKey: 'range168h' }
+  { hours: 0.5, label: '30m' },
+  { hours: 1, label: '1h' },
+  { hours: 6, label: '6h' },
+  { hours: 24, label: '24h' },
+  { hours: 72, label: '3d' },
+  { hours: 168, label: '7d' }
 ]
 
 const selectedHours = ref(DEFAULT_HISTORY_HOURS)
@@ -431,14 +428,14 @@ const handleCopyIp = async (ip) => {
     <!-- Shared History Range Selector (single /api/history/all request feeds ALL charts below) -->
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-xs font-semibold text-muted-foreground">{{ t('historyRange') }}</span>
-      <div class="flex flex-wrap gap-1 rounded-lg border border-border/70 bg-muted/40 p-1">
+      <div class="flex min-w-0 max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border/70 bg-muted/40 p-0.5">
         <button
           v-for="item in RANGE_OPTIONS"
           :key="item.hours"
           type="button"
           :title="item.hours > 24 && !isLoggedIn ? t('guestLongHistoryTip') : undefined"
-          :aria-label="item.hours > 24 && !isLoggedIn ? `${t(item.labelKey)} - ${t('guestLongHistoryTip')}` : t(item.labelKey)"
-          class="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors"
+          :aria-label="item.hours > 24 && !isLoggedIn ? `${item.label} - ${t('guestLongHistoryTip')}` : item.label"
+          class="min-w-11 shrink-0 cursor-pointer rounded-md px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2"
           :class="selectedHours === item.hours
             ? 'bg-emerald-500 text-white shadow-xs'
             : item.hours > 24 && !isLoggedIn
@@ -446,7 +443,7 @@ const handleCopyIp = async (ip) => {
               : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'"
           @click="selectRange(item.hours)"
         >
-          {{ t(item.labelKey) }}
+          {{ item.label }}
           <Icon v-if="item.hours > 24 && !isLoggedIn" icon="tabler:lock" width="11" height="11" class="ml-0.5 inline opacity-70" />
         </button>
       </div>

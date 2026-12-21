@@ -152,7 +152,7 @@ test('主题商店复查后保留刚换的第三方主题，未设置密码时�
   assert.match(themeSource, /<LockedControlGuard :locked="passwordMissing"[\s\S]*?@click="clearLegacy"/)
 })
 
-test('批量限速标注中英必填，单机 DDNS 依赖紧邻下方折叠头', () => {
+test('批量限速标注中英必填，DDNS 再次打开沿用最新配置且保留节点草稿', () => {
   const batch = component('BatchEditModal')
   assert.match(batch, /for="batch-throttle".*batchThrottleRequired/)
   assert.match(batch, /id="batch-throttle" required/)
@@ -160,7 +160,9 @@ test('批量限速标注中英必填，单机 DDNS 依赖紧邻下方折叠头',
   assert.match(en.batchThrottleRequired, /required/)
   const edit = component('EditServerModal')
   assert.doesNotMatch(edit, /ddnsForm|ddns_save|DdnsDependencies/)
-  assert.match(edit, /<QuickDdnsModal v-if="configuringDdns && open"/)
+  assert.match(edit, /<QuickDdnsModal v-if="configuringDdns && open" open :server="configuringDdns"/)
+  assert.match(edit, /\.\.\.props\.server\?\.ddns, \.\.\.updatedDdns\.value/)
+  assert.match(edit, /\[\(\) => props.open, \(\) => props.server\?\.id, \(\) => props.apiIndex\]/)
 })
 
 test('Webhook 模板仅在各自的渠道卡片中编辑', () => {
@@ -273,4 +275,32 @@ test('旧口令仅提供清除，管理端移除重复入口', () => {
   assert.doesNotMatch(api, /stdio|envKeyConfigured/)
   assert.equal(api.match(/in addresses/g)?.length, 1)
   assert.doesNotMatch(component('AdminDatabaseView'), /upgrade-db|upgradeDb/)
+})
+
+test('历史六档、整点提醒与消息变量使用现有通知契约，规则列表隐藏 UUID', () => {
+  const detail = component('../ServerDetailContent')
+  assert.deepEqual([...detail.matchAll(/hours: ([\d.]+), label: '([^']+)'/g)].map(m => [+m[1], m[2]]),
+    [[0.5, '30m'], [1, '1h'], [6, '6h'], [24, '24h'], [72, '3d'], [168, '7d']])
+  const settings = component('AdminSettingsView')
+  assert.match(settings, /<select v-model="form.expire_notification_time"[\s\S]*?v-for="n in 24"[\s\S]*?:value="String\(n - 1\)"/)
+  const message = settings.match(/<CollapsibleSection id="notif_lang_template"[\s\S]*?<\/CollapsibleSection>/)[0]
+  assert.doesNotMatch(message, /default-open/)
+  assert.match(message, /form.notification_language[\s\S]*form.notification_template/)
+  for (const key of ['event', 'message', 'time', 'client', 'clients', 'count', 'title', 'emoji']) assert.ok(message.includes('{{' + key + '}}'))
+  assert.match(component('ResourceAlertRules'), /t\('allNodes'\)/)
+  assert.doesNotMatch(component('ResourceAlertRules'), /rule\.servers\.join/)
+})
+
+test('安装命令不再跳转编辑，移除编辑打开偏好并兼容旧加入时间排序', () => {
+  assert.doesNotMatch(component('CopyCommandModal'), /open-edit|editBtn/)
+  assert.doesNotMatch(component('../../views/Dashboard'), /open-edit|'joinTime'/)
+  assert.doesNotMatch(component('../../views/ServerDetail'), /open-edit/)
+  const prefs = readFileSync(new URL('../src/frontend/composables/useClientPreferences.js', import.meta.url), 'utf8')
+  assert.match(prefs, /storedSortKey !== 'joinTime'/)
+  assert.doesNotMatch(prefs, /EditOpenMode|openEditUrl/i)
+  assert.ok(!Object.hasOwn(STORAGE, 'CLIENT_EDIT_OPEN_MODE'))
+  for (const lang of ['zh', 'en']) {
+    const labels = readFileSync(new URL('../src/frontend/locales/' + lang + '.js', import.meta.url), 'utf8')
+    assert.doesNotMatch(labels, /editMode(Same|New|Switch)|sortJoinTime|settingsExpireTime:.*HH:mm/)
+  }
 })

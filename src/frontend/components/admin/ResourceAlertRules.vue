@@ -38,7 +38,8 @@ function add() {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <SegmentedControl v-model="rule.mode" :options="[{ value:'average', label:t('averageMode') }, { value:'continuous', label:t('continuousMode') }]" />
-          <span class="hint">{{ rule.servers.length ? rule.servers.join(' · ') : t('allNodes') }}</span>
+          <span class="hint">{{ t('allNodes') }}</span>
+          <FieldHelpTip v-if="rule.servers?.length" :text="t('legacyScope', { n: rule.servers.length })" />
         </div>
       </div>
       <button v-if="rules.length < 20" type="button" class="action" @click="add">{{ t('addRule') }}</button>

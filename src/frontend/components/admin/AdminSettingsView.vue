@@ -1,5 +1,6 @@
 <script setup>
 import { applyServerThemeOptions, normalizeThemeOptions } from '../../composables/useThemeOptions.js'
+import { applyServerClientDefaults } from '../../composables/useClientPreferences.js'
 import { applyServerPerfDefaults } from '../../composables/usePerformanceSettings.js'
 import { updateCachedThemeOptions } from '../../utils/api.js'
 import { useRoute, useRouter } from 'vue-router'
@@ -510,14 +511,18 @@ const errors = {
 }
 async function clearLegacyPassword() {
   if (!hasLegacyPassword.value || saving.value || loading.value) return
-  if (!await confirmDialog.value.confirm(t('clearOld'), panel, t('oldWarning')) || disposed) return
+  const site = props.apiIndex
+  if (!await confirmDialog.value.confirm(t('clearOld'), panel, t('oldWarning'))) return
+  if (disposed || site !== props.apiIndex || saving.value || !hasLegacyPassword.value) return
   saving.value = true
   try {
-    const res = await saveChangedSettings({ app_password: '' }, props.apiIndex)
-    if (disposed) return
+    const res = await saveChangedSettings({ app_password: '' }, site)
+    if (disposed || site !== props.apiIndex) return
     if (res.error || !res.data?.success) return showAdminToast(res.error || t('loadError'), 'error')
     hasLegacyPassword.value = false
     showAdminToast(t('settingsSavedToast'), 'success')
+  } catch {
+    showAdminToast(t('loadError'), 'error')
   } finally {
     saving.value = false
   }
@@ -630,6 +635,7 @@ const saveAllSettings = async () => {
       updateCachedThemeOptions(options, props.apiIndex)
       if (props.apiIndex === 0) {
         applyServerThemeOptions(options)
+        applyServerClientDefaults(options)
         applyServerPerfDefaults(options)
       }
     }
@@ -897,43 +903,41 @@ onMounted(() => {
                           <Icon v-if="!expireReminderEnabled || !hasConfiguredNotificationChannel" icon="tabler:lock" width="12" height="12" class="text-muted-foreground" />
                         </label>
                       </div>
-                      <input
-                        v-model="form.expire_notification_time"
-                        :disabled="!expireReminderEnabled"
-                        type="text"
-                        placeholder="12"
-                        class="h-8 w-28 rounded-lg border border-input bg-background px-3 text-center font-mono text-foreground"
-                      >
+                      <select v-model="form.expire_notification_time" :aria-label="t('settingsExpireTime')"
+                        class="cf-select h-9 w-28 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
+                        <option v-for="n in 24" :key="n" :value="String(n - 1)">{{ String(n - 1).padStart(2, '0') }}:00</option>
+                      </select>
                     </div>
                   </LockedControlGuard>
-
-                  <!-- Notification Language (Segmented Pills, NO dropdown!) & Template -->
-                  <div
-                    data-setting-id="notif_lang_template"
-                    class="space-y-4 border-t border-border/60 pt-4"
-                    :class="highlightRing('notif_lang_template')"
-                  >
-                    <div class="flex flex-wrap items-center justify-between gap-3">
-                      <label class="font-medium text-foreground">{{ t('settingsNotifyLang') }}</label>
-                      <SegmentedControl
-                        v-model="form.notification_language"
-                        :options="[
-                          { value: 'zh', label: '简体中文' },
-                          { value: 'zh-TW', label: '繁體中文' },
-                          { value: 'en', label: 'English' },
-                          { value: 'ja', label: '日本語' }
-                        ]"
-                      />
-                    </div>
-
-                    <div>
-                      <label class="mb-1.5 block font-medium text-foreground">{{ t('settingsNotifyTemplate') }} <FieldHelpTip :text="t('helpTemplate')" /></label>
-                      <textarea v-model="form.notification_template" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" />
-                    </div>
-
-                  </div>
                 </div>
               </LockedControlGuard>
+          </CollapsibleSection>
+          <CollapsibleSection id="notif_lang_template" v-bind="channelGate" icon="tabler:language"
+            :title="t('messageFormat')" :badge="form.notification_language">
+            <LockedControlGuard :locked="!hasConfiguredNotificationChannel" :reason="t('notifLockNeedChannel')"
+              :action-label="t('goChannels')" :action="() => jumpToSetting('notif_channels')">
+              <div class="space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <label class="font-medium text-foreground">{{ t('settingsNotifyLang') }}</label>
+                  <SegmentedControl
+                    v-model="form.notification_language"
+                    :options="[
+                      { value: 'zh', label: '简体中文' },
+                      { value: 'zh-TW', label: '繁體中文' },
+                      { value: 'en', label: 'English' },
+                      { value: 'ja', label: '日本語' }
+                    ]"
+                  />
+                </div>
+
+                <div>
+                  <label class="mb-1.5 block font-medium text-foreground">{{ t('settingsNotifyTemplate') }} <FieldHelpTip :text="t('helpTemplate')" /></label>
+                  <textarea v-model="form.notification_template" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" />
+                  <p class="mt-2 text-xs text-muted-foreground">{{ t('templateVars') }}</p>
+                  <code v-pre class="block leading-6 wrap-anywhere">{{emoji}} {{event}} {{message}} {{time}} {{title}} {{client}} {{clients}} {{count}}</code>
+                </div>
+              </div>
+            </LockedControlGuard>
           </CollapsibleSection>
           <ResourceAlertRules v-model="form.resource_alert_rules" :gate="channelGate" />
         </template>
@@ -1174,15 +1178,15 @@ onMounted(() => {
         <template v-else-if="activeSettingsSection === 'security'">
           <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsSecurity') }}</h1>
           <SecurityCenter :form="security" :is-public="form.is_public" :baseline="baseline" :integrated="hasCfToken || legacy" v-model:ua="form.ua" :api-index="apiIndex" :panel="panel" />
+          <EdgeProtection ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
+            :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="checking" :legacy="legacy"
+            :waf="report?.capabilities?.waf" :zone="form.cf_dns_zone_id" v-model:draft="hostDraft" />
           <CollapsibleSection id="auto_discovery" :title="t('autoDiscoveryBtn')" :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')" :tone="form.auto_discovery ? 'on' : 'neutral'">
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-medium text-foreground">{{ t('settingsAutoDiscovery') }}</span>
                 <input v-model="form.auto_discovery" type="checkbox" class="size-4 accent-emerald-600">
               </label>
           </CollapsibleSection>
-          <EdgeProtection ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
-            :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="checking" :legacy="legacy"
-            :waf="report?.capabilities?.waf" :zone="form.cf_dns_zone_id" v-model:draft="hostDraft" />
         </template>
 
         <!-- ==================== 5. PING NODES ==================== -->

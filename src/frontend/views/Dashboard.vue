@@ -721,7 +721,6 @@ watch([detailModalOpen, pingModalOpen, editServerTarget, expandedKey], values =>
 
 const sortOptions = computed(() => [
   { key: 'default', label: t('sortDefault') },
-  { key: 'joinTime', label: t('sortJoinTime') },
   { key: 'name', label: t('sortName') },
   { key: 'trafficUsed', label: t('sortTrafficUsed') },
   { key: 'trafficRemaining', label: t('sortTrafficRemaining') },
@@ -1523,7 +1522,6 @@ const handleOpenEditServer = async (server) => {
         :site-ua="adminSettings.ua || 'cfsm'"
         :api-index="copyCmdServer?.apiIndex ?? selectedApiIndex"
         @close="copyCmdServer = null"
-        @open-edit="srv => { copyCmdServer = null; handleOpenEditServer(srv) }"
       />
       <DeleteServerModal
         :open="Boolean(deleteServerTarget)"

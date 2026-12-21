@@ -3,12 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { LATENCY_TIMEFRAMES, STORAGE } from '../utils/constants.js'
 import { DEFAULT_SORT_DIR, isValidSortKey } from '../utils/nodeSort.js'
 import { BASE_ANCHOR_COLUMNS, DEFAULT_HIDDEN_COLUMNS } from '../utils/tableColumns.js'
-import { isNarrowViewport, layoutBand, resolveView } from '../utils/viewport.js'
-
-export function detectDefaultEditOpenMode() {
-  if (typeof window === 'undefined') return 'newTab'
-  return isNarrowViewport(window) ? 'same' : 'newTab'
-}
+import { layoutBand, resolveView } from '../utils/viewport.js'
 
 const readStr = (key) => {
   try {
@@ -61,7 +56,6 @@ const storedSortKey = readStr(STORAGE.CLIENT_SORT_KEY)
 const storedSortDir = readStr(STORAGE.CLIENT_SORT_DIR)
 const storedGroup = readStr(STORAGE.CLIENT_GROUP)
 const storedLatencyWindow = readStr(STORAGE.CLIENT_LATENCY_WINDOW)
-const storedEditOpenMode = readStr(STORAGE.CLIENT_EDIT_OPEN_MODE)
 
 const site = ref({})
 const fallback = new Map()
@@ -141,15 +135,11 @@ export function useAdaptiveView(root, preview, embed, listConfig) {
 
 const hiddenColumns = ref(readJsonArray(STORAGE.CLIENT_HIDDEN_COLS, DEFAULT_HIDDEN_COLUMNS))
 const columnWidths = ref(readJsonObject(STORAGE.CLIENT_COL_WIDTHS))
-const sortKey = ref(isValidSortKey(storedSortKey) ? storedSortKey : 'default')
-const sortDir = ref(storedSortDir === '-1' ? -1 : 1)
+const restoreSort = storedSortKey !== 'joinTime' && isValidSortKey(storedSortKey)
+const sortKey = ref(restoreSort ? storedSortKey : 'default')
+const sortDir = ref(restoreSort && storedSortDir === '-1' ? -1 : 1)
 const selectedGroup = ref(storedGroup || 'all')
 const latencyWindow = ref(LATENCY_TIMEFRAMES.includes(storedLatencyWindow) ? storedLatencyWindow : 'now')
-const editOpenMode = ref(
-  storedEditOpenMode === 'same' || storedEditOpenMode === 'newTab'
-    ? storedEditOpenMode
-    : detectDefaultEditOpenMode()
-)
 
 watch(hiddenColumns, val => writeStr(STORAGE.CLIENT_HIDDEN_COLS, JSON.stringify(val)), { deep: true })
 watch(columnWidths, val => writeStr(STORAGE.CLIENT_COL_WIDTHS, JSON.stringify(val)), { deep: true })
@@ -157,9 +147,8 @@ watch(sortKey, val => writeStr(STORAGE.CLIENT_SORT_KEY, val))
 watch(sortDir, val => writeStr(STORAGE.CLIENT_SORT_DIR, String(val)))
 watch(selectedGroup, val => writeStr(STORAGE.CLIENT_GROUP, val))
 watch(latencyWindow, val => writeStr(STORAGE.CLIENT_LATENCY_WINDOW, val))
-watch(editOpenMode, val => writeStr(STORAGE.CLIENT_EDIT_OPEN_MODE, val))
 
-export function applyServerClientDefaults(themeOptions, alias) {
+export function applyServerClientDefaults(themeOptions, alias = site.value.alias) {
   site.value = { theme: themeOptions?.defaultViewMode, alias }
 }
 
@@ -211,19 +200,6 @@ export function useClientPreferences() {
     }
   }
 
-  const toggleEditOpenMode = () => {
-    editOpenMode.value = editOpenMode.value === 'newTab' ? 'same' : 'newTab'
-  }
-
-  const openEditUrl = (url) => {
-    if (!url || typeof window === 'undefined') return
-    if (editOpenMode.value === 'newTab') {
-      window.open(url, '_blank', 'noopener,noreferrer')
-    } else {
-      window.location.assign(url)
-    }
-  }
-
   const resetColumnPreferences = () => {
     hiddenColumns.value = [...DEFAULT_HIDDEN_COLUMNS]
     columnWidths.value = {}
@@ -236,15 +212,12 @@ export function useClientPreferences() {
     sortDir,
     selectedGroup,
     latencyWindow,
-    editOpenMode,
     selectSortKey,
     toggleSortDir,
     toggleColumnVisibility,
     setColumnWidth,
     resetColumnWidth,
     setLatencyWindow,
-    toggleEditOpenMode,
-    openEditUrl,
     resetColumnPreferences
   }
 }

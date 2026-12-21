@@ -6,13 +6,16 @@ import { h, nextTick, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { adminTabs, settingsSections } from '../src/frontend/components/admin/navigation.js'
 import { settingsCatalog } from '../src/frontend/components/admin/settingsCatalog.js'
-import { changedSettings, isPanelHost, reportLock, securityForm, tokenMask } from '../src/frontend/components/admin/securitySettings.js'
+import { changedSettings, createSessionSecret, isPanelHost, reportLock, securityForm, shieldPresets, tokenMask } from '../src/frontend/components/admin/securitySettings.js'
 import { areAdminRouteQueriesEqual, buildAdminRouteQuery, parseDdnsDomains, resolveAdminTab } from '../src/frontend/utils/adminApi.js'
 import { jumpToSetting, settingErrorTarget, useSettingFocus } from '../src/frontend/components/admin/settingFocus.js'
 import { useAdminSession } from '../src/frontend/composables/useAdminSession.js'
 import { zh, en } from '../src/frontend/components/admin/i18n.js'
 import settingsZh from '../src/frontend/components/admin/locales/zh.js'
 import settingsEn from '../src/frontend/components/admin/locales/en.js'
+
+import { batchPatch, setBatchFlag } from '../src/frontend/components/admin/dependencies.js'
+import { normalizeSecuritySettings } from '../src/shared/securitySettings.js'
 
 const read = file => readFileSync(new URL('../src/frontend/' + file, import.meta.url), 'utf8')
 const component = name => read('components/admin/' + name + '.vue')
@@ -289,10 +292,6 @@ test('内嵌向导仅保留用户级外链，三栏清单对 Turnstile 与 Edge 
   assert.doesNotMatch(component('CollapsibleSection'), /scale\(/)
 })
 
-import { createSessionSecret, shieldPresets } from '../src/frontend/components/admin/securitySettings.js'
-import { batchPatch, setBatchFlag } from '../src/frontend/components/admin/dependencies.js'
-import { normalizeSecuritySettings } from '../src/shared/securitySettings.js'
-
 test('强制退出须确认后随机轮换，仅提交 256 位密钥，成功后登出', () => {
   const secrets = new Set(Array.from({ length: 20 }, createSessionSecret))
   assert.equal(secrets.size, 20)
@@ -340,7 +339,7 @@ test('默认用户令牌、低频高级项和单层管理入口', async () => {
   assert.match(dashboard, /offlineLast: !canReorder.value/)
   assert.match(component('AddServerModal'), /<AutoDiscoveryPanel/)
   assert.match(component('AutoDiscoveryPanel'), /'security', 'auto_discovery'/)
-  assert.match(component('AdminSettingsView'), /=== 'security'">.*<SecurityCenter.*id="auto_discovery".*<EdgeProtection/s)
+  assert.match(component('AdminSettingsView'), /=== 'security'">.*<SecurityCenter.*<EdgeProtection.*id="auto_discovery"/s)
   assert.match(component('AdminThemeStoreView'), /themeVisitorTitle.*<CollapsibleSection id="advanced_admin_theme"/s)
   for (const [name, ids] of Object.entries({
     EditServerModal: ['node_probes', 'node_agent', 'node_extra', 'node_overage'],

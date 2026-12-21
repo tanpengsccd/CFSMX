@@ -345,6 +345,12 @@ export const fetchServerDetail = async (id, apiIndex = 0) => {
  * from ONE network request per (apiIndex, id, hours).
  */
 export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiIndex = 0, { force = false } = {}) => {
+  // 旧接口不支持 72 小时。复用 96 小时缓存，裁剪副本供两张图共享。
+  if (hours === 72) {
+    const history = await fetchHistoryAll(id, 96, apiIndex, { force })
+    const since = Date.now() - 72 * 3600_000
+    return { ...history, rows: history.rows.filter(row => normalizeTimestamp(row.timestamp) >= since) }
+  }
   const safeHours = normalizeAllowedHours(hours)
   const generation = historyGeneration
   const epoch = shieldEpoch(apiIndex)

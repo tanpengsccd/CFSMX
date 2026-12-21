@@ -2,7 +2,7 @@ export const DEFAULT_SITE_TITLE = 'CFSMX'
 export const FRONTEND_WS_TIMEOUT_MINUTES_MAX = 1440
 
 export const ALLOWED_HISTORY_HOURS = Object.freeze([0.167, 0.5, 1, 6, 12, 24, 48, 96, 168])
-export const DEFAULT_HISTORY_HOURS = 0.167
+export const DEFAULT_HISTORY_HOURS = 0.5
 
 export const TIME = Object.freeze({
   ONLINE_THRESHOLD_MS: 5 * 60 * 1000,
@@ -40,7 +40,6 @@ export const STORAGE = Object.freeze({
   CLIENT_HIDDEN_COLS: 'cfsmx_emerald_light_hidden_cols',
   CLIENT_COL_WIDTHS: 'cfsmx_emerald_light_col_widths',
   CLIENT_LATENCY_WINDOW: 'cfsmx_emerald_light_latency_window',
-  CLIENT_EDIT_OPEN_MODE: 'cfsmx_emerald_light_edit_open_mode',
   CLIENT_SORT_KEY: 'cfsmx_emerald_light_sort_key',
   CLIENT_SORT_DIR: 'cfsmx_emerald_light_sort_dir',
   CLIENT_GROUP: 'cfsmx_emerald_light_group',

@@ -582,7 +582,6 @@ onBeforeUnmount(() => {
       :site-ua="adminSettings.ua || 'cfsm'"
       :api-index="apiIndex"
       @close="copyCmdServer = null"
-      @open-edit="() => { copyCmdServer = null; handleOpenEdit() }"
     />
 
     <DeleteServerModal

@@ -45,13 +45,13 @@ test('phone sizing stays separate from coarse tablet layout and compact touch ta
   assert.match(component('AppFooter'), /px-3 [^"]*md:px-4/)
   assert.match(phone, /textarea, select\s*\{[^}]*font-size: 16px;/)
   const exempt = phone.match(/:not\(\.cf-status, [^{]*\{\s*min-inline-size: 44px;\s*min-block-size: 44px;/)?.[0]
-  for (const key of ['.cf-window', '.cf-chip-btn', '[role="switch"]', '[data-host]', '.cf-expand', '[data-latency-window-select]']) {
+  for (const key of ['.cf-chip-btn', '[role="switch"]', '[data-host]', '.cf-expand', '[data-latency-window-select]']) {
     assert.ok(exempt?.includes(key), key)
   }
   assert.match(css, /\[role="switch"\]::after\s*\{[^}]*inset: -14px -8px;/)
   assert.match(component('NodeList'), /role="switch"[^>]*h-4 w-7/)
   assert.match(css, /\[data-col="name"\]\s*\{[^}]*min-width: 0;[^}]*overflow: hidden;/)
-  assert.match(css, /:is\(button, a\):is\(\.cf-status, \.cf-window, \.cf-chip-btn\)::after\s*\{[^}]*height: 44px;/)
+  assert.match(css, /:is\(button, a\):is\(\.cf-status, \.cf-chip-btn\)::after\s*\{[^}]*height: 44px;/)
   assert.match(css, /\.cf-chips::-webkit-scrollbar\s*\{\s*display: none;/)
   assert.doesNotMatch(component('NodeExpansion'), /class="cf-window /)
 })

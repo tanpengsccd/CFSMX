@@ -16,7 +16,6 @@ const props = defineProps({ form: Object, apiIndex: Number, panel: String, dirty
   routeGate: Object, waf: Object, zone: String, legacy: Boolean, checking: Boolean })
 const zh = computed(() => currentLang.value === 'zh')
 const result = ref(null)
-const wafOpen = ref(false)
 const action = ref('')
 const busy = ref(false)
 const script = ref('cf-server-monitor')
@@ -123,7 +122,7 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
         </ol>
     </div>
   </CollapsibleSection>
-  <CollapsibleSection id="sec_edge" v-model:open="wafOpen" v-bind="wafGate" :dep-chips="wafChips" icon="tabler:shield-lock" :title="t('edgeTitle')" :subtitle="t('edgeSub')"
+  <CollapsibleSection id="sec_edge" v-bind="wafGate" :dep-chips="wafChips" icon="tabler:shield-lock" :title="t('edgeTitle')" :subtitle="t('edgeSub')"
     :tone="lock || wafGate.locked ? 'warning' : 'neutral'" :badge="form.cf_waf_rate_limit_enabled ? t('rateBadge', { n: form.cf_waf_rate_limit_10s }) : t('rateOff')">
     <div data-setting-id="cf_waf_panel_hosts">
       {{ t('protectedHosts') }}<FieldHelpTip :text="t('helpHosts')" />
@@ -162,8 +161,8 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
         </div>
       </div>
     </LockedControlGuard>
-    <p v-if="busy && !routeResult" role="status" class="hint">{{ zh ? '正在请求 Cloudflare…' : 'Contacting Cloudflare…' }}</p>
-    <div v-if="result && !routeResult" class="space-y-3 border-t border-border pt-4 wrap-anywhere" aria-live="polite">
+    <p v-if="busy && !routeResult && action !== 'copy'" role="status" class="hint">{{ zh ? '正在请求 Cloudflare…' : 'Contacting Cloudflare…' }}</p>
+    <div v-if="result && !routeResult && action !== 'copy'" class="space-y-3 border-t border-border pt-4 wrap-anywhere" aria-live="polite">
       <p :class="result.success ? 'signal' : 'notice'">
         {{ result.zoneName || panel }} · {{ result.success ? (zh ? '已完成' : 'Complete') : result.error }}
         {{ result.message }} {{ result.permission }}
@@ -202,24 +201,24 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
     </div>
   </CollapsibleSection>
   <CollapsibleSection id="waf_manual" :title="t('manualWaf')" :subtitle="t('edgeHint')">
-      <LockedControlGuard :locked="dirty || checking" :reason="t(checking ? 'checking' : 'need_save')" :block="false">
-        <button type="button" class="action" :disabled="busy" @click="run('cf_waf_preview', true)">{{ t('previewEdge') }}</button>
-      </LockedControlGuard>
-  <div v-if="action === 'copy' || (wafOpen && result?.rules)" class="space-y-2 text-xs" aria-live="polite">
-    <template v-if="action === 'copy'">
-      <p v-if="busy">{{ t('loading') }}</p>
-      <p v-else-if="result" class="notice">{{ t('edgeHint') }} {{ result.message || result.error }} {{ result.warnings?.join(' · ') }}</p>
-    </template>
-    <template v-for="phase in phases" :key="phase">
-          <div v-for="rule in result?.rules?.[phase]" :key="rule.ref" class="rounded-lg border border-border p-3">
-            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <strong>{{ phase }} · {{ rule.ref }}</strong>
-              <button type="button" class="action" @click="copy(rule.expression)">{{ zh ? '复制表达式' : 'Copy expression' }}</button>
-            </div>
-            <pre class="max-h-28 select-all overflow-y-auto font-mono text-xs whitespace-pre-wrap break-all">{{ rule.expression }}</pre>
+    <LockedControlGuard :locked="dirty || checking" :reason="t(checking ? 'checking' : 'need_save')" :block="false">
+      <button type="button" class="action" :disabled="busy" @click="run('cf_waf_preview', true)">{{ t('previewEdge') }}</button>
+    </LockedControlGuard>
+    <div v-if="action === 'copy' || result?.rules" class="space-y-2 text-xs" aria-live="polite">
+      <template v-if="action === 'copy'">
+        <p v-if="busy">{{ t('loading') }}</p>
+        <p v-else-if="result" class="notice">{{ t('edgeHint') }} {{ result.message || result.error }} {{ result.warnings?.join(' · ') }}</p>
+      </template>
+      <template v-for="phase in phases" :key="phase">
+        <div v-for="rule in result?.rules?.[phase]" :key="rule.ref" class="rounded-lg border border-border p-3">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <strong>{{ phase }} · {{ rule.ref }}</strong>
+            <button type="button" class="action" @click="copy(rule.expression)">{{ zh ? '复制表达式' : 'Copy expression' }}</button>
           </div>
-    </template>
-  </div>
+          <pre class="max-h-28 select-all overflow-y-auto font-mono text-xs whitespace-pre-wrap break-all">{{ rule.expression }}</pre>
+        </div>
+      </template>
+    </div>
   </CollapsibleSection>
   <DangerConfirmModal ref="confirmDialog" />
 </template>

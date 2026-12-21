@@ -31,7 +31,7 @@ const emit = defineEmits(['close', 'saved'])
 
 const saving = ref(false)
 const errorMsg = ref('')
-const configuringDdns = ref(false)
+const configuringDdns = ref(null)
 const extraJsonText = ref('')
 
 const pingFields = ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']
@@ -91,7 +91,9 @@ const form = reactive({
 })
 
 const updatedDdns = ref(null)
-const ddns = computed(() => updatedDdns.value || props.server?.ddns)
+const ddns = computed(() => updatedDdns.value
+  ? { ...props.server?.ddns, ...updatedDdns.value }
+  : props.server?.ddns)
 const domains = computed(() => parseDdnsDomains(ddns.value?.domain || ''))
 const isTruthy = (v) => v === true || v === 1 || v === '1' || v === 'true'
 const hasTrafficLimit = computed(() => {
@@ -126,8 +128,10 @@ const cycleLabel = (item) => (currentLang.value === 'zh' ? item.labelZh : item.l
 const currencyLabel = (item) => `${item.symbol} ${currentLang.value === 'zh' ? item.nameZh : item.nameEn}`
 
 watch(
-  () => [props.open, props.server?.id],
+  [() => props.open, () => props.server?.id, () => props.apiIndex],
   ([isOpen]) => {
+    configuringDdns.value = null
+    updatedDdns.value = null
     const srv = props.server
     if (!isOpen || !srv) return
     errorMsg.value = ''
@@ -511,7 +515,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
             <span class="min-w-0 wrap-anywhere">DDNS · {{ ddns?.enabled ? t('stateOn') : t('stateOff') }}
               · {{ domains[0] || t('ddnsUnbound') }} {{ domains.length > 1 ? '+' + (domains.length - 1) : '' }}</span>
-            <button type="button" :disabled="saving" class="action" @click="configuringDdns = true">{{ t('goDdns') }} ↗</button>
+            <button type="button" :disabled="saving" class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" @click="configuringDdns = { ...server, ddns }">{{ t('goDdns') }} ↗</button>
           </div>
 
           <p v-if="errorMsg" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
@@ -536,7 +540,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
       </div>
     </div>
   </Teleport>
-  <QuickDdnsModal v-if="configuringDdns && open" open :server="server" :api-index="apiIndex"
+  <QuickDdnsModal v-if="configuringDdns && open" open :server="configuringDdns" :api-index="apiIndex"
     :global-ddns-enabled="globalDdnsEnabled" :ddns-lock="ddnsLock"
-    @close="configuringDdns = false" @updated="config => { updatedDdns = config; emit('saved') }" />
+    @close="configuringDdns = null" @updated="config => { updatedDdns = config; emit('saved') }" />
 </template>

@@ -121,7 +121,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             :badge="deleteAllInstances ? t('allInstances') : instance || t('stateDefault')" @update:open="open => { if (!open) deleteAllInstances = false }">
             <label><input v-model="deleteAllInstances" type="checkbox"> {{ t('allInstances') }}</label>
             <label v-if="!deleteAllInstances" class="block">{{ t('instanceLabel') }}
-              <input v-model.trim="instance" type="text" class="setting-input" :aria-invalid="instanceHasInvalidChars">
+              <input v-model.trim="instance" type="text" class="mt-1 block h-9 w-full rounded-lg border border-input bg-background px-3 font-mono focus:border-emerald-500" :aria-invalid="instanceHasInvalidChars">
             </label>
             <p v-if="instanceHasInvalidChars && !deleteAllInstances" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('instanceError') }}</p>
           </CollapsibleSection>

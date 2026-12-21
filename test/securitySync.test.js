@@ -252,3 +252,18 @@ test('REST v1 error envelopes normalize to readable strings and HTTP origins sta
   })
   assert.ok(httpCmd.includes(`-url=http://192.0.2.10:8787${path}`))
 })
+
+test('详情三天窗口复用四天接口，兼容秒与毫秒且不污染缓存', async t => {
+  fixture(t)
+  const now = 1800000000000
+  t.mock.method(Date, 'now', () => now)
+  const start = now - 72 * 3600_000
+  const rows = [{ timestamp: start - 1 }, { timestamp: start / 1000 }, { timestamp: now }]
+  fetch.mock.mockImplementation(async url => {
+    assert.equal(new URL(url).searchParams.get('hours'), '96')
+    return Response.json(rows)
+  })
+  assert.deepEqual((await fetchHistoryAll('detail', 72)).rows, rows.slice(1))
+  assert.deepEqual((await fetchHistoryAll('detail', 96)).rows, rows)
+  assert.equal(fetch.mock.calls.length, 1)
+})

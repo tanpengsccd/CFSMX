@@ -227,7 +227,7 @@
     box-shadow: 0 8px 24px #0002;
   }
   :where(.cf-dashboard, .emerald-header-blur, .cf-detail, [role="dialog"])
-  :is(button, a, select, summary, label:has(input), label[for], input[type="text"]):not(.cf-status, .cf-window, .cf-chip-btn,
+  :is(button, a, select, summary, label:has(input), label[for], input[type="text"]):not(.cf-status, .cf-chip-btn,
     [role="switch"], :where(.cf-grid-row [data-host]), .cf-expand, [data-latency-window-select]) {
     min-inline-size: 44px;
     min-block-size: 44px;
@@ -243,11 +243,11 @@
 }
 @media (max-width: 767.98px), (pointer: coarse) {
   /* Extend vertically only so adjacent badges and tabs never steal side taps. */
-  :is(button, a):is(.cf-status, .cf-window, .cf-chip-btn) {
+  :is(button, a):is(.cf-status, .cf-chip-btn) {
     position: relative;
     touch-action: manipulation;
   }
-  :is(button, a):is(.cf-status, .cf-window, .cf-chip-btn)::after {
+  :is(button, a):is(.cf-status, .cf-chip-btn)::after {
     content: "";
     position: absolute;
     inset-inline: 0;
@@ -255,7 +255,6 @@
     transform: translateY(-50%);
     height: 44px;
   }
-  .cf-window { min-width: 44px; }
   .cf-popover :is(button:not([role="switch"]), label),
   .cf-grid-row [data-col="actions"] button {
     min-inline-size: 44px;

@@ -45,7 +45,7 @@ add('settings', 'notifications', [
   ['notif_channels', 'notifStep1Title', 'telegram tg bot token chat id smtp webhook headers body json onebot gotify serverchan wxpusher bark feishu dingtalk wecom 飞书 钉钉 企业微信 邮件 渠道 回调 请求头 测试通知 test'],
   ['alert_policy', 'notifStep2Title', 'rules 策略 规则'],
   ['notif_rules', 'settingsTrafficThreshold', 'offline delay expire reminder 离线 到期 时间 提醒 流量 阈值'],
-  ['notif_lang_template', 'settingsNotifyTemplate', 'language template 语言 模板'],
+  ['notif_lang_template', 'messageFormat', 'language template 语言 模板'],
   ['resource_alert_rules', 'resourceTitle', 'cpu ram disk tcp udp 内存 磁盘 带宽 连接']
 ])
 add('settings', 'cloudflare', [
