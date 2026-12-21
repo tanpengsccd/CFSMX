@@ -20,8 +20,10 @@ export const VISITOR_ALLOWED_EXACT_PATHS = Object.freeze([
 
 const VISITOR_ALLOWED_EXACT_SET = new Set(VISITOR_ALLOWED_EXACT_PATHS);
 
+export const VISITOR_STATIC_PREFIXES = Object.freeze(['/static/', '/flags/', '/os-icons/']);
+
 export const VISITOR_ALLOWED_PATH_PREFIXES = Object.freeze([
-  '/static/',
+  ...VISITOR_STATIC_PREFIXES,
   '/assets/'
 ]);
 

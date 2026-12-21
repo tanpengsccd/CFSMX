@@ -2,7 +2,7 @@ import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
 import { authenticateHarnessRequest } from './middleware/apiToken.js';
 import { matchAgentReportRoute } from './shared/agentReport.js';
-import { isVisitorAllowedRequest, isVisitorOnlyHost } from './shared/visitorHost.js';
+import { VISITOR_STATIC_PREFIXES, isVisitorAllowedRequest, isVisitorOnlyHost } from './shared/visitorHost.js';
 import { loadReportSettings } from './utils/settings.js';
 import { recordRouteSample } from './utils/routeSamples.js';
 import { initDatabase, weeklyCleanup, getMetricsHistory, clearHistory } from './database/schema.js';
@@ -61,6 +61,8 @@ function cleanThemeAssetResponse(response) {
 async function fetchHistoryData(env, request, id, hours, columns, sys = null, access = {}) {
   if (!id) return createBadRequestResponse('Missing ID');
 
+  // 游客域按权限上限统一拒绝超长窗口，包括未列入预设的时长。
+  if (access.visitorOnly && hours > 24) return createUnauthorizedResponse();
   const ALLOWED_HOURS = [0.167, 0.5, 1, 6, 12, 24, 48, 96, 168];
   if (!ALLOWED_HOURS.includes(hours)) {
     return createBadRequestResponse('Invalid hours parameter');
@@ -182,7 +184,7 @@ async function dispatch(request, env, ctx, url) {
       if (!isVisitorAllowedRequest(method, path)) {
         return new Response(null, { status: 404 });
       }
-      if (path.startsWith('/static/') || path === '/favicon.ico' || path === '/manifest.json') {
+      if (VISITOR_STATIC_PREFIXES.some(prefix => path.startsWith(prefix)) || path === '/favicon.ico' || path === '/manifest.json') {
         if (env.ASSETS) {
           try {
             const assetRes = await env.ASSETS.fetch(new Request(`http://static${path}`, { method }));
@@ -244,9 +246,11 @@ async function dispatch(request, env, ctx, url) {
     }
 
     if ((method === 'GET' || method === 'HEAD') && AGENT_WRAPPER_SCRIPT_PATHS.has(path)) {
-      const assetRes = env.ASSETS
-        ? await env.ASSETS.fetch(new Request(`http://static${path}`, { method }))
-        : null;
+      let assetRes = await env.ASSETS?.fetch(new Request(`http://static/static/files${path}.txt`, { method }));
+      // 兼容直接挂载 public 的开发环境及旧构建产物。
+      if (assetRes?.status === 404) {
+        assetRes = await env.ASSETS.fetch(new Request(`http://static${path}`, { method }));
+      }
       if (assetRes && assetRes.ok) {
         const headers = new Headers(assetRes.headers);
         headers.set('Content-Type', 'text/plain; charset=utf-8');

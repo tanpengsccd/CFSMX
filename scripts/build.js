@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execSync } from 'child_process';
+import { stageAgentWrappers } from './stage-agent-wrappers.js';
 import fs from 'fs-extra';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -20,6 +21,7 @@ execSync('npx vite build', { cwd: rootDir, stdio: 'inherit' });
 console.log('Copying static assets...');
 if (fs.existsSync(publicDir)) {
   fs.copySync(publicDir, distDir, { overwrite: false });
+  stageAgentWrappers(distDir);
   console.log('Copied all static assets');
 }
 

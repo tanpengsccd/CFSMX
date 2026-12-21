@@ -150,6 +150,7 @@ test('锁定控件同时使用 fieldset disabled 和 inert，解锁入口独立�
     assert.equal(/<fieldset[^>]*disabled[^>]*inert/.test(html), locked)
     assert.equal(html.includes('aria-label="Missing"'), locked)
     assert.equal(html.includes('Resolve'), locked)
+    assert.equal(html.includes('pr-7'), locked)
     if (locked) assert.ok(html.indexOf('Resolve') > html.indexOf('</fieldset>'))
   }
 })
@@ -384,19 +385,20 @@ test('双菜单归属和命令类型一致，凭据卡只在无账户时提供�
   const source = component('AdminSettingsView')
   assert.match(source, /v-if="manual" id="manual_account"[\s\S]*v-model.trim="manualId"/)
   assert.doesNotMatch(source, /v-model(?:\.trim)?="form\.(?:cloudflare_account_id|cf_dns_zone_id|turnstile_secret_key|cf_dns_enabled)"/)
-  assert.match(source, /data-setting-id="cf_integrations"[\s\S]*<LockedControlGuard :locked="locked"[\s\S]*id="cf_quota_test"[\s\S]*<IntegrationSwitch id="cf_dns_enabled"[\s\S]*<IntegrationSwitch id="sec_turnstile"[\s\S]*<EdgeProtection[\s\S]*<\/LockedControlGuard>/)
+  assert.match(source, /data-setting-id="cf_integrations"[\s\S]*<LockedControlGuard :locked="locked"[^>]*hide-lock-icon[\s\S]*id="cf_quota_test"[\s\S]*<IntegrationSwitch id="cf_dns_enabled"[\s\S]*<IntegrationSwitch id="sec_turnstile"[\s\S]*<EdgeProtection[\s\S]*<\/LockedControlGuard>/)
   assert.match(component('EdgeProtection'), /zones\.value\.every/)
   assert.match(component('EdgeProtection'), /visitorZones/)
 })
 
 test('大容器锁只有一层可聚焦触发器，子项开关始终处于禁用的 fieldset 内', async () => {
-  const props = { locked: true, reason: 'token' }
+  const props = { locked: true, reason: 'token', hideLockIcon: true }
   await render('LockedControlGuard', props)
   const { default: toggle } = await server.ssrLoadModule('/src/frontend/components/admin/IntegrationSwitch.vue')
   const html = await render('LockedControlGuard', props, { default: () => h(toggle, {
     id: 'sec_turnstile', title: 'Turnstile', icon: 'tabler:shield-check', show: true,
     gate: { locked: true, lockReason: 'permission', depChips: [] }
   }) })
+  assert.doesNotMatch(html, /pr-7|bg-amber-500\/10/)
   assert.equal(html.match(/data-lock-trigger/g)?.length, 1)
   assert.match(html, /<fieldset disabled inert[\s\S]*role="switch"[\s\S]*<\/fieldset>/)
   assert.equal(html.match(/role="switch"/g)?.length, 1)

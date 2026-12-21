@@ -867,8 +867,9 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 
 - 复用 `loadReportSettings(env)`（120s Isolate singleflight 缓存，零额外 D1 读；保存 `site_options` 立即失效缓存）。
 - 命中 `isVisitorOnlyHost(url.hostname, policy)` 时：
-  - **严格仅放行**：`GET /`、`GET /static/*`、`GET /assets/*`（不含 `/admin/assets/*`）、`GET /favicon.ico`、`GET /manifest.json`、`GET /api/config`、`GET /theme`、`GET /api/server`、`GET /api/servers`、`GET /api/ws`、`GET /api/history/all`（以及静态资源/首页的 `HEAD` 和白名单路径的 `OPTIONS`）。
+  - **严格仅放行**：`GET /`、`GET /static/*`、`GET /assets/*`（不含 `/admin/assets/*`）、`GET /flags/*`、`GET /os-icons/*`、`GET /favicon.ico`、`GET /manifest.json`、`GET /api/config`、`GET /theme`、`GET /api/server`、`GET /api/servers`、`GET /api/ws`、`GET /api/history/all`（以及静态资源/首页的 `HEAD` 和白名单路径的 `OPTIONS`）。
   - **其余全部路径一律返回空 `404`**：`/admin`、`/admin/`、`/admin/*`、`/admin/api`、`/admin/assets/*`、`/api/v1*`、`/mcp*`、`/api/mcp*`、`/.well-known/oauth-*`、`/.well-known/openid-*`、`/oauth/*`、`/__do/health`、`/install-agent.sh`、`/install-agent.ps1`、`/api/theme_options`、`/updateDatabase`、`/clearHistory`、`/update` 与动态 `agent_report_path`。
+  - 构建时将两个公开安装包装脚本作为纯文本存放在静态目录。根路径安装入口须经过 Worker 的 Host 校验，避免 Static Assets 优先命中。
   - **强制剥离一切认证态**：无视管理员 Cookie、`Authorization: Bearer ...`、`X-API-Key`、`X-App-Password` 或 WS `?token=`；`GET /api/config` 强制返回 `visitor_only: true` 与 `authorization: false`；隐藏节点绝不返回；`hours > 24` 历史返回 `401`；WS 转发至 DO 前删除 `?token=` 及鉴权头，固定 `X-CFSMX-View: public`、`X-CFSMX-Authenticated: 0`；开启全局 Turnstile 时无法通过管理员会话或 App 口令绕过。
 
 #### 游客域一键建路 `cf_visitor_route_provision`
@@ -906,7 +907,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 
 #### 收紧 Edge WAF 规则与跨 Zone 分组同步
 
-- 同 Zone 下的 `visitor_only_hosts` 与面板域完全分离，新增独立规则 `cfsmx_visitor_path_allowlist`（仅放行 `/`、`/favicon.ico`、`/manifest.json`、`/api/config`、`/theme`、`/api/server`、`/api/servers`、`/api/ws`、`/api/history/all` 及 `/static/`、`/assets/`、`/cdn-cgi/` 前缀，边缘即拦 `/admin*`、`/api/v1*`、`/mcp*`、`/oauth*`、`/install-agent*`、`/update*`），并纳入 `cfsmx_block_dangerous_and_invalid_ws` 与 `cfsmx_edge_rate_limit`（绝不波及同 Zone 无关域名）。
+- 同 Zone 下的 `visitor_only_hosts` 与面板域完全分离，新增独立规则 `cfsmx_visitor_path_allowlist`（仅放行 `/`、`/favicon.ico`、`/manifest.json`、`/api/config`、`/theme`、`/api/server`、`/api/servers`、`/api/ws`、`/api/history/all` 及 `/static/`、`/assets/`、`/flags/`、`/os-icons/`、`/cdn-cgi/` 前缀，边缘即拦 `/admin*`、`/api/v1*`、`/mcp*`、`/oauth*`、`/install-agent*`、`/update*`），并纳入 `cfsmx_block_dangerous_and_invalid_ws` 与 `cfsmx_edge_rate_limit`（绝不波及同 Zone 无关域名）。
 - 跨 Zone 的 `visitor_only_hosts` 在 `cf_waf_preview` / `cf_waf_apply` / `cf_waf_remove`（兼容别名 `cf_waf_rollback`）中按 Zone 自动分组处理，结果附于响应 `visitorZones: [{ zoneId, zoneName, hosts, success, error?, preflight, rules, custom, rate, written, warnings }]`，绝不触发主面板 Zone `zone_mismatch` 报错。
 
 ### 3. Cloudflare Account ID 自动发现 + `cf_token_check` 持久化校验

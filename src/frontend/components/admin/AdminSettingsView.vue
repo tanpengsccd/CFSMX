@@ -980,7 +980,7 @@ onMounted(() => {
               <span>{{ reason }}</span>
               <button v-if="!checking" data-unlock type="button" class="action text-foreground" @click="focusCredential">{{ t(selection ? 'selectAccount' : 'goToken') }} ↑</button>
             </div>
-            <LockedControlGuard :locked="locked" :reason="reason" :visible-reason="false">
+            <LockedControlGuard :locked="locked" :reason="reason" hide-lock-icon :visible-reason="false">
               <div class="space-y-3">
                 <CollapsibleSection id="cf_quota_test" v-bind="gate('analytics')" icon="tabler:chart-bar" :title="t('cfVerifyQuotaTitle')">
                   <button type="button" :disabled="d1Loading || !canQueryQuota" class="action" @click="queryD1">

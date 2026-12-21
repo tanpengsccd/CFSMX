@@ -6,6 +6,7 @@ import FieldHelpTip from './FieldHelpTip.vue'
 
 const props = defineProps({
   locked: Boolean,
+  hideLockIcon: Boolean,
   reason: { type: String, required: true },
   block: { type: Boolean, default: true },
   actionLabel: String,
@@ -23,7 +24,7 @@ provide('ancestorLocked', computed(() => props.locked || inherited?.value))
 
 <template>
   <div class="min-w-0 max-w-full" :class="block ? 'block w-full' : 'inline-block'">
-    <div class="relative" :class="{ 'pr-7': locked }">
+    <div class="relative" :class="{ 'pr-7': locked && !hideLockIcon }">
       <fieldset :disabled="locked" :inert="locked" class="min-w-0" :class="{ 'pointer-events-none select-none opacity-65': locked }">
         <slot />
       </fieldset>
@@ -31,7 +32,7 @@ provide('ancestorLocked', computed(() => props.locked || inherited?.value))
         <button type="button" data-lock-trigger class="flex size-full cursor-not-allowed justify-end rounded-lg"
           :class="block ? 'items-start' : 'items-center'"
           :aria-label="reason" @click.stop.prevent="showAdminToast(reason, 'error')">
-          <span class="rounded-md bg-amber-500/10 p-1 text-amber-800 dark:text-amber-300">
+          <span v-if="!hideLockIcon" class="rounded-md bg-amber-500/10 p-1 text-amber-800 dark:text-amber-300">
             <Icon icon="tabler:lock" width="15" />
           </span>
         </button>

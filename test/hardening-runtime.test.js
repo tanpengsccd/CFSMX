@@ -76,3 +76,39 @@ test('workerd isolates hidden-host worker routes on D1-only bindings while stati
   assert.equal((await upgrade(ingest + '/update')).status, 404);
   assert.equal((await upgrade(ingest + policy.agent_report_path)).status, 401);
 });
+
+test('静态资源优先时，安装入口仍按 Host 隔离，面板下载内容不变', async t => {
+  const { mkdtempSync, copyFileSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { stageAgentWrappers } = await import('../scripts/stage-agent-wrappers.js');
+  const directory = mkdtempSync(join(tmpdir(), 'cfsmx-wrappers-'));
+  const scripts = ['install-agent.sh', 'install-agent.ps1'];
+  for (const name of scripts) copyFileSync(join('public', name), join(directory, name));
+  stageAgentWrappers(directory);
+  const mf = new Miniflare({
+    modules: true, script: (await buildWorkerBundle()).code, compatibilityDate: '2024-12-01',
+    compatibilityFlags: ['nodejs_compat'], bindings: { API_SECRET: crypto.randomUUID() },
+    d1Databases: ['DB'], cf: false,
+    assets: { directory, binding: 'ASSETS', routerConfig: { has_user_worker: true } }
+  });
+  t.after(async () => {
+    await mf.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const db = await mf.getD1Database('DB');
+  const { initDatabase } = await import('../src/database/schema.js');
+  const { saveSiteOptions } = await import('../src/utils/settings.js');
+  await initDatabase(db);
+  await saveSiteOptions(db, { is_public: 'true', visitor_only_hosts: 'status.example.com' });
+  for (const name of scripts) {
+    for (const method of ['GET', 'HEAD']) {
+      const denied = await mf.dispatchFetch('https://status.example.com/' + name, { method });
+      assert.equal(denied.status, 404);
+      assert.equal(await denied.text(), '');
+      const allowed = await mf.dispatchFetch('https://panel.example.com/' + name, { method });
+      assert.equal(allowed.status, 200);
+      assert.equal(await allowed.text(), method === 'HEAD' ? '' : readFileSync(join('public', name), 'utf8').replace(/^\uFEFF/, ''));
+    }
+  }
+});

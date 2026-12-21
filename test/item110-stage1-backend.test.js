@@ -343,11 +343,13 @@ test('Module 1: visitor-only host enforces strict 404 isolation and strips all a
   }), env, { waitUntil() {} });
   assert.equal(hiddenRes.status, 404);
 
-  // 6. GET /api/history/all?hours=48 rejected with 401 on visitor host even with admin JWT/App Password
-  const longHistRes = await worker.fetch(new Request(`${VISITOR_ORIGIN}/api/history/all?id=${publicId}&hours=48`, {
-    headers: authHeaders
-  }), env, { waitUntil() {} });
-  assert.equal(longHistRes.status, 401);
+  // 超过 24 小时的预设与非预设窗口均应先按游客权限拒绝。
+  for (const hours of [25, 48]) {
+    const longHistRes = await worker.fetch(new Request(`${VISITOR_ORIGIN}/api/history/all?id=${publicId}&hours=${hours}`, {
+      headers: authHeaders
+    }), env, { waitUntil() {} });
+    assert.equal(longHistRes.status, 401);
+  }
 
   // 7. GET /api/ws strips ?token= and auth headers and forces X-CFSMX-View: public, X-CFSMX-Authenticated: 0
   const wsRes = await worker.fetch(new Request(`${VISITOR_ORIGIN}/api/ws?token=${encodeURIComponent(adminJwt)}`, {
@@ -390,6 +392,10 @@ test('Module 1: cf_visitor_route_provision & tightened Edge WAF handle same-zone
   const visitorRule = custom.find(r => r.ref === VISITOR_WAF_RULE_REF);
   assert.ok(visitorRule, 'same-zone visitor host must generate cfsmx_visitor_path_allowlist');
   assertStrictlyHostScoped(visitorRule, ['status.example.com']);
+  for (const prefix of ['/flags/', '/os-icons/']) {
+    assert.ok(isVisitorAllowedRequest('GET', prefix + 'demo.svg'));
+    assert.ok(visitorRule.expression.includes(prefix));
+  }
   assert.equal(visitorRule.expression.includes('/admin'), false);
   assert.equal(visitorRule.expression.includes('/api/v1'), false);
   assert.equal(visitorRule.expression.includes('/mcp'), false);

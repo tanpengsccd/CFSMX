@@ -1,6 +1,6 @@
 import { hostname, normalizeSecuritySettings, SECURITY_DEFAULTS } from '../shared/securitySettings.js';
 import { normalizeReportSettings } from '../shared/agentReport.js';
-import { parseVisitorOnlyHosts } from '../shared/visitorHost.js';
+import { parseVisitorOnlyHosts, VISITOR_ALLOWED_EXACT_PATHS, VISITOR_ALLOWED_PATH_PREFIXES } from '../shared/visitorHost.js';
 
 const quote = JSON.stringify;
 const set = values => '{' + values.map(value => quote(value)).join(' ') + '}';
@@ -11,23 +11,7 @@ const prefix = value => 'starts_with(' + path + ', ' + quote(value) + ')';
 
 export const VISITOR_WAF_RULE_REF = 'cfsmx_visitor_path_allowlist';
 
-const VISITOR_EDGE_EXACT_ROUTES = Object.freeze([
-  '/',
-  '/favicon.ico',
-  '/manifest.json',
-  '/api/config',
-  '/theme',
-  '/api/server',
-  '/api/servers',
-  '/api/ws',
-  '/api/history/all'
-]);
-
-const VISITOR_EDGE_PREFIXES = Object.freeze([
-  '/static/',
-  '/assets/',
-  '/cdn-cgi/'
-]);
+const VISITOR_EDGE_PREFIXES = [...VISITOR_ALLOWED_PATH_PREFIXES, '/cdn-cgi/'];
 
 const inZone = (name, zone) => name === zone || name.endsWith('.' + zone);
 
@@ -72,7 +56,7 @@ function dangerousPathPredicates() {
 }
 
 function visitorAllowlistBody() {
-  return 'not (' + [exact(VISITOR_EDGE_EXACT_ROUTES), ...VISITOR_EDGE_PREFIXES.map(prefix)].join(' or ') + ')';
+  return 'not (' + [exact(VISITOR_ALLOWED_EXACT_PATHS), ...VISITOR_EDGE_PREFIXES.map(prefix)].join(' or ') + ')';
 }
 
 export function edgeHosts(settings, panel) {
