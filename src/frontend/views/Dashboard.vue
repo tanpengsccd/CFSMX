@@ -39,7 +39,6 @@ const AddServerModal = defineAsyncComponent(() => import('../components/admin/Ad
 const EditServerModal = defineAsyncComponent(() => import('../components/admin/EditServerModal.vue'))
 const BatchEditModal = defineAsyncComponent(() => import('../components/admin/BatchEditModal.vue'))
 const CopyCommandModal = defineAsyncComponent(() => import('../components/admin/CopyCommandModal.vue'))
-const AutoDiscoveryModal = defineAsyncComponent(() => import('../components/admin/AutoDiscoveryModal.vue'))
 const DeleteServerModal = defineAsyncComponent(() => import('../components/admin/DeleteServerModal.vue'))
 
 const appState = inject('appState')
@@ -56,17 +55,14 @@ const {
 const { themeOptions } = useThemeOptions()
 const { perf } = usePerformanceSettings()
 const {
-  pinnedColumns,
   hiddenColumns,
   columnWidths,
   sortKey,
   sortDir,
-  offlineLast,
   selectedGroup,
   latencyWindow,
   selectSortKey,
   toggleSortDir,
-  toggleColumnPin,
   toggleColumnVisibility,
   setColumnWidth,
   resetColumnWidth,
@@ -80,7 +76,7 @@ const effectiveViewMode = computed(() => (adminMode.value ? 'list' : viewMode.va
 
 const root = ref(null)
 const configs = ref([])
-const { viewMode, preference, band } = useAdaptiveView(root, visitorPreviewMode, appState.embedMode, configs)
+const { viewMode, band } = useAdaptiveView(root, visitorPreviewMode, appState.embedMode, configs)
 const expandedKey = ref('')
 const tableLayoutMeta = ref({ availableColumns: [], narrowGuardActive: false })
 watch([band, adminMode, effectiveViewMode], async () => {
@@ -171,7 +167,6 @@ const refreshingCache = ref(false)
 
 // Lazy admin modal states
 const showAddModal = ref(false)
-const showAutoDiscoveryModal = ref(false)
 const showBatchEditModal = ref(false)
 const quickDdnsServer = ref(null)
 const quickDdnsAutoEnable = ref(false)
@@ -222,7 +217,7 @@ const hiddenCount = computed(() => selectedIds.value.length -
 const allSelected = computed(() => displayServers.value.length > 0 &&
   displayServers.value.every(s => selectedIds.value.includes(s._key)))
 const canReorder = computed(() => adminMode.value && batchMode.value &&
-  faultFilter.value === 'all' && !faultsFirst.value && sortKey.value === 'default' && sortDir.value === 1 && !offlineLast.value &&
+  faultFilter.value === 'all' && !faultsFirst.value && sortKey.value === 'default' && sortDir.value === 1 &&
   !selectedRegion.value && !searchQuery.value.trim() && selectedGroup.value === 'all')
 
 const hasAnyEnabledDdnsNode = computed(() =>
@@ -567,7 +562,7 @@ watch([adminMode, selectedApiIndex], () => {
   overlayRequest++
   selectedIds.value = []
   batchMode.value = false
-  showBatchEditModal.value = showAutoDiscoveryModal.value = false
+  showBatchEditModal.value = showAddModal.value = false
   quickDdnsServer.value = copyCmdServer.value = deleteServerTarget.value = editServerTarget.value = null
   adminSettingsLoaded.value = false
   adminSettings.value = {}
@@ -714,7 +709,7 @@ const displayServers = computed(() => {
   if (order && faultsFirst.value) return list.sort((a, b) => (order.get(a._key) ?? Infinity) - (order.get(b._key) ?? Infinity))
   return sortServers(list, {
     sortKey: sortKey.value, sortDir: sortDir.value, faultsFirst: faultsFirst.value,
-    offlineLast: offlineLast.value, isOnlineFn: s => s._metrics.online, now: nowTick.value
+    offlineLast: !canReorder.value, isOnlineFn: s => s._metrics.online, now: nowTick.value
   })
 })
 
@@ -941,7 +936,6 @@ const openCommand = (server = null) => {
     return
   }
   if (server) copyCmdServer.value = server
-  else showAutoDiscoveryModal.value = true
 }
 
 const handleServerMutated = async () => {
@@ -1055,9 +1049,7 @@ const handleOpenEditServer = async (server) => {
     <template v-else>
       <!-- Overview KPI Cards + Optional 2D World Map with Country Outlines -->
       <OverviewStats
-        :counts="counts"
         :small="band === 's'"
-        @filter="key => { chooseFilter(key); chipTrack?.scrollIntoView({ block: 'nearest' }) }"
         :stats="stats"
         :servers="servers"
         :region-stats="regionStats"
@@ -1085,13 +1077,6 @@ const handleOpenEditServer = async (server) => {
       </div>
 
       <div v-show="controlsOpen || band !== 's'" class="space-y-3">
-        <label v-if="mergedSysConfig.show_three_net_details" class="cf-latency-window inline-flex items-center gap-2 text-xs">
-          {{ t('latencyWindowLabel') }}
-          <select class="cf-select rounded-lg border border-input bg-card px-2" data-latency-window-select
-            :title="t('latencyWindowTip')" :value="latencyWindow" @change="setLatencyWindow($event.target.value)">
-            <option v-for="key in LATENCY_TIMEFRAMES" :key="key" :value="key">{{ key === 'now' ? t('latencyWindowNow') : key }}</option>
-          </select>
-        </label>
       <!-- Subtle Reminder if nodes have DDNS enabled while global DDNS is OFF -->
       <div
         v-if="adminMode && !adminGlobalDdnsEnabled && hasAnyEnabledDdnsNode"
@@ -1171,16 +1156,6 @@ const handleOpenEditServer = async (server) => {
 
             <button
               type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-              :aria-label="t('autoDiscoveryBtn')"
-              @click="openCommand()"
-            >
-              <Icon icon="tabler:radar" width="14" height="14" class="text-emerald-600 dark:text-emerald-400" />
-              <span class="hidden sm:inline">{{ t('autoDiscoveryBtn') }}</span>
-            </button>
-
-            <button
-              type="button"
               v-if="!ddnsLock"
               :disabled="syncingAllDdns"
               :title="t('syncAllDdnsTip')"
@@ -1203,15 +1178,6 @@ const handleOpenEditServer = async (server) => {
               <span>{{ batchMode ? t('exitBatchSortBtn') : t('batchSortBtn') }}</span>
             </button>
 
-            <button
-              type="button"
-              :disabled="refreshingCache"
-              class="inline-flex size-8 items-center justify-center rounded-lg border border-border/70 bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-55"
-              :title="t('refreshCacheBtn')"
-              @click="handleManualRefresh"
-            >
-              <Icon icon="tabler:refresh" width="14" height="14" :class="refreshingCache ? 'animate-spin text-emerald-500' : ''" />
-            </button>
           </div>
         </div>
 
@@ -1283,14 +1249,11 @@ const handleOpenEditServer = async (server) => {
               data-toolbar-view="true"
               class="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border/70 bg-card p-0.5 text-xs"
             >
-              <button type="button" class="h-full rounded-md px-2.5" :aria-pressed="!preference"
-                :class="!preference && 'bg-emerald-500/15 text-foreground'" @click="viewMode = null">
-                {{ t('autoView') }}
-              </button>
               <button
                 type="button"
                 class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
-                :class="preference === 'card'
+                :aria-pressed="viewMode === 'card'"
+                :class="viewMode === 'card'
                   ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                   : 'text-muted-foreground hover:text-foreground'"
                 :title="t('viewCard')"
@@ -1302,7 +1265,8 @@ const handleOpenEditServer = async (server) => {
               <button
                 type="button"
                 class="inline-flex h-full items-center gap-1 rounded-md px-2.5 font-medium transition-colors"
-                :class="preference === 'list'
+                :aria-pressed="viewMode === 'list'"
+                :class="viewMode === 'list'
                   ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                   : 'text-muted-foreground hover:text-foreground'"
                 :title="t('viewList')"
@@ -1316,18 +1280,21 @@ const handleOpenEditServer = async (server) => {
             <ColumnManagerPopover v-if="effectiveViewMode === 'list'"
               data-toolbar-colmanager="true"
               :available-columns="tableLayoutMeta.availableColumns"
-              :pinned-columns="pinnedColumns"
               :hidden-columns="hiddenColumns"
-              :narrow-guard-active="tableLayoutMeta.narrowGuardActive"
-              :is-logged-in="adminMode"
               :sys-config="mergedSysConfig"
-              @toggle-pin="toggleColumnPin"
               @toggle-hide="toggleColumnVisibility"
               @reset="resetColumnPreferences"
             />
+            <label v-if="mergedSysConfig.show_three_net_details" class="cf-latency-window inline-flex items-center gap-2 text-xs">
+              {{ t('latencyWindowLabel') }}
+              <select class="cf-select h-8 min-w-20 rounded-lg border border-input bg-card px-2" data-latency-window-select
+                :title="t('latencyWindowTip')" :value="latencyWindow" @change="setLatencyWindow($event.target.value)">
+                <option v-for="key in LATENCY_TIMEFRAMES" :key="key" :value="key">{{ key === 'now' ? t('latencyWindowNow') : key }}</option>
+              </select>
+            </label>
           </div>
 
-          <!-- 9-Dimension Sort Selector + Direction + Offline Last (Right-Anchored) -->
+          <!-- 排序与故障优先 -->
           <div
             data-toolbar-sort="true"
             class="ml-auto flex h-8 max-w-full items-center overflow-hidden rounded-lg border border-border/70 bg-card text-xs"
@@ -1352,18 +1319,6 @@ const handleOpenEditServer = async (server) => {
               @click="toggleSortDir"
             >
               <ControlIcon :name="sortDir === 1 ? 'ascending' : 'descending'" :size="15" />
-            </button>
-            <button
-              type="button"
-              class="inline-flex h-full shrink-0 items-center justify-center gap-1 border-l border-border/60 px-2 text-[11px] font-medium transition-colors"
-              :class="offlineLast
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                : 'text-muted-foreground hover:bg-muted'"
-              :title="t('offlineLast')"
-              :disabled="faultsFirst" @click="offlineLast = !offlineLast"
-            >
-              <ControlIcon name="bottom" :size="13" />
-              <span class="hidden sm:inline">{{ t('offlineLast') }}</span>
             </button>
           </div>
         </div>
@@ -1446,7 +1401,6 @@ const handleOpenEditServer = async (server) => {
         :selected-ids="selectedIds"
         :ddns-lock="ddnsLock" :global-ddns-enabled="adminGlobalDdnsEnabled"
         :ddns-busy-map="ddnsBusyMap"
-        :pinned-columns="pinnedColumns"
         :hidden-columns="hiddenColumns"
         :column-widths="columnWidths"
         :latency-window="latencyWindow"
@@ -1455,7 +1409,6 @@ const handleOpenEditServer = async (server) => {
         @select-node="handleSelectNode"
         @open-ping="handleOpenPing"
         @sort="selectSortKey"
-        @toggle-pin="toggleColumnPin"
         @resize-column="({ key, width }) => setColumnWidth(key, width)"
         @reset-column-width="resetColumnWidth"
         @layout-meta="meta => { tableLayoutMeta = meta }"
@@ -1548,6 +1501,7 @@ const handleOpenEditServer = async (server) => {
       />
       <AddServerModal
         :open="showAddModal"
+        :key="selectedApiIndex" :api-secret="adminApiSecret" :settings="adminSettings"
         :groups="groups.filter(g => g !== 'all')"
         :api-index="selectedApiIndex"
         @close="showAddModal = false"
@@ -1570,16 +1524,6 @@ const handleOpenEditServer = async (server) => {
         :api-index="copyCmdServer?.apiIndex ?? selectedApiIndex"
         @close="copyCmdServer = null"
         @open-edit="srv => { copyCmdServer = null; handleOpenEditServer(srv) }"
-      />
-      <AutoDiscoveryModal
-        :key="`discovery-${selectedApiIndex}`"
-        :open="showAutoDiscoveryModal"
-        :enabled="Boolean(adminSettings.auto_discovery === true || adminSettings.auto_discovery === 'true')"
-        :api-secret="adminApiSecret"
-        :settings="adminSettings"
-        :site-ua="adminSettings.ua || 'cfsm'"
-        :api-index="selectedApiIndex"
-        @close="showAutoDiscoveryModal = false"
       />
       <DeleteServerModal
         :open="Boolean(deleteServerTarget)"

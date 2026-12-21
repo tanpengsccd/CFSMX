@@ -22,3 +22,8 @@ export function batchPatch(enabled, values) {
   }
   return patch
 }
+
+export function setBatchFlag(enabled, values, key, choice) {
+  enabled[key] = typeof choice === 'boolean'
+  if (enabled[key]) values[key] = choice
+}

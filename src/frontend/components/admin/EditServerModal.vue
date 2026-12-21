@@ -1,4 +1,5 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -30,10 +31,20 @@ const emit = defineEmits(['close', 'saved'])
 
 const saving = ref(false)
 const errorMsg = ref('')
-const assetOpen = ref(false)
 const configuringDdns = ref(false)
 const extraJsonText = ref('')
 
+const pingFields = ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']
+const agentDefaults = {
+  collect_interval: 0, report_interval: 60, connection_mode: 'auto', wss_report_interval: 2,
+  ping_mode: 'tcp', interface: '', rx_correction: '', tx_correction: ''
+}
+const countBadge = count => count ? t('customized') + ' · ' + count : t('stateDefault')
+const agentCount = computed(() => Object.keys(agentDefaults).filter(key => String(form[key]) !== String(agentDefaults[key])).length)
+const pingCount = computed(() => pingFields.filter(key => form[key]).length)
+const extraCount = computed(() => extraJsonInvalid.value || !extraJsonText.value.trim() ? 0 : Object.keys(JSON.parse(extraJsonText.value)).length)
+const assetCount = computed(() => ['provider','instance_id','ssh_alias','ssh_host','ssh_user','panel_url','renewal_url','purpose']
+  .filter(key => form.asset_meta[key]).length + Number(form.asset_meta.ssh_port !== 22))
 const form = reactive({
   id: '',
   name: '',
@@ -51,14 +62,7 @@ const form = reactive({
   traffic_alert_percent: '',
   traffic_overage_action: 'none',
   traffic_throttle_kbps: '',
-  collect_interval: 0,
-  report_interval: 60,
-  connection_mode: 'auto',
-  wss_report_interval: 2,
-  ping_mode: 'tcp',
-  interface: '',
-  rx_correction: '',
-  tx_correction: '',
+  ...agentDefaults,
   custom_ct: '',
   custom_cu: '',
   custom_cm: '',
@@ -155,7 +159,7 @@ watch(
     form.interface = srv.interface || ''
     form.rx_correction = srv.rx_correction ?? ''
     form.tx_correction = srv.tx_correction ?? ''
-    for (const k of ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']) {
+    for (const k of pingFields) {
       form[k] = srv[k] ?? ''
     }
     form.auto_renewal = isTruthy(srv.auto_renewal)
@@ -179,7 +183,6 @@ watch(
     }
     const extraKeys = Object.keys(form.asset_meta.extra)
     extraJsonText.value = extraKeys.length ? JSON.stringify(form.asset_meta.extra) : ''
-    assetOpen.value = Boolean(meta.provider || meta.ssh_host || meta.ssh_alias || meta.purpose || extraKeys.length)
 
   },
   { immediate: true }
@@ -373,33 +376,20 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                   <label class="mb-1 block font-medium text-foreground">{{ t('serverTrafficAlertLabel') }}</label>
                   <input v-model="form.traffic_alert_percent" type="number" min="0" max="100" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
                 </div>
-                <div class="col-span-2 sm:col-span-3">
-                  <label class="mb-1 block font-medium text-foreground">{{ t('serverTrafficOverageLabel') }}</label>
-                  <SegmentedControl v-model="form.traffic_overage_action" size="sm" :options="overageOptions" />
-                  <div v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-2 flex flex-col gap-1.5 sm:flex-row sm:items-center">
-                    <label class="shrink-0 text-[11px] font-medium text-muted-foreground">{{ t('serverTrafficThrottleKbpsLabel') }}</label>
-                    <input
-                      v-model="form.traffic_throttle_kbps"
-                      type="number"
-                      min="1"
-                      max="10000000"
-                      step="1"
-                      :placeholder="t('serverTrafficThrottlePlaceholder')"
-                      class="h-8 w-full max-w-[240px] rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"
-                    >
-                  </div>
-                  <p v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-                    {{ t(badThrottle ? 'throttleRange' : 'serverTrafficThrottleHint') }}
-                  </p>
-                  <p v-else-if="hasTrafficLimit && form.traffic_overage_action === 'shutdown'" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
-                    {{ t('serverTrafficShutdownHint') }}
-                  </p>
-                </div>
               </div>
             </LockedControlGuard>
           </div>
 
-          <!-- Agent Intervals & Network (Segmented Pills instead of short dropdowns) -->
+          <!-- Flags -->
+          <div class="flex flex-wrap gap-4 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5">
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.auto_renewal" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoRenewal') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.auto_update" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoUpdate') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.is_hidden" type="checkbox" class="accent-emerald-600"><span>{{ t('serverHidden') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.offline_notify_disabled" type="checkbox" class="accent-emerald-600"><span>{{ t('serverDisableOfflineNotify') }}</span></label>
+          </div>
+
+          <CollapsibleSection id="node_agent" :title="t('nodeAgent')" :badge="countBadge(agentCount)"
+            :subtitle="wssReason" :tone="wssReason ? 'warning' : 'neutral'">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label class="mb-1 block font-medium text-foreground">{{ t('serverCollectIntervalLabel') }}</label>
@@ -462,32 +452,17 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             </div>
           </div>
 
-          <!-- Ping Nodes Override -->
+          </CollapsibleSection>
+          <CollapsibleSection id="node_probes" :title="t('nodeProbes')" :badge="countBadge(pingCount)">
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div v-for="field in ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']" :key="field">
+            <div v-for="field in pingFields" :key="field">
               <label class="mb-1 block font-medium text-foreground">{{ settings[`${field}_name`] || field }}</label>
               <input v-model.trim="form[field]" type="text" :placeholder="settings[field] || 'host[:port]'" class="h-8 w-full rounded-lg border border-input bg-background px-3 font-mono text-xs text-foreground focus:border-emerald-500 focus:outline-none">
             </div>
           </div>
 
-          <!-- Flags -->
-          <div class="flex flex-wrap gap-4 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5">
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.auto_renewal" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoRenewal') }}</span></label>
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.auto_update" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoUpdate') }}</span></label>
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.is_hidden" type="checkbox" class="accent-emerald-600"><span>{{ t('serverHidden') }}</span></label>
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.offline_notify_disabled" type="checkbox" class="accent-emerald-600"><span>{{ t('serverDisableOfflineNotify') }}</span></label>
-          </div>
-
-          <!-- Collapsible Private CMDB Asset Meta -->
-          <div class="rounded-xl border border-border/70 bg-muted/20">
-            <button type="button" class="flex w-full items-center justify-between px-3.5 py-2.5 text-left font-semibold text-foreground" @click="assetOpen = !assetOpen">
-              <span class="flex items-center gap-1.5">
-                <Icon :icon="assetOpen ? 'tabler:chevron-down' : 'tabler:chevron-right'" width="15" height="15" />
-                <span>{{ t('assetMetaTitle') }}</span>
-              </span>
-              <span class="text-[11px] font-normal text-muted-foreground">{{ t('assetMetaHint') }}</span>
-            </button>
-            <div v-if="assetOpen" class="space-y-3 border-t border-border/60 px-3.5 py-3">
+          </CollapsibleSection>
+          <CollapsibleSection id="node_assets" :title="t('assetMetaTitle')" :subtitle="t('assetMetaHint')" :badge="countBadge(assetCount)">
               <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div><label class="mb-1 block text-muted-foreground">{{ t('assetMetaProvider') }}</label><input v-model.trim="form.asset_meta.provider" type="text" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-foreground focus:border-emerald-500 focus:outline-none"></div>
                 <div><label class="mb-1 block text-muted-foreground">{{ t('assetMetaInstanceId') }}</label><input v-model.trim="form.asset_meta.instance_id" type="text" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"></div>
@@ -499,16 +474,39 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                 <div><label class="mb-1 block text-muted-foreground">{{ t('assetMetaSshPort') }}</label><input v-model.number="form.asset_meta.ssh_port" type="number" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"></div>
                 <div><label class="mb-1 block text-muted-foreground">{{ t('assetMetaSshUser') }}</label><input v-model.trim="form.asset_meta.ssh_user" type="text" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"></div>
               </div>
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="grid gap-3">
                 <div><label class="mb-1 block text-muted-foreground">{{ t('assetMetaPanelUrl') }}</label><input v-model.trim="form.asset_meta.panel_url" type="url" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"></div>
                 <div><label class="mb-1 block text-muted-foreground">{{ t('assetMetaRenewalUrl') }}</label><input v-model.trim="form.asset_meta.renewal_url" type="url" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"></div>
               </div>
-              <div>
-                <label class="mb-1 block text-muted-foreground">{{ t('assetMetaExtraJson') }}</label>
+          </CollapsibleSection>
+          <CollapsibleSection id="node_extra" :title="t('assetMetaExtraJson')" :badge="extraJsonInvalid ? t('invalidExtra') : countBadge(extraCount)"
+            :tone="extraJsonInvalid ? 'warning' : 'neutral'">
                 <textarea v-model="extraJsonText" rows="2" placeholder='{"rack":"TYO-2"}' class="w-full rounded-lg border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground focus:outline-none" :class="extraJsonInvalid ? 'border-rose-500' : 'border-input focus:border-emerald-500'" />
-              </div>
-            </div>
-          </div>
+            <p v-if="extraJsonInvalid" role="alert" class="text-rose-700 dark:text-rose-300">{{ t('invalidExtra') }}</p>
+          </CollapsibleSection>
+          <CollapsibleSection id="node_overage" :title="t('serverTrafficOverageLabel')" :locked="!hasTrafficLimit" :lock-reason="t('trafficNeeded')"
+            :badge="hasTrafficLimit ? overageOptions.find(item => item.value === form.traffic_overage_action)?.label : t('trafficNeeded')"
+            :tone="badThrottle ? 'warning' : 'neutral'">
+                  <SegmentedControl v-model="form.traffic_overage_action" size="sm" :options="overageOptions" />
+                  <div v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-2 flex flex-col gap-1.5 sm:flex-row sm:items-center">
+                    <label class="shrink-0 text-[11px] font-medium text-muted-foreground">{{ t('serverTrafficThrottleKbpsLabel') }}</label>
+                    <input
+                      v-model="form.traffic_throttle_kbps"
+                      type="number"
+                      min="1"
+                      max="10000000"
+                      step="1"
+                      :placeholder="t('serverTrafficThrottlePlaceholder')"
+                      class="h-8 w-full max-w-[240px] rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"
+                    >
+                  </div>
+                  <p v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                    {{ t(badThrottle ? 'throttleRange' : 'serverTrafficThrottleHint') }}
+                  </p>
+                  <p v-else-if="hasTrafficLimit && form.traffic_overage_action === 'shutdown'" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                    {{ t('serverTrafficShutdownHint') }}
+                  </p>
+          </CollapsibleSection>
 
           <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
             <span class="min-w-0 wrap-anywhere">DDNS · {{ ddns?.enabled ? t('stateOn') : t('stateOff') }}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createTableScrollSync, DEFAULT_PINNED_COLUMNS, resolveTableLayout } from '../src/frontend/utils/tableColumns.js'
+import { createTableScrollSync, DEFAULT_HIDDEN_COLUMNS, resolveTableLayout } from '../src/frontend/utils/tableColumns.js'
 
 const SERVERS_WITH_OPT = [
   {
@@ -52,12 +52,10 @@ test('可选 GPU 和自定义探针按数据出现，三网列不重复', () => 
   assert.ok(present.includes('probe_bd'))
 })
 
-test('Custom pinning orders pinned columns on left with exact stickyLeft offsets and 60% narrow guard', () => {
-  // Default pinning on 1328px desktop container (1440px viewport) MUST NOT trigger narrow guard!
+test('旧锁列偏好不再改变首列与右侧动作冻结规则', () => {
   const desktopDefault = resolveTableLayout({
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true },
-    pinnedKeys: DEFAULT_PINNED_COLUMNS,
     containerWidth: 1328
   })
   assert.equal(desktopDefault.narrowGuardActive, false)
@@ -72,7 +70,6 @@ test('Custom pinning orders pinned columns on left with exact stickyLeft offsets
   assert.equal(desktopDefault.columns.find(c => c.key === 'cpu').effectiveWidthPx, 130)
   assert.equal(desktopDefault.columns.find(c => c.key === 'memory').effectiveWidthPx, 144)
 
-  // Wide viewport: explicit custom pinned columns + 'gpu' stay frozen on left
   const heavyPins = ['name', 'cpu', 'memory', 'disk', 'traffic', 'gpu']
   const wide = resolveTableLayout({
     allServers: SERVERS_WITH_OPT,
@@ -82,7 +79,7 @@ test('Custom pinning orders pinned columns on left with exact stickyLeft offsets
   })
   assert.equal(wide.narrowGuardActive, false)
   const stickyCols = wide.columns.filter(c => c.isSticky)
-  assert.deepEqual(stickyCols.map(c => c.key), heavyPins)
+  assert.deepEqual(stickyCols.map(c => c.key), ['name'])
   // Check exact cumulative offsets
   let expectedLeft = 0
   for (const col of stickyCols) {
@@ -91,14 +88,13 @@ test('Custom pinning orders pinned columns on left with exact stickyLeft offsets
   }
   assert.equal(stickyCols[stickyCols.length - 1].isLastSticky, true)
 
-  // Narrow viewport (1000px): heavy pinned columns (> 600px = 60%) trigger narrow guard -> freezes only anchors!
   const narrow = resolveTableLayout({
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true },
     pinnedKeys: ['os', 'name', 'cpu', 'memory', 'disk', 'traffic'],
     containerWidth: 1000
   })
-  assert.equal(narrow.narrowGuardActive, true)
+  assert.equal(narrow.narrowGuardActive, false)
   const narrowSticky = narrow.columns.filter(c => c.isSticky).map(c => c.key)
   assert.deepEqual(narrowSticky, ['name'])
 })
@@ -141,8 +137,8 @@ test('Custom columnWidths clamp to bounds, update stickyLeft offsets, and respec
 
   // Verify downstream sticky offsets shifted cleanly
   assert.equal(byKey.get('name').stickyLeft, 0)
-  assert.equal(byKey.get('cpu').stickyLeft, 260)
-  assert.equal(byKey.get('memory').stickyLeft, 260 + 118)
+  assert.equal(byKey.get('cpu').stickyLeft, null)
+  assert.equal(byKey.get('memory').stickyLeft, null)
 })
 
 test('Gen-2 adminMode adds per-node DDNS column + wider actions, and batchMode conditionally adds batchSelect', () => {
@@ -247,8 +243,22 @@ test('四个主指标上下分离，表格延迟格保留可访问名称和丢�
   assert.match(carrier, /:aria-label="carrierLabel/)
   assert.match(carrier, /v-if="table".*lossTone.*v-else.*carrierLabel/s)
   const procCol = resolveTableLayout({
+    hiddenKeys: [],
     allServers: SERVERS_WITH_OPT,
     sysConfig: { show_tf: true, show_three_net_details: true }
   }).columns.find(c => c.key === 'processes')
   assert.ok(procCol && procCol.effectiveWidthPx >= 86)
+})
+
+test('默认收起五个扩展列，勾选后可恢复，旧偏好不影响固定列', () => {
+  assert.deepEqual(DEFAULT_HIDDEN_COLUMNS, ['connections', 'processes', 'joinTime', 'osKernel', 'tags'])
+  const base = { allServers: SERVERS_WITH_OPT, adminMode: true }
+  const layout = resolveTableLayout(base)
+  const all = resolveTableLayout({ ...base, hiddenKeys: [], pinnedKeys: ['cpu', 'tags'] })
+  for (const key of DEFAULT_HIDDEN_COLUMNS) {
+    assert.ok(layout.availableColumns.some(col => col.key === key && col.hideable), key)
+    assert.ok(!layout.columns.some(col => col.key === key), key)
+    assert.ok(all.columns.some(col => col.key === key && !col.isSticky), key)
+  }
+  assert.deepEqual(all.columns.filter(col => col.isSticky || col.isStickyRight).map(col => col.key), ['name', 'actions'])
 })

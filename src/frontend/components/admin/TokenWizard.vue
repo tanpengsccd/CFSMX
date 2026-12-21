@@ -19,7 +19,7 @@ const selected = ref([...features])
 const needsManualVerify = key => USER_TOKEN_MANUAL_VERIFY_FEATURES.includes(key)
 
 watch(() => props.target, target => {
-  if (target) selected.value = upgradeFeatures(props.report, target)
+  selected.value = target ? upgradeFeatures(props.report, target) : [...features]
 }, { immediate: true })
 
 const rows = computed(() => {
@@ -33,12 +33,18 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
 <template>
   <div data-setting-id="cf_wizard" class="rounded-xl border border-input" @reveal-setting="!open && $emit('open')"
     @keydown.esc.stop="$emit('close')">
+    <div class="space-y-2 p-3">
+      <a :href="url" class="inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950"
+        target="_blank" rel="noopener noreferrer">{{ t(open ? 'goCreate' : 'createDedicated') }} ↗</a>
+      <p v-if="hasManualVerifyRows" data-manual-verify-tip class="text-xs leading-5 text-amber-900 dark:text-amber-200">
+        {{ t('manualVerifyActionTip', { count: rows.length }) }}
+      </p>
+    </div>
     <button type="button" data-focus-anchor class="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-muted"
       :aria-expanded="open" aria-controls="token-options" @click="$emit(open ? 'close' : 'open')">
       <Icon icon="tabler:wand" width="20" class="shrink-0" />
       <span class="flex-1">
-        <strong class="block text-sm">{{ t('cfCreateTokenBtn') }}</strong>
-        <span class="mt-1 block text-muted-foreground">{{ t('wizardHint') }}</span>
+        <strong class="block text-sm">{{ t('customToken') }}</strong>
       </span>
       <Icon icon="tabler:chevron-down" width="18" class="cf-chevron shrink-0" />
     </button>
@@ -89,13 +95,6 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
             </tbody>
           </table>
           <p class="hint leading-5">{{ t('manualHint') }} {{ t('scopeHint') }}</p>
-          <div class="flex flex-wrap items-center gap-3">
-            <a :href="url" class="action !border-transparent !bg-emerald-700 !text-white hover:!bg-emerald-800 dark:!bg-emerald-400 dark:!text-slate-950"
-              target="_blank" rel="noopener noreferrer">{{ t('goCreate') }} ↗</a>
-            <span v-if="hasManualVerifyRows" data-manual-verify-tip class="text-xs leading-5 text-amber-900 dark:text-amber-200">
-              {{ t('manualVerifyActionTip', { count: rows.length }) }}
-            </span>
-          </div>
         </div>
       </div>
     </div>

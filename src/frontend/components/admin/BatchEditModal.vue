@@ -1,11 +1,12 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
 import { adminPost, BILLING_CYCLES, CURRENCY_OPTIONS } from '../../utils/adminApi.js'
 import { currentLang, t } from './i18n.js'
 import LockedControlGuard from './LockedControlGuard.vue'
-import { batchPatch, validThrottle } from './dependencies.js'
+import { batchPatch, validThrottle, setBatchFlag } from './dependencies.js'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 import SegmentedControl from './SegmentedControl.vue'
 
@@ -59,6 +60,11 @@ const values = reactive({
   traffic_throttle_kbps: ''
 })
 
+const flags = { auto_renewal: 'serverAutoRenewal', auto_update: 'serverAutoUpdate', is_hidden: 'serverHidden' }
+const choices = computed(() => [
+  { value: 'keep', label: t('keep') }, { value: true, label: t('turnOn') }, { value: false, label: t('turnOff') }
+])
+const advancedCount = computed(() => ['currency', 'billing_cycle', 'traffic_overage_action'].filter(key => enabled[key]).length)
 const overageOptions = computed(() => [
   { value: 'none', label: t('serverTrafficOverageNone') },
   { value: 'throttle', label: t('serverTrafficOverageThrottle') },
@@ -117,7 +123,7 @@ const submit = async () => {
         <div class="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
           <div>
             <h3 class="text-sm font-bold text-foreground">{{ t('batchEditTitle') }} ({{ servers.length }})</h3>
-            <p class="mt-0.5 text-xs text-muted-foreground">{{ t('batchEditTip') }} {{ t('batchEnable') }}</p>
+            <p class="mt-0.5 text-xs text-muted-foreground">{{ t('batchEditTip') }}</p>
           </div>
           <button type="button" class="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted" @click="!saving && emit('close')">
             <Icon icon="tabler:x" width="16" height="16" />
@@ -148,6 +154,35 @@ const submit = async () => {
 
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                <input v-model="enabled.connection_mode" type="checkbox" class="accent-emerald-600">
+                <span>{{ t('serverConnectionModeLabel') }}</span>
+              </label>
+              <LockedControlGuard :locked="!enabled.connection_mode" :reason="t('batchEnable')" :visible-reason="false">
+                <SegmentedControl v-model="values.connection_mode" :options="CONNECTION_MODE_OPTIONS" size="sm" />
+              </LockedControlGuard>
+            </div>
+
+            <div class="rounded-xl border border-border/70 p-3">
+              <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                <input v-model="enabled.report_interval" type="checkbox" class="accent-emerald-600">
+                <span>{{ t('serverReportIntervalLabel') }}</span>
+              </label>
+              <LockedControlGuard :locked="!enabled.report_interval" :reason="t('batchEnable')" :visible-reason="false">
+                <SegmentedControl v-model="values.report_interval" :options="REPORT_INTERVAL_OPTIONS" size="sm" />
+              </LockedControlGuard>
+            </div>
+
+          </div>
+          <div class="divide-y divide-border">
+            <div v-for="(label, key) in flags" :key="key" class="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span>{{ t(label) }}</span>
+              <SegmentedControl :model-value="enabled[key] ? values[key] : 'keep'" :aria-label="t(label)" :options="choices"
+                @update:model-value="choice => setBatchFlag(enabled, values, key, choice)" />
+            </div>
+          </div>
+          <CollapsibleSection id="batch_advanced" :title="t('batchAdvanced')" :badge="advancedCount ? t('customized') + ' · ' + advancedCount : t('keep')">
+            <div class="rounded-xl border border-border/70 p-3">
+              <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
                 <input v-model="enabled.currency" type="checkbox" class="accent-emerald-600">
                 <span>{{ t('serverCurrencyLabel') }}</span>
               </label>
@@ -167,26 +202,6 @@ const submit = async () => {
                 <select v-model="values.billing_cycle" class="cf-select h-8 w-full rounded-lg border border-input bg-background pl-2 text-foreground">
                 <option v-for="b in BILLING_CYCLES" :key="b.value" :value="b.value">{{ currentLang === 'zh' ? b.labelZh : b.labelEn }}</option>
               </select>
-              </LockedControlGuard>
-            </div>
-
-            <div class="rounded-xl border border-border/70 p-3">
-              <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.connection_mode" type="checkbox" class="accent-emerald-600">
-                <span>{{ t('serverConnectionModeLabel') }}</span>
-              </label>
-              <LockedControlGuard :locked="!enabled.connection_mode" :reason="t('batchEnable')" :visible-reason="false">
-                <SegmentedControl v-model="values.connection_mode" :options="CONNECTION_MODE_OPTIONS" size="sm" />
-              </LockedControlGuard>
-            </div>
-
-            <div class="rounded-xl border border-border/70 p-3">
-              <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.report_interval" type="checkbox" class="accent-emerald-600">
-                <span>{{ t('serverReportIntervalLabel') }}</span>
-              </label>
-              <LockedControlGuard :locked="!enabled.report_interval" :reason="t('batchEnable')" :visible-reason="false">
-                <SegmentedControl v-model="values.report_interval" :options="REPORT_INTERVAL_OPTIONS" size="sm" />
               </LockedControlGuard>
             </div>
 
@@ -213,37 +228,7 @@ const submit = async () => {
                 >
               </div>
             </div>
-          </div>
-
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div class="space-y-2 rounded-xl border border-border/70 px-3 py-2">
-              <label class="flex items-center gap-1.5"><input v-model="enabled.auto_renewal" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoRenewal') }}</span></label>
-              <LockedControlGuard :locked="!enabled.auto_renewal" :reason="t('batchEnable')" :visible-reason="false">
-                <label class="inline-flex items-center gap-1.5">
-                  <input v-model="values.auto_renewal" type="checkbox" :aria-label="t('serverAutoRenewal')" class="accent-emerald-600">
-                  {{ t(values.auto_renewal ? 'switchOn' : 'switchOff') }}
-                </label>
-              </LockedControlGuard>
-            </div>
-            <div class="space-y-2 rounded-xl border border-border/70 px-3 py-2">
-              <label class="flex items-center gap-1.5"><input v-model="enabled.auto_update" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoUpdate') }}</span></label>
-              <LockedControlGuard :locked="!enabled.auto_update" :reason="t('batchEnable')" :visible-reason="false">
-                <label class="inline-flex items-center gap-1.5">
-                  <input v-model="values.auto_update" type="checkbox" :aria-label="t('serverAutoUpdate')" class="accent-emerald-600">
-                  {{ t(values.auto_update ? 'switchOn' : 'switchOff') }}
-                </label>
-              </LockedControlGuard>
-            </div>
-            <div class="space-y-2 rounded-xl border border-border/70 px-3 py-2">
-              <label class="flex items-center gap-1.5"><input v-model="enabled.is_hidden" type="checkbox" class="accent-emerald-600"><span>{{ t('serverHidden') }}</span></label>
-              <LockedControlGuard :locked="!enabled.is_hidden" :reason="t('batchEnable')" :visible-reason="false">
-                <label class="inline-flex items-center gap-1.5">
-                  <input v-model="values.is_hidden" type="checkbox" :aria-label="t('serverHidden')" class="accent-emerald-600">
-                  {{ t(values.is_hidden ? 'switchOn' : 'switchOff') }}
-                </label>
-              </LockedControlGuard>
-            </div>
-          </div>
+          </CollapsibleSection>
 
           <p v-if="errorMsg" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-500">{{ errorMsg }}</p>
         </div>

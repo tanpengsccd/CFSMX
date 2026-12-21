@@ -1,4 +1,5 @@
 <script setup>
+import SegmentedControl from './SegmentedControl.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
 import { adminPost, copyTextToClipboard } from '../../utils/adminApi.js'
@@ -95,13 +96,35 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
 </script>
 
 <template>
+  <CollapsibleSection id="cf_ingest_route" v-bind="routeGate" icon="tabler:route" :title="t('routeTitle')" :subtitle="t('routeSub')"
+    :badge="form.agent_report_host || t('noHost')" :tone="lock || routeGate.locked ? 'warning' : 'neutral'">
+    <template v-if="!form.agent_report_host && routeGate.lockActionLabel !== t('resolve_host')" #unlock>
+      <button type="button" class="action" @click="jumpToSetting('agent_report_host', 'security')">{{ t('resolve_host') }} ↗</button>
+    </template>
+    <div>{{ t('reportHost') }} · <strong>{{ form.agent_report_host || '—' }}</strong>
+      <button v-if="form.agent_report_host" type="button" class="action ml-2" @click="jumpToSetting('agent_report_host', 'security')">{{ t('goHost') }} ↗</button>
+    </div>
+    <label class="block">{{ t('workerScript') }}<input v-model.trim="script" class="setting-input" :disabled="busy" maxlength="63" autocomplete="off"></label>
+    <div class="flex items-start gap-2">
+      <LockedControlGuard :locked="!!lock" :reason="lock" :block="false">
+        <button type="button" class="action" :disabled="busy" @click="run('cf_ingest_route_provision')">{{ t('buildRoute') }}</button>
+      </LockedControlGuard>
+      <FieldHelpTip :text="t('helpRoute')" />
+    </div>
+    <p v-if="busy && routeResult" role="status">{{ t('loading') }}</p>
+    <div v-if="result && routeResult" class="space-y-3 border-t border-border pt-4 wrap-anywhere" aria-live="polite">
+      <p :class="result.success ? 'signal' : 'notice'">
+        {{ result.zoneName || panel }} · {{ result.success ? (zh ? '已完成' : 'Complete') : result.error }}
+        {{ result.message }} {{ result.permission }}
+      </p>
+        <p>DNS · {{ result.dns || '—' }}　Workers Route · {{ result.route || '—' }}</p>
+        <ol v-if="!result.success" class="guide list-inside list-decimal">
+          <li v-for="step in manual" :key="step">{{ step }}</li>
+        </ol>
+    </div>
+  </CollapsibleSection>
   <CollapsibleSection id="sec_edge" v-model:open="wafOpen" v-bind="wafGate" :dep-chips="wafChips" icon="tabler:shield-lock" :title="t('edgeTitle')" :subtitle="t('edgeSub')"
     :tone="lock || wafGate.locked ? 'warning' : 'neutral'" :badge="form.cf_waf_rate_limit_enabled ? t('rateBadge', { n: form.cf_waf_rate_limit_10s }) : t('rateOff')">
-    <template #unlock>
-      <LockedControlGuard :locked="dirty || checking" :reason="t(checking ? 'checking' : 'need_save')" :block="false">
-        <button type="button" class="action" :disabled="busy" @click="run('cf_waf_preview', true)">{{ t('manualWaf') }}</button>
-      </LockedControlGuard>
-    </template>
     <div data-setting-id="cf_waf_panel_hosts">
       {{ t('protectedHosts') }}<FieldHelpTip :text="t('helpHosts')" />
       <DdnsDomainTagInput ref="tags" v-model="form.cf_waf_panel_hosts" :placeholder="panel" :label="t('protectedHosts')" :validate="isPanelHost"
@@ -113,9 +136,11 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
         <FieldHelpTip :text="t('helpLimit')" />
       </div>
       <div class="flex max-w-full flex-wrap items-center gap-1">
-        <label for="rate-limit">{{ t('perIP') }}</label><FieldHelpTip :text="t('helpThreshold')" />
+        <span>{{ t('perIP') }}</span><FieldHelpTip :text="t('helpThreshold')" />
         <LockedControlGuard :block="false" :locked="!form.cf_waf_rate_limit_enabled" :reason="t('needRateLimit')">
-          <span class="block w-24"><input id="rate-limit" data-setting-id="cf_waf_rate_limit_10s" class="setting-input" v-model="form.cf_waf_rate_limit_10s" type="number" min="10" max="300"></span>
+          <SegmentedControl data-setting-id="cf_waf_rate_limit_10s" v-model="form.cf_waf_rate_limit_10s" :aria-label="t('perIP')"
+            :options="[{ value: '30', label: t('strict') + ' 30' }, { value: '60', label: t('standard') + ' 60' }, { value: '120', label: t('relaxed') + ' 120' }]" />
+          <span v-if="!['30','60','120'].includes(form.cf_waf_rate_limit_10s)">{{ t('customized') }} · {{ form.cf_waf_rate_limit_10s }}</span>
         </LockedControlGuard>
       </div>
     </div>
@@ -176,6 +201,10 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
         </template>
     </div>
   </CollapsibleSection>
+  <CollapsibleSection id="waf_manual" :title="t('manualWaf')" :subtitle="t('edgeHint')">
+      <LockedControlGuard :locked="dirty || checking" :reason="t(checking ? 'checking' : 'need_save')" :block="false">
+        <button type="button" class="action" :disabled="busy" @click="run('cf_waf_preview', true)">{{ t('previewEdge') }}</button>
+      </LockedControlGuard>
   <div v-if="action === 'copy' || (wafOpen && result?.rules)" class="space-y-2 text-xs" aria-live="polite">
     <template v-if="action === 'copy'">
       <p v-if="busy">{{ t('loading') }}</p>
@@ -191,32 +220,6 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
           </div>
     </template>
   </div>
-  <CollapsibleSection id="cf_ingest_route" v-bind="routeGate" icon="tabler:route" :title="t('routeTitle')" :subtitle="t('routeSub')"
-    :badge="form.agent_report_host || t('noHost')" :tone="lock || routeGate.locked ? 'warning' : 'neutral'">
-    <template v-if="!form.agent_report_host && routeGate.lockActionLabel !== t('resolve_host')" #unlock>
-      <button type="button" class="action" @click="jumpToSetting('agent_report_host', 'security')">{{ t('resolve_host') }} ↗</button>
-    </template>
-    <div>{{ t('reportHost') }} · <strong>{{ form.agent_report_host || '—' }}</strong>
-      <button v-if="form.agent_report_host" type="button" class="action ml-2" @click="jumpToSetting('agent_report_host', 'security')">{{ t('goHost') }} ↗</button>
-    </div>
-    <label class="block">{{ t('workerScript') }}<input v-model.trim="script" class="setting-input" :disabled="busy" maxlength="63" autocomplete="off"></label>
-    <div class="flex items-start gap-2">
-      <LockedControlGuard :locked="!!lock" :reason="lock" :block="false">
-        <button type="button" class="action" :disabled="busy" @click="run('cf_ingest_route_provision')">{{ t('buildRoute') }}</button>
-      </LockedControlGuard>
-      <FieldHelpTip :text="t('helpRoute')" />
-    </div>
-    <p v-if="busy && routeResult" role="status">{{ t('loading') }}</p>
-    <div v-if="result && routeResult" class="space-y-3 border-t border-border pt-4 wrap-anywhere" aria-live="polite">
-      <p :class="result.success ? 'signal' : 'notice'">
-        {{ result.zoneName || panel }} · {{ result.success ? (zh ? '已完成' : 'Complete') : result.error }}
-        {{ result.message }} {{ result.permission }}
-      </p>
-        <p>DNS · {{ result.dns || '—' }}　Workers Route · {{ result.route || '—' }}</p>
-        <ol v-if="!result.success" class="guide list-inside list-decimal">
-          <li v-for="step in manual" :key="step">{{ step }}</li>
-        </ol>
-    </div>
   </CollapsibleSection>
   <DangerConfirmModal ref="confirmDialog" />
 </template>

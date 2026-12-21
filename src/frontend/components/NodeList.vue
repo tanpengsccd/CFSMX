@@ -47,7 +47,6 @@ const props = defineProps({
   batchMode: { type: Boolean, default: false },
   selectedIds: { type: Array, default: () => [] },
   ddnsBusyMap: { type: Object, default: () => ({}) },
-  pinnedColumns: { type: Array, default: () => [] },
   hiddenColumns: { type: Array, default: () => [] },
   columnWidths: { type: Object, default: () => ({}) },
   latencyWindow: { type: String, default: 'now' },
@@ -59,7 +58,6 @@ const emit = defineEmits([
   'select-node',
   'open-ping',
   'sort',
-  'toggle-pin',
   'resize-column',
   'reset-column-width',
   'layout-meta',
@@ -248,7 +246,6 @@ const layout = computed(() => resolveTableLayout({
   adminMode: props.adminMode,
   batchMode: props.batchMode,
   coarsePointer: coarsePointer.value,
-  pinnedKeys: props.pinnedColumns,
   hiddenKeys: props.hiddenColumns,
   columnWidths: props.columnWidths,
   containerWidth: containerWidth.value
@@ -425,22 +422,6 @@ const handleHeaderSort = (col) => {
                 </div>
               </template>
             </HoverTooltip>
-
-            <button
-              v-if="col.pinnable"
-              type="button"
-              class="inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors"
-              :class="col.isSticky
-                ? 'text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400'
-                : col.isPinnedPref
-                  ? 'text-amber-500/80 hover:bg-amber-500/15 dark:text-amber-400/80'
-                  : 'text-muted-foreground/45 hover:bg-muted hover:text-foreground'"
-              :title="col.isPinnedPref && !col.isSticky ? t('colPinPausedTip') : t('colPinTip')"
-              :aria-label="`${col.isPinnedPref && !col.isSticky ? t('colPinPausedTip') : t('colPinTip')} ${getColumnLabel(col, sysConfig, t)}`"
-              @click.stop="emit('toggle-pin', col.key)"
-            >
-              <Icon :icon="col.isPinnedPref ? 'tabler:pin-filled' : 'tabler:pin'" width="12" height="12" />
-            </button>
 
             <!-- Column Resize Handle (drag to resize, double-click to reset width) -->
             <div
@@ -994,7 +975,7 @@ const handleHeaderSort = (col) => {
           </div>
           <NodeExpansion :server="vm.server" :latency-window="latencyWindow"
             @open-ping="emit('open-ping', vm.server)" />
-          <AdminRowActions :global-ddns-enabled="globalDdnsEnabled" :ddns-lock="ddnsLock" v-if="adminMode && vm.server._adminHydrated" :server="vm.server" :busy="ddnsBusyMap[vm.server.id]"
+          <AdminRowActions :compact="layout.compactActions" :global-ddns-enabled="globalDdnsEnabled" :ddns-lock="ddnsLock" v-if="adminMode && vm.server._adminHydrated" :server="vm.server" :busy="ddnsBusyMap[vm.server.id]"
             @action="name => emit(name, vm.server)" />
         </section>
         </template>

@@ -1,4 +1,5 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -163,7 +164,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
       class="fixed inset-0 z-[55] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[3px]"
       @click.self="!busy && emit('close')"
     >
-      <div class="flex max-h-[94dvh] w-full max-w-[540px] flex-col rounded-2xl border border-border bg-card shadow-2xl">
+      <div class="flex max-h-[94vh] supports-[height:100dvh]:max-h-[94dvh] w-full max-w-[540px] flex-col rounded-2xl border border-border bg-card shadow-2xl">
         <!-- Header -->
         <div class="flex items-start justify-between gap-3 border-b border-border/70 px-5 py-4">
           <div class="flex min-w-0 items-start gap-3">
@@ -275,7 +276,10 @@ useStackedModalLayer(isVisible, () => emit('close'), {
               <input v-model="form.proxied" type="checkbox" class="size-4 rounded accent-emerald-600">
               <span>{{ t('ddnsProxyLabel') }}</span>
             </label>
-
+          </div>
+          <CollapsibleSection id="ddns_advanced" :title="t('ddnsAdvanced')"
+            :subtitle="form.proxied ? t('ddnsProxiedTtlLockReason') : ''"
+            :badge="form.zone_id || (!form.proxied && form.ttl !== 1) ? t('customized') : t('stateDefault')">
             <div class="flex flex-wrap items-center gap-2.5">
               <span class="font-medium text-muted-foreground">{{ t('ddnsTtlLabel') }}:</span>
               <LockedControlGuard
@@ -292,7 +296,6 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                 />
               </LockedControlGuard>
             </div>
-          </div>
 
           <!-- Optional Zone Override -->
           <div>
@@ -304,7 +307,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
               class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground placeholder:font-sans placeholder:text-muted-foreground focus:border-emerald-500 focus:outline-none"
             >
           </div>
-
+          </CollapsibleSection>
           <!-- Last Sync Strip -->
           <div
             v-if="lastSyncText || server.ddns?.last_error"

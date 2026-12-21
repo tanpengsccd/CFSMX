@@ -95,16 +95,6 @@ const observeReport = () => {
   }
 }
 
-const showAdminActions = computed(() => Boolean(adminMode.value && server.value?._adminHydrated))
-const ddnsStatusDotClass = computed(() => {
-  const ddns = server.value?.ddns
-  if (!ddns?.domain) return 'bg-slate-400/75'
-  if (ddns.last_error) return 'bg-rose-500'
-  if (ddns.ip_drifted) return 'bg-amber-500'
-  if (ddns.enabled) return 'bg-emerald-500'
-  return 'bg-slate-400/75'
-})
-
 const editUrl = computed(() =>
   server.value && adminMode.value
     ? buildAdminEntryUrl({ editServerId: server.value.id, apiIndex: apiIndex.value })
@@ -515,45 +505,6 @@ onBeforeUnmount(() => {
         <h1 class="min-w-0 break-words text-base font-bold leading-snug text-foreground">{{ server.name }}</h1>
       </div>
 
-      <div v-if="editUrl || showAdminActions" class="order-2 flex shrink-0 items-center gap-1.5 sm:order-3">
-        <button
-          v-if="showAdminActions"
-          type="button"
-          :title="t('copyCmdTitle')"
-          :aria-label="t('copyCmdTitle')"
-          class="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-          @click="handleCopyCmd"
-        >
-          <Icon icon="tabler:terminal-2" width="14" height="14" />
-          <span class="hidden sm:inline">{{ t('copyCmdShort') }}</span>
-        </button>
-
-        <button
-          v-if="showAdminActions"
-          type="button"
-          :title="t('ddnsQuickTitle')"
-          :aria-label="t('ddnsQuickTitle')"
-          class="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400"
-          @click="handleEditDdns"
-        >
-          <Icon icon="tabler:world-cog" width="14" height="14" />
-          <span class="size-1.5 shrink-0 rounded-full" :class="ddnsStatusDotClass" />
-          <span class="hidden sm:inline">DDNS</span>
-        </button>
-
-        <button
-          v-if="editUrl"
-          type="button"
-          :disabled="editHydrating"
-          :title="t('editNodeTip')"
-          :aria-label="t('editNode')"
-          class="inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-600 disabled:cursor-wait disabled:opacity-60 sm:px-3 dark:hover:text-emerald-400"
-          @click="handleOpenEdit"
-        >
-          <Icon :icon="editHydrating ? 'tabler:loader-2' : 'tabler:edit'" :class="editHydrating ? 'animate-spin' : ''" width="14" height="14" />
-          <span :class="showAdminActions ? 'hidden sm:inline' : ''">{{ t('editNode') }}</span>
-        </button>
-      </div>
     </div>
 
     <div v-if="loading" class="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">

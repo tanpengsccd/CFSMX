@@ -3,7 +3,7 @@ import { normalizeProbeValue, PROBE_DEFS, resolveProbeLabel } from './latencyTri
 import { NARROW_VIEWPORT_BREAKPOINT_PX } from './viewport.js'
 
 export const BASE_ANCHOR_COLUMNS = Object.freeze(['name'])
-export const DEFAULT_PINNED_COLUMNS = BASE_ANCHOR_COLUMNS
+export const DEFAULT_HIDDEN_COLUMNS = Object.freeze(['connections', 'processes', 'joinTime', 'osKernel', 'tags'])
 
 // 表头与表体共用列顺序、宽度和冻结偏移。
 export const TABLE_COLUMNS = Object.freeze([
@@ -12,7 +12,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'anchor',
     labelKey: 'colBatch',
     widthPx: 44,
-    pinnable: false,
     hideable: false,
     resizable: false,
     requiresBatchMode: true,
@@ -27,7 +26,6 @@ export const TABLE_COLUMNS = Object.freeze([
     minWidthPx: 176,
     sortable: true,
     sortKey: 'name',
-    pinnable: false,
     hideable: false,
     purposeZh: '节点名称、系统、地区、在线时长及续费信息。悬停查看地区与 IP（如可用），点击整行打开节点详情弹窗。',
     purposeEn: 'Name, OS, region, uptime and billing. Hover for region and IP if available. Click the row for details.'
@@ -40,7 +38,6 @@ export const TABLE_COLUMNS = Object.freeze([
     minWidthPx: 118,
     sortable: true,
     sortKey: 'cpu',
-    pinnable: true,
     hideable: false,
     purposeZh: '当前 CPU 占用和 1、5 分钟负载。悬停查看 15 分钟负载。',
     purposeEn: 'CPU usage and 1/5 min load. Hover for 15 min load.'
@@ -53,7 +50,6 @@ export const TABLE_COLUMNS = Object.freeze([
     minWidthPx: 124,
     sortable: true,
     sortKey: 'memory',
-    pinnable: true,
     hideable: false,
     purposeZh: '内存占用和容量。靛蓝副条显示 Swap 使用率。',
     purposeEn: 'RAM usage and capacity. The indigo bar shows Swap usage when available.'
@@ -66,7 +62,6 @@ export const TABLE_COLUMNS = Object.freeze([
     minWidthPx: 124,
     sortable: true,
     sortKey: 'disk',
-    pinnable: true,
     hideable: false,
     purposeZh: '主分区使用率、已用和总容量。有读写数据时同步显示速率。',
     purposeEn: 'Disk usage, capacity and read/write speeds when available.'
@@ -79,7 +74,6 @@ export const TABLE_COLUMNS = Object.freeze([
     minWidthPx: 182,
     sortable: true,
     sortKey: 'trafficUsed',
-    pinnable: true,
     hideable: false,
     requiresTrafficConfig: true,
     purposeZh: '本周期流量占比与收发量。悬停查看剩余配额、重置日和预计可用时长。',
@@ -91,7 +85,6 @@ export const TABLE_COLUMNS = Object.freeze([
     labelKey: 'colRate',
     widthPx: 126,
     minWidthPx: 108,
-    pinnable: true,
     hideable: true,
     purposeZh: '实时上传（↑）和下载（↓）速率，以及开机以来的累计流量。',
     purposeEn: 'Live upload (↑) and download (↓) speeds with totals since boot.'
@@ -105,7 +98,6 @@ export const TABLE_COLUMNS = Object.freeze([
     labelKey: null,
     widthPx: 116,
     minWidthPx: 108,
-    pinnable: true,
     hideable: true,
     requiresLatencyConfig: true,
     purposeZh: '该运营商独立探测延迟趋势小图与所选时间段（实时 / 30m / 1h / 2h）统计均值；即时超时优先，点击弹出三网延迟/丢包详情图。',
@@ -121,7 +113,6 @@ export const TABLE_COLUMNS = Object.freeze([
     labelKey: null,
     widthPx: 112,
     minWidthPx: 100,
-    pinnable: true,
     hideable: true,
     purposeZh: '该节点到对应线路（BGP）的实时往返延迟 (RTT) 与丢包率；未配置留空，即时超时优先显示“超时”。',
     purposeEn: 'Measured RTT latency and packet loss to BGP; blank if disabled, live timeout takes priority.'
@@ -135,7 +126,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: null,
     widthPx: 102,
-    pinnable: true,
     hideable: true,
     optionalCheck: servers => servers.some(
       s => s._metrics ? s._metrics.probes.some(p => p.key === def.key)
@@ -151,7 +141,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colGpu',
     widthPx: 132,
-    pinnable: true,
     hideable: true,
     optionalCheck: servers => servers.some(s => parseGpuInfo(s?.gpu_info).length > 0),
     purposeZh: '节点搭载的独立显卡型号及实时核心占用率；无 GPU 时留空占位。',
@@ -162,7 +151,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colConnections',
     widthPx: 112,
-    pinnable: true,
     hideable: true,
     purposeZh: '当前活跃的 TCP 与 UDP 套接字连接数；异常激增通常反映高并发或异常连接。',
     purposeEn: 'Active TCP and UDP socket connection counts.'
@@ -172,7 +160,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colProcesses',
     widthPx: 86,
-    pinnable: true,
     hideable: true,
     purposeZh: '操作系统当前驻留的进程总数，持续异常攀升可能存在僵尸进程或进程泄漏。',
     purposeEn: 'Total running OS process count.'
@@ -182,7 +169,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colIpAddress',
     widthPx: 168,
-    pinnable: true,
     hideable: true,
     purposeZh: '节点公网 IPv4 / IPv6 地址（后端返回真实 IP 时直接显示并支持点击复制；公开脱敏模式下显示 v4/v6 可达性）。',
     purposeEn: 'Public IPv4 / IPv6 address (displays & copies real IP when returned by backend, falls back to v4/v6 reachability).'
@@ -194,7 +180,6 @@ export const TABLE_COLUMNS = Object.freeze([
     widthPx: 98,
     sortable: true,
     sortKey: 'joinTime',
-    pinnable: true,
     hideable: true,
     purposeZh: '该节点首次加入监控平台的创建日期，也是“按加入时间”排序的依据。',
     purposeEn: 'Date when the node was first added to CFSMX.'
@@ -204,7 +189,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colOsKernel',
     widthPx: 164,
-    pinnable: true,
     hideable: true,
     purposeZh: '完整操作系统版本、Linux/系统内核版本与探针 Agent 版本，便于运维排查兼容性。',
     purposeEn: 'Full OS distribution, kernel build, and monitoring agent version.'
@@ -215,7 +199,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colTags',
     widthPx: 156,
-    pinnable: true,
     hideable: true,
     purposeZh: '管理员为节点标注的自定义业务/线路标签；未设置标签时留空占位。',
     purposeEn: 'Custom node tags configured by the administrator.'
@@ -226,7 +209,6 @@ export const TABLE_COLUMNS = Object.freeze([
     labelKey: 'colDdns',
     widthPx: 218,
     minWidthPx: 170,
-    pinnable: true,
     hideable: true,
     requiresAdminMode: true,
     purposeZh: '单节点独立 Cloudflare DDNS 开关、绑定域名、IP 漂移状态及一键立即同步。',
@@ -237,7 +219,6 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'action',
     labelKey: 'colActions',
     widthPx: 62,
-    pinnable: false,
     hideable: false,
     stickyRight: true,
     requiresLogin: true,
@@ -289,14 +270,12 @@ export function resolveTableLayout({
   adminMode = false,
   batchMode = false,
   coarsePointer = false,
-  pinnedKeys = DEFAULT_PINNED_COLUMNS,
-  hiddenKeys = [],
+  hiddenKeys = DEFAULT_HIDDEN_COLUMNS,
   columnWidths = {},
   containerWidth = 1440
 } = {}) {
   const showTraffic = sysConfig?.show_tf !== false
   const showLatency = sysConfig?.show_three_net_details === true
-  const pinnedSet = new Set([...BASE_ANCHOR_COLUMNS, ...(Array.isArray(pinnedKeys) ? pinnedKeys : [])])
   const hiddenSet = new Set(Array.isArray(hiddenKeys) ? hiddenKeys : [])
 
   // Eligible columns (used both for rendering and for ColumnManager popover list)
@@ -311,7 +290,7 @@ export function resolveTableLayout({
   })
 
   const visibleColumns = availableColumns.filter(col => !col.hideable || !hiddenSet.has(col.key))
-  const pinned = col => col.group === 'anchor' || (col.pinnable && pinnedSet.has(col.key))
+  const pinned = col => col.group === 'anchor'
   const ordered = [...visibleColumns.filter(pinned), ...visibleColumns.filter(col => !pinned(col))]
 
   const customWidths = columnWidths && typeof columnWidths === 'object' ? columnWidths : {}
@@ -346,7 +325,6 @@ export function resolveTableLayout({
   const frozenWidth = () => left.reduce((n, c) => n + widths.get(c.key), rightStickyWidth)
   const excess = () => frozenWidth() - budget
   const narrowGuardActive = excess() > 0
-  if (excess() > 0) left = left.filter(c => c.group === 'anchor')
   // 两侧放不下时先释放右侧冻结，名称列仍可通过展开按钮进入操作区。
   const minNameWidth = 148
   const minAnchors = minNameWidth + (widths.get('batchSelect') || 0)
@@ -366,7 +344,6 @@ export function resolveTableLayout({
   let lastStickyKey = null
   const finalColumns = ordered.map((col) => {
     const widthPx = widths.get(col.key)
-    const isPinnedPref = pinned(col)
     const isSticky = effectiveStickyKeys.has(col.key)
     const isStickyRight = Boolean(col.stickyRight && rightStickyWidth)
     const stickyLeft = isSticky ? leftOffset : null
@@ -380,7 +357,6 @@ export function resolveTableLayout({
       effectiveWidthPx: widthPx,
       hasCustomWidth: isColumnResizable(col) && Object.prototype.hasOwnProperty.call(customWidths, col.key),
       resizable: isColumnResizable(col),
-      isPinnedPref,
       isSticky,
       stickyLeft,
       isLastSticky: false,

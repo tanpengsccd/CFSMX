@@ -1,4 +1,5 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { showAdminToast, useAdminSession } from '../../composables/useAdminSession.js'
@@ -175,18 +176,48 @@ onMounted(load)
           :disabled="Boolean(busy)" @click="clearLegacy">{{ t('clearLegacyTheme') }}</button>
       </LockedControlGuard>
     </aside>
-    <!-- Section 1: Gen-2 Admin Console Theme -->
+    <!-- Section 2: Visitor Dashboard Themes -->
     <section class="rounded-xl border border-border bg-card p-6 space-y-4">
-      <div class="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3.5">
-        <div>
-          <h2 class="text-base font-bold text-foreground">{{ t('themeAdminTitle') }}</h2>
-          <p class="mt-0.5 text-muted-foreground">{{ t('themeAdminDesc') }}</p>
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
+        <h2 class="text-base font-bold text-foreground">{{ t('themeVisitorTitle') }}</h2>
+        <span v-if="currentLang === 'zh'" class="text-muted-foreground">{{ themeCacheLabel(currentThemeUrl) }}</span>
+        <button v-if="currentThemeUrl" type="button" :disabled="Boolean(busy)" class="h-8 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted" @click="saveVisitorTheme('', true)">
+          {{ t('themeResetBuiltinBtn') }}
+        </button>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <input ref="visitorField" v-model.trim="customVisitorUrl" :aria-invalid="invalidVisitor" type="text" :placeholder="t('themeAdminCustomPlaceholder')" class="h-9 flex-1 min-w-0 basis-52 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
+        <button type="button" :disabled="invalidVisitor || !customVisitorUrl" class="h-9 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted disabled:opacity-50" @click="previewVisitorUrl(customVisitorUrl)">{{ t('themePreviewBtn') }}</button>
+        <button type="button" :disabled="invalidVisitor || !customVisitorUrl || Boolean(busy)" class="h-9 rounded-lg bg-emerald-600 px-4 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950" @click="saveVisitorTheme(customVisitorUrl)">{{ t('themeApplyBtn') }}</button>
+        <p v-if="invalidVisitor" role="alert" class="basis-full text-rose-800 dark:text-rose-200">{{ t('invalidTheme') }}</p>
+      </div>
+
+      <div v-if="loading" class="py-8 text-center text-muted-foreground">{{ t('loading') }}</div>
+      <div v-else-if="catalog.length" class="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div v-for="theme in catalog" :key="theme.id" class="flex flex-col overflow-hidden rounded-xl border border-border bg-muted/20">
+          <div class="aspect-video w-full overflow-hidden bg-muted">
+            <img v-if="theme.cover" :src="theme.cover" :alt="theme.title" class="size-full object-cover">
+          </div>
+          <div class="flex flex-1 flex-col p-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="truncate font-bold text-foreground">{{ theme.title }}</h3>
+              <span v-if="theme.author" class="text-[11px] text-muted-foreground">{{ theme.author }}</span>
+            </div>
+            <p class="mt-1 line-clamp-2 flex-1 text-muted-foreground">{{ getThemeDesc(theme) }}</p>
+            <div class="mt-3 flex gap-2">
+              <button v-if="getThemeLatestUrl(theme)" type="button" class="h-7 flex-1 rounded-lg border border-border bg-card text-[11px] font-medium hover:bg-muted" @click="previewVisitorUrl(getThemeLatestUrl(theme))">{{ t('themePreviewBtn') }}</button>
+              <button v-if="getThemeLatestUrl(theme)" type="button" class="h-7 flex-1 rounded-lg bg-emerald-600 text-[11px] font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="saveVisitorTheme(getThemeLatestUrl(theme))">{{ t('themeApplyBtn') }}</button>
+            </div>
+          </div>
         </div>
+      </div>
+    </section>
+    <CollapsibleSection id="advanced_admin_theme" :title="t('advancedTheme')" :subtitle="t('themeAdminDesc')"
+      :badge="currentAdminTheme === 'builtin' ? t('stateDefault') : t('customized')">
         <span :class="{ 'font-bold': bypassed }" class="rounded-lg bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
           {{ t('themeEmergencyHint') }} <code class="font-mono text-emerald-600 dark:text-emerald-400">/admin?adminTheme=builtin</code>
         </span>
-      </div>
-
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div
           class="flex flex-col justify-between rounded-xl border p-4 transition-colors"
@@ -239,44 +270,6 @@ onMounted(load)
         <button type="button" :disabled="invalidAdmin || !customAdminUrl || Boolean(busy)" class="h-9 rounded-lg bg-emerald-600 px-4 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950" @click="applyCustomAdmin">{{ t('themeApplyBtn') }}</button>
         <p v-if="invalidAdmin" role="alert" class="basis-full text-rose-800 dark:text-rose-200">{{ t('invalidTheme') }}</p>
       </div>
-    </section>
-
-    <!-- Section 2: Visitor Dashboard Themes -->
-    <section class="rounded-xl border border-border bg-card p-6 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
-        <h2 class="text-base font-bold text-foreground">{{ t('themeVisitorTitle') }}</h2>
-        <span v-if="currentLang === 'zh'" class="text-muted-foreground">{{ themeCacheLabel(currentThemeUrl) }}</span>
-        <button v-if="currentThemeUrl" type="button" :disabled="Boolean(busy)" class="h-8 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted" @click="saveVisitorTheme('', true)">
-          {{ t('themeResetBuiltinBtn') }}
-        </button>
-      </div>
-
-      <div class="flex flex-wrap gap-2">
-        <input ref="visitorField" v-model.trim="customVisitorUrl" :aria-invalid="invalidVisitor" type="text" :placeholder="t('themeAdminCustomPlaceholder')" class="h-9 flex-1 min-w-0 basis-52 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
-        <button type="button" :disabled="invalidVisitor || !customVisitorUrl" class="h-9 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted disabled:opacity-50" @click="previewVisitorUrl(customVisitorUrl)">{{ t('themePreviewBtn') }}</button>
-        <button type="button" :disabled="invalidVisitor || !customVisitorUrl || Boolean(busy)" class="h-9 rounded-lg bg-emerald-600 px-4 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950" @click="saveVisitorTheme(customVisitorUrl)">{{ t('themeApplyBtn') }}</button>
-        <p v-if="invalidVisitor" role="alert" class="basis-full text-rose-800 dark:text-rose-200">{{ t('invalidTheme') }}</p>
-      </div>
-
-      <div v-if="loading" class="py-8 text-center text-muted-foreground">{{ t('loading') }}</div>
-      <div v-else-if="catalog.length" class="grid grid-cols-1 gap-4 pt-2 sm:grid-cols-2 lg:grid-cols-3">
-        <div v-for="theme in catalog" :key="theme.id" class="flex flex-col overflow-hidden rounded-xl border border-border bg-muted/20">
-          <div class="aspect-video w-full overflow-hidden bg-muted">
-            <img v-if="theme.cover" :src="theme.cover" :alt="theme.title" class="size-full object-cover">
-          </div>
-          <div class="flex flex-1 flex-col p-3.5">
-            <div class="flex items-center justify-between gap-2">
-              <h3 class="truncate font-bold text-foreground">{{ theme.title }}</h3>
-              <span v-if="theme.author" class="text-[11px] text-muted-foreground">{{ theme.author }}</span>
-            </div>
-            <p class="mt-1 line-clamp-2 flex-1 text-muted-foreground">{{ getThemeDesc(theme) }}</p>
-            <div class="mt-3 flex gap-2">
-              <button v-if="getThemeLatestUrl(theme)" type="button" class="h-7 flex-1 rounded-lg border border-border bg-card text-[11px] font-medium hover:bg-muted" @click="previewVisitorUrl(getThemeLatestUrl(theme))">{{ t('themePreviewBtn') }}</button>
-              <button v-if="getThemeLatestUrl(theme)" type="button" class="h-7 flex-1 rounded-lg bg-emerald-600 text-[11px] font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="saveVisitorTheme(getThemeLatestUrl(theme))">{{ t('themeApplyBtn') }}</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+    </CollapsibleSection>
   </div>
 </template>

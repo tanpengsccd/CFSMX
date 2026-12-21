@@ -27,6 +27,7 @@ const emit = defineEmits([
   'edit-ddns',
   'sync-ddns',
   'edit-server',
+  'copy-cmd',
   'delete-server',
   'go-cloudflare-settings'
 ])
@@ -463,12 +464,14 @@ const assetSummaryText = computed(() => {
     <!-- ==================== RIGHT CARD: NODE CONFIG & DIAGNOSTICS ==================== -->
     <div class="emerald-surface flex flex-col gap-3 rounded-xl border border-border/70 p-3.5 text-xs">
       <!-- Top Row -->
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <div class="flex min-w-0 items-center gap-1.5">
           <Icon icon="tabler:adjustments-horizontal" width="15" height="15" class="shrink-0 text-emerald-500" />
           <h3 class="truncate font-semibold text-foreground">{{ t('adminDetailConfigTitle') }}</h3>
         </div>
-
+        <button type="button" class="action ml-auto" @click="emit('copy-cmd', server)">
+          <Icon icon="tabler:terminal-2" width="14" />{{ t('copyCmdShort') }}
+        </button>
         <button
           type="button"
           class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-emerald-500/45 hover:bg-emerald-500/10 hover:text-emerald-600 active:scale-[0.97] dark:hover:text-emerald-400"

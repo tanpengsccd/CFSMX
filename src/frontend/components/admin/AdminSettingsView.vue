@@ -4,7 +4,7 @@ import { applyServerPerfDefaults } from '../../composables/usePerformanceSetting
 import { updateCachedThemeOptions } from '../../utils/api.js'
 import { useRoute, useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, watch, reactive, ref, shallowRef } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, watch, reactive, ref, shallowRef } from 'vue'
 import { showAdminToast, useAdminSession } from '../../composables/useAdminSession.js'
 import {
   adminPost,
@@ -27,7 +27,7 @@ import EdgeProtection from './EdgeProtection.vue'
 import ResourceAlertRules from './ResourceAlertRules.vue'
 import { jumpToSetting, settingErrorTarget, useSettingFocus } from './settingFocus.js'
 import SecurityCenter from './SecurityCenter.vue'
-import { changedSettings, securityForm, tokenMask } from './securitySettings.js'
+import { changedSettings, createSessionSecret, securityForm, tokenMask } from './securitySettings.js'
 import { getApiBaseByIndex } from '../../utils/config.js'
 import { currentLang, t } from './i18n.js'
 import LockedControlGuard from './LockedControlGuard.vue'
@@ -49,6 +49,7 @@ onBeforeUnmount(() => { disposed = true })
 const loading = ref(true)
 const saving = ref(false)
 const confirmDialog = ref(null)
+const appState = inject('appState')
 const edge = ref(null)
 const hostDraft = ref('')
 const appearance = reactive(normalizeThemeOptions({}))
@@ -83,7 +84,6 @@ const form = reactive({
   csp_static: '',
   csp_api: '',
   csp_frame_ancestors: '',
-  csp_admin_frame_ancestors: '',
   is_public: true,
   auto_discovery: false,
   show_price: true,
@@ -113,7 +113,6 @@ const form = reactive({
   password_configured: false,
   password: '',
   confirm_password: '',
-  jwt_secret: '',
   turnstile_enabled: false,
   turnstile_login_enabled: false,
   turnstile_site_key: '',
@@ -178,9 +177,9 @@ const hasTurnstileKeys = computed(() =>
   Boolean(String(form.turnstile_site_key || '').trim() && String(form.turnstile_secret_key || '').trim())
 )
 
-const inCloudflare = computed(() => activeAdminTab.value === 'settings' && activeSettingsSection.value === 'cloudflare')
+const needsPermissions = computed(() => activeAdminTab.value === 'settings' && ['cloudflare', 'security'].includes(activeSettingsSection.value))
 const { hasCfToken, report, checking, stale, failure, manualKeys, wizard, openWizard, checkToken, matrix, gate, guard } =
-  useCloudflarePermissions(form, security, hasTurnstileKeys, inCloudflare, loading, props.apiIndex)
+  useCloudflarePermissions(form, security, hasTurnstileKeys, needsPermissions, loading, props.apiIndex)
 const canQueryQuota = computed(() => matrix.value.gates.analytics.ready && !checking.value)
 const canSetupTurnstile = computed(() => matrix.value.gates.turnstile.ready && !checking.value)
 watch(report, () => {
@@ -301,7 +300,6 @@ const loadSettings = async () => {
     form.csp_static = s.csp_static || ''
     form.csp_api = s.csp_api || ''
     form.csp_frame_ancestors = s.csp_frame_ancestors || ''
-    form.csp_admin_frame_ancestors = s.csp_admin_frame_ancestors || ''
     form.is_public = s.is_public !== 'false' && s.is_public !== false
     form.auto_discovery = isTrue(s.auto_discovery)
     form.show_price = s.show_price !== 'false' && s.show_price !== false
@@ -335,7 +333,6 @@ const loadSettings = async () => {
     form.password_configured = isTrue(s.password_configured)
     form.password = ''
     form.confirm_password = ''
-    form.jwt_secret = ''
     form.turnstile_enabled = isTrue(s.turnstile_enabled)
     form.turnstile_login_enabled = isTrue(s.turnstile_login_enabled)
     form.turnstile_site_key = s.turnstile_site_key || ''
@@ -456,7 +453,6 @@ const serializeSettings = () => {
     csp_static: form.csp_static,
     csp_api: form.csp_api,
     csp_frame_ancestors: form.csp_frame_ancestors,
-    csp_admin_frame_ancestors: form.csp_admin_frame_ancestors,
     theme_options: { fields: { ...appearance }, extra: form.theme_options },
     is_public: form.is_public ? 'true' : 'false',
     auto_discovery: form.auto_discovery ? 'true' : 'false',
@@ -497,7 +493,6 @@ const serializeSettings = () => {
     node_4_name: form.node_4_name, node_4: form.node_4
   }
   if (changePassword.value && form.password) settingsPayload.password = form.password
-  if (form.jwt_secret.trim()) settingsPayload.jwt_secret = form.jwt_secret.trim()
   return settingsPayload
 }
 
@@ -527,13 +522,30 @@ async function clearLegacyPassword() {
     saving.value = false
   }
 }
+async function signOutAll() {
+  if (saving.value || loading.value || dirty.value || !form.password_configured) return
+  const site = props.apiIndex
+  if (!await confirmDialog.value.confirm(t('forceLogout'), panel, t('helpJWT'), 'LOGOUT')) return
+  if (disposed || site !== props.apiIndex || dirty.value || saving.value) return
+  saving.value = true
+  try {
+    const res = await saveChangedSettings({ jwt_secret: createSessionSecret() }, site)
+    if (res.error || !res.data?.success) return showAdminToast(res.error || t('loadError'), 'error')
+    if (!disposed) await appState.onAdminLogout()
+  } catch {
+    showAdminToast(t('loadError'), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
 const saveAllSettings = async () => {
   if (saving.value || loading.value || !baseline.value) return
   if (hostDraft.value.trim()) {
     if (edge.value?.commitDraft()) await nextTick()
     if (hostDraft.value.trim()) {
       showAdminToast(t('invalidHostDraft'), 'error')
-      jumpToSetting('cf_waf_panel_hosts', 'cloudflare')
+      jumpToSetting('cf_waf_panel_hosts', 'security')
       return
     }
   }
@@ -586,10 +598,13 @@ const saveAllSettings = async () => {
       baseline.value = serializeSettings()
       return
     }
+    const customCode = ['custom_head', 'custom_script', 'csp_api', 'csp_static', 'csp_frame_ancestors'].some(key => key in settings)
+    if (customCode) settings.csp_admin_frame_ancestors = ''
     const risks = [
+      customCode && t('codeRisk'),
+      settings.auto_discovery === 'true' && t('discoveryRisk'),
       legacy.value && 'cf_dns_token' in settings && t('legacyHint'),
       settings.is_public === 'false' && t('privateRisk'),
-      settings.jwt_secret && t('helpJWT'),
       (settings.username || settings.password) && t('reviewLogin'),
       settings.agent_ws_require_handshake_auth === 'true' && t('help_agent_ws_require_handshake_auth'),
       settings.agent_report_host_only === 'true' && t('help_agent_report_host_only'),
@@ -602,7 +617,7 @@ const saveAllSettings = async () => {
     if (res.error || !res.data || res.data.success === false || res.data.error) {
       const field = res.data?.field || res.field
       const target = settingErrorTarget(res)
-      if (field && Object.hasOwn(security, field)) jumpToSetting(field, field.startsWith('cf_') ? 'cloudflare' : 'security')
+      if (field && Object.hasOwn(security, field)) jumpToSetting(field, field.startsWith('cf_') && !field.startsWith('cf_waf_') ? 'cloudflare' : 'security')
       else if (target) jumpToSetting(...target)
       showAdminToast(res.message || res.data?.message || res.error || res.data?.error || t('loadError'), 'error')
       return
@@ -620,7 +635,7 @@ const saveAllSettings = async () => {
     }
   } catch (err) {
     if (err instanceof SyntaxError) jumpToSetting('theme_extra', 'display')
-    if (err.field) jumpToSetting(err.field, err.field.startsWith('cf_') ? 'cloudflare' : 'security')
+    if (err.field) jumpToSetting(err.field, err.field.startsWith('cf_') && !err.field.startsWith('cf_waf_') ? 'cloudflare' : 'security')
     const message = errors[err.message]?.[currentLang.value === 'zh' ? 0 : 1]
     showAdminToast(err instanceof SyntaxError ? 'Invalid theme_options JSON' : message || err.message, 'error')
   } finally {
@@ -632,7 +647,7 @@ const route = useRoute()
 const router = useRouter()
 onMounted(() => {
   const { focus, ...query } = route.query
-  if (['cf_dns_enabled', 'cloudflare_token', 'display_switches', 'display_wss'].includes(focus)) {
+  if (['cf_dns_enabled', 'cloudflare_token', 'display_switches', 'display_wss', 'auto_discovery'].includes(focus)) {
     jumpToSetting(focus)
     router.replace({ query })
   }
@@ -650,7 +665,7 @@ onMounted(() => {
 
       <div v-else-if="!baseline" class="py-16 text-center text-sm">{{ t('loadError') }}</div>
       <template v-else>
-        <AdminAccountView v-if="activeAdminTab === 'account'" v-model:change-password="changePassword" :has-legacy-password="hasLegacyPassword" @clear-legacy="clearLegacyPassword" :form="form" :api-index="apiIndex" />
+        <AdminAccountView v-if="activeAdminTab === 'account'" v-model:change-password="changePassword" :has-legacy-password="hasLegacyPassword" @clear-legacy="clearLegacyPassword" :dirty="dirty" @sign-out-all="signOutAll" :form="form" :api-index="apiIndex" />
         <template v-else-if="activeSettingsSection === 'display'">
           <div>
             <h1 class="text-xl font-bold tracking-tight text-foreground">{{ t('navSettingsDisplay') }}</h1>
@@ -665,7 +680,18 @@ onMounted(() => {
               <div>
                 <label class="mb-1.5 block font-medium text-foreground">{{ t('settingsTimezone') }}</label>
                 <input v-model.trim="form.notification_timezone" type="text" placeholder="Asia/Shanghai" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
+            </div>
               </div>
+            <div data-setting-id="favicon">
+                <label class="mb-1 block font-medium text-foreground">{{ t('settingsFavicon') }}</label>
+                <div class="flex gap-2">
+                  <input v-model="form.favicon" type="text" placeholder="https://..." class="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
+                  <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted">
+                    <Icon icon="tabler:upload" width="14" height="14" />
+                    <span>{{ t('settingsUploadBtn') }}</span>
+                    <input type="file" accept="image/*,.ico" class="hidden" @change="e => handleUpload(e, 'favicon', 'favicon')">
+                  </label>
+                </div>
             </div>
 
             <!-- Segmented Pills replacing short dropdowns -->
@@ -704,10 +730,6 @@ onMounted(() => {
               class="grid grid-cols-1 gap-2.5 border-t border-border/60 pt-4 sm:grid-cols-2"
               :class="highlightRing('display_switches')"
             >
-              <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
-                <span class="font-medium text-foreground">{{ t('settingsAutoDiscovery') }}</span>
-                <input v-model="form.auto_discovery" type="checkbox" class="size-4 accent-emerald-600">
-              </label>
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-medium text-foreground">{{ t('settingsShowPrice') }}</span>
                 <input v-model="form.show_price" type="checkbox" class="size-4 accent-emerald-600">
@@ -769,16 +791,15 @@ onMounted(() => {
               </div>
           </CollapsibleSection>
           <CollapsibleSection id="display_assets" icon="tabler:photo" :title="t('displayAssets')" :subtitle="t('displayAssetsSub')"
-            :badge="form.custom_bg || form.custom_bg_mobile || form.favicon || form.custom_script || form.custom_head || form.csp_static || form.csp_api || form.csp_frame_ancestors || form.csp_admin_frame_ancestors || form.theme_options !== '{}' ? t('customized') : t('stateDefault')">
+            :badge="form.custom_bg || form.custom_bg_mobile || form.custom_script || form.custom_head || form.csp_static || form.csp_api || form.csp_frame_ancestors || form.theme_options !== '{}' ? t('customized') : t('stateDefault')">
             <div class="space-y-3">
               <div v-for="item in [
                 { field: 'custom_bg', label: t('settingsBgDesktop'), type: 'bg' },
                 { field: 'custom_bg_mobile', label: t('settingsBgMobile'), type: 'bg_mobile' },
-                { field: 'favicon', label: t('settingsFavicon'), type: 'favicon' }
               ]" :key="item.field">
                 <label class="mb-1 block font-medium text-foreground">{{ item.label }}</label>
                 <div class="flex gap-2">
-                  <input v-model="form[item.field]" type="text" placeholder="https://..." class="h-9 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
+                  <input v-model="form[item.field]" type="text" placeholder="https://..." class="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
                   <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted">
                     <Icon icon="tabler:upload" width="14" height="14" />
                     <span>{{ t('settingsUploadBtn') }}</span>
@@ -789,13 +810,13 @@ onMounted(() => {
             </div>
 
             <p v-if="hasExternalResource(form)" class="notice">{{ t('externalCsp') }}</p>
-            <div class="grid grid-cols-1 gap-4 border-t border-border/60 pt-4 sm:grid-cols-2">
+            <div class="grid grid-cols-1 gap-4 border-t border-border/60 pt-4">
               <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsCspStatic') }} <FieldHelpTip :text="t('helpCsp')" /></label><input v-model="form.csp_static" type="text" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground"></div>
               <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsCspApi') }} <FieldHelpTip :text="t('helpCsp')" /></label><input v-model="form.csp_api" type="text" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground"></div>
             </div>
             <div
               data-setting-id="csp_frame_ancestors"
-              class="grid grid-cols-1 gap-4 rounded-xl border border-border/70 bg-muted/25 p-3.5 sm:grid-cols-2"
+              class="grid grid-cols-1 gap-4 rounded-xl border border-border/70 bg-muted/25 p-3.5"
               :class="highlightRing('csp_frame_ancestors')"
             >
               <div>
@@ -808,19 +829,9 @@ onMounted(() => {
                 >
                 <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ t('settingsCspFrameAncestorsHint') }}</p>
               </div>
-              <div>
-                <label class="mb-1 block font-medium text-foreground">{{ t('settingsCspAdminFrameAncestors') }} <FieldHelpTip :text="t('helpFrame')" /></label>
-                <input
-                  v-model="form.csp_admin_frame_ancestors"
-                  type="text"
-                  placeholder="默认留空 = 严禁嵌入 /admin"
-                  class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground"
-                >
-                <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ t('settingsCspAdminFrameAncestorsHint') }}</p>
-              </div>
             </div>
             <div v-if="hasExternalTheme"><label class="mb-1 block font-medium text-foreground">{{ t('extraOptions') }}</label><textarea data-setting-id="theme_extra" v-model="form.theme_options" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
-            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="grid grid-cols-1 gap-4">
               <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsCustomHead') }}</label><textarea v-model="form.custom_head" rows="2" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
               <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsCustomScript') }}</label><textarea v-model="form.custom_script" rows="2" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
             </div>
@@ -1158,14 +1169,20 @@ onMounted(() => {
               </div>
             </LockedControlGuard>
           </CollapsibleSection>
-          <EdgeProtection ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
-            :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="checking" :legacy="legacy"
-            :waf="report?.capabilities?.waf" :zone="form.cf_dns_zone_id" v-model:draft="hostDraft" />
         </template>
 
         <template v-else-if="activeSettingsSection === 'security'">
           <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsSecurity') }}</h1>
           <SecurityCenter :form="security" :is-public="form.is_public" :baseline="baseline" :integrated="hasCfToken || legacy" v-model:ua="form.ua" :api-index="apiIndex" :panel="panel" />
+          <CollapsibleSection id="auto_discovery" :title="t('autoDiscoveryBtn')" :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')" :tone="form.auto_discovery ? 'on' : 'neutral'">
+              <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
+                <span class="font-medium text-foreground">{{ t('settingsAutoDiscovery') }}</span>
+                <input v-model="form.auto_discovery" type="checkbox" class="size-4 accent-emerald-600">
+              </label>
+          </CollapsibleSection>
+          <EdgeProtection ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
+            :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="checking" :legacy="legacy"
+            :waf="report?.capabilities?.waf" :zone="form.cf_dns_zone_id" v-model:draft="hostDraft" />
         </template>
 
         <!-- ==================== 5. PING NODES ==================== -->

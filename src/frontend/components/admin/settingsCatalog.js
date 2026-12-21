@@ -34,11 +34,12 @@ for (const [section, label] of Object.entries(settingsSections)) {
 add('settings', 'display', [
   ['display_basic', 'displayBasic', '站点 标题 时区 title timezone'],
   ['display_modes', 'settingsDefaultTheme', 'table card theme light dark language 语言 主题 卡片 表格'],
-  ['display_switches', 'settingsAutoDiscovery', 'price expire traffic three net 价格 到期 流量 三网 自动发现'],
+  ['display_switches', 'settingsShowPrice', 'price expire traffic three net 价格 到期 流量 三网'],
   ['display_wss', 'displayAdvanced', 'websocket wss timeout 超时'],
-  ['display_assets', 'displayAssets', 'background favicon custom head css script 图标 背景 白名单 脚本'],
+  ['favicon', 'settingsFavicon', '图标 favicon'],
+  ['display_assets', 'displayAssets', 'background custom head css script 背景 白名单 脚本'],
   ['theme_options', 'visitorDefaults', 'json 主题参数 default map icp 视图 地图 备案 公告'],
-  ['csp_frame_ancestors', 'settingsCspFrameAncestors', 'iframe embed frame-ancestors csp admin 嵌入 白名单 后台']
+  ['csp_frame_ancestors', 'settingsCspFrameAncestors', 'iframe embed frame-ancestors csp 嵌入 白名单']
 ])
 add('settings', 'notifications', [
   ['notif_channels', 'notifStep1Title', 'telegram tg bot token chat id smtp webhook headers body json onebot gotify serverchan wxpusher bark feishu dingtalk wecom 飞书 钉钉 企业微信 邮件 渠道 回调 请求头 测试通知 test'],
@@ -58,11 +59,13 @@ add('settings', 'cloudflare', [
   ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关'],
   ['cf_dns_notify', 'cfDdnsNotifyGlobal', 'ddns notifications 变动 通知'],
   ['sec_turnstile', 'secTurnstileSectionTitle', 'captcha site key secret key scope managed 一键配置 自动配置 校验 验证码 防护 范围'],
-  ['sec_edge', 'edgeTitle', 'rate limit 10s 限流 预览 规则 diff 撤销 合并 同步'],
-  ['cf_waf_panel_hosts', 'protectedHosts', 'waf host 面板域名'],
-  ['cf_ingest_route', 'routeTitle', 'dns workers route 脚本名 独立 隐藏 零 CT 建路']
 ])
 add('settings', 'security', [
+  ['sec_edge', 'edgeTitle', 'rate limit 10s 限流 预览 规则 diff 撤销 合并 同步'],
+  ['cf_waf_panel_hosts', 'protectedHosts', 'waf host 面板域名'],
+  ['cf_ingest_route', 'routeTitle', 'dns workers route 脚本名 独立 隐藏 零 CT 建路'],
+  ['waf_manual', 'manualWaf', '表达式 expression'],
+  ['auto_discovery', 'settingsAutoDiscovery', '自动接入 自动发现 auto discovery'],
   ['sec_surge', 'surgeTitle', 'surge shield auto 静态 熔断 强制 解除'],
   ['surge_thresholds', 'thresholds', 'surge shield cooldown snapshot ttl req ws 并发 建连 冷却 周期'],
   ['sec_report', 'reportTitle', 'agent ws 握手 鉴权 过渡 旧入口 /update'],
@@ -77,7 +80,7 @@ add('account', '', [
   ['password', 'secChangePasswordBtn', 'change password 确认密码'],
   ['sec_passkey', 'secPasskeyTitle', 'webauthn touch id face id 通行密钥 生物识别'],
   ['sec_advanced', 'secAdvancedTitle', 'public private is_public 公开 访客 私有'],
-  ['jwt_secret', 'secJwtSecret', '签名 session 会话']
+  ['jwt_secret', 'forceLogout', '签名 session 会话']
 ])
 add('settings', 'ping', [['ping_nodes', 'pingNodesTitle', 'ct cu cm bgp node 电信 联通 移动 测速 延迟 节点']])
 

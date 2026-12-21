@@ -8,14 +8,11 @@ import { getColumnLabel, getColumnPurpose } from '../utils/tableColumns.js'
 
 const props = defineProps({
   availableColumns: { type: Array, default: () => [] },
-  pinnedColumns: { type: Array, default: () => [] },
   hiddenColumns: { type: Array, default: () => [] },
-  narrowGuardActive: { type: Boolean, default: false },
-  isLoggedIn: { type: Boolean, default: false },
   sysConfig: { type: Object, default: () => ({}) }
 })
 
-const emit = defineEmits(['toggle-pin', 'toggle-hide', 'reset'])
+const emit = defineEmits(['toggle-hide', 'reset'])
 
 const { root: rootRef, panel, open, narrow } = usePopover()
 const dropUp = ref(false)
@@ -33,12 +30,7 @@ const toggleOpen = () => {
   open.value = !open.value
 }
 
-const pinnedSet = computed(() => new Set(props.pinnedColumns))
 const hiddenSet = computed(() => new Set(props.hiddenColumns))
-
-const pinnedCount = computed(() =>
-  props.availableColumns.filter(col => col.pinnable && pinnedSet.value.has(col.key) && !hiddenSet.value.has(col.key)).length
-)
 
 </script>
 
@@ -53,12 +45,6 @@ const pinnedCount = computed(() =>
     >
       <Icon icon="tabler:columns-3" width="15" height="15" />
       <span>{{ t('colManager') }}</span>
-      <span
-        v-if="pinnedCount > 0"
-        class="rounded bg-emerald-500/15 px-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums"
-      >
-        {{ pinnedCount }}
-      </span>
     </button>
 
     <Teleport to="body" :disabled="!narrow">
@@ -70,7 +56,6 @@ const pinnedCount = computed(() =>
     >
       <div class="mb-2 flex items-center justify-between gap-2 border-b border-border/60 pb-2">
         <div class="flex items-center gap-1.5 font-semibold text-foreground">
-          <Icon icon="tabler:pin" width="15" height="15" class="text-emerald-500" />
           <span>{{ t('colManagerTitle') }}</span>
         </div>
         <div class="flex items-center gap-1">
@@ -93,15 +78,11 @@ const pinnedCount = computed(() =>
         </div>
       </div>
 
-      <p class="mb-2 text-[11px] leading-snug text-muted-foreground">
-        {{ isLoggedIn ? t('colManagerDesc') : t('colManagerDescGuest') }}
-      </p>
-
       <div class="space-y-1 overflow-y-auto pr-1" :style="{ maxHeight: `${listMaxHeightPx}px` }">
-        <div
-          v-for="col in availableColumns"
+        <label
+          v-for="col in availableColumns.filter(item => item.hideable)"
           :key="col.key"
-          class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/60"
+          class="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/60"
         >
           <div class="min-w-0 flex-1">
             <div class="truncate font-medium text-foreground">
@@ -112,41 +93,9 @@ const pinnedCount = computed(() =>
             </div>
           </div>
 
-          <div class="flex shrink-0 items-center gap-1">
-            <!-- Pin to Left toggle -->
-            <button
-              v-if="col.pinnable"
-              type="button"
-              class="inline-flex size-7 items-center justify-center rounded-md border text-xs transition-colors"
-              :class="pinnedSet.has(col.key) && !hiddenSet.has(col.key)
-                ? (narrowGuardActive
-                  ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400')
-                : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground'"
-              :title="pinnedSet.has(col.key) && !hiddenSet.has(col.key) && narrowGuardActive ? t('colPinPausedTip') : t('colPinTip')"
-              @click="emit('toggle-pin', col.key)"
-            >
-              <Icon
-                :icon="pinnedSet.has(col.key) && !hiddenSet.has(col.key) ? 'tabler:pin-filled' : 'tabler:pin'"
-                width="14"
-                height="14"
-              />
-            </button>
-
-            <!-- Show / Hide toggle -->
-            <button
-              v-if="col.hideable"
-              type="button"
-              class="inline-flex size-7 items-center justify-center rounded-md border text-xs transition-colors"
-              :class="!hiddenSet.has(col.key)
-                ? 'border-transparent text-foreground hover:bg-muted'
-                : 'border-border/70 bg-muted/40 text-muted-foreground/60 hover:text-foreground'"
-              @click="emit('toggle-hide', col.key)"
-            >
-              <Icon :icon="hiddenSet.has(col.key) ? 'tabler:eye-off' : 'tabler:eye'" width="14" height="14" />
-            </button>
-          </div>
-        </div>
+          <input type="checkbox" class="size-4 accent-emerald-600" :aria-label="getColumnLabel(col, sysConfig, t)"
+            :checked="!hiddenSet.has(col.key)" @change="emit('toggle-hide', col.key)">
+        </label>
       </div>
     </div>
     </Teleport>

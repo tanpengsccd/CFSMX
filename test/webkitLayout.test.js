@@ -28,7 +28,7 @@ test('sticky surfaces keep both backdrop declarations in prefix-first order', ()
 
 test('select controls use the shared chevron and WebKit appearance reset', () => {
   assert.match(css, /\.cf-select\s*\{[^}]*-webkit-appearance: none;\s*appearance: none;[^}]*padding-right: 24px;[^}]*background-image:/)
-  assert.match(css, /\.cf-select\[data-latency-window-select\]\s*\{[^}]*height: 28px;[^}]*font-size: 16px;/)
+  assert.match(css, /\.cf-select\[data-latency-window-select\]\s*\{[^}]*height: 44px;[^}]*font-size: 16px;/)
   assert.match(css, /\.cf-latency-window\s*\{[^}]*min-height: 44px;/)
   for (const source of [dashboard, component('admin/EditServerModal'), component('admin/BatchEditModal')]) {
     const selects = source.match(/<select\b[^>]*>/g)

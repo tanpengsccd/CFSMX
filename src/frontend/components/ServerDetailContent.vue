@@ -421,6 +421,7 @@ const handleCopyIp = async (ip) => {
         @toggle-ddns="emit('toggle-ddns', $event)"
         @edit-ddns="emit('edit-ddns', $event)"
         @sync-ddns="emit('sync-ddns', $event)"
+        @copy-cmd="emit('copy-cmd', $event)"
         @edit-server="emit('edit-server', $event)"
         @delete-server="emit('delete-server', $event)"
         @go-cloudflare-settings="emit('go-cloudflare-settings')"

@@ -265,8 +265,8 @@
   .cf-head > div { min-height: 52px; padding-inline: 0; }
   .cf-latency-window { display: flex; align-items: center; min-height: 44px; }
   .cf-select[data-latency-window-select] {
-    width: 56px;
-    height: 28px;
+    width: 80px;
+    height: 44px;
     min-inline-size: 0;
     font-size: 16px;
     touch-action: manipulation;

@@ -39,7 +39,7 @@ const generate = () => {
   <SurgeShield :form="form" :is-public="isPublic" :api-index="apiIndex" :panel="panel" />
   <CollapsibleSection id="sec_report" icon="tabler:route" :title="t('reportTitle')" :subtitle="t('reportSub')"
     :badge="summary" :tone="form.agent_report_host || form.agent_report_path ? 'on' : 'neutral'">
-    <div class="grid gap-4 sm:grid-cols-2">
+    <div class="grid gap-4">
       <div>
         <label for="report-host">{{ t('reportHost') }}</label><FieldHelpTip :text="t('helpHost')" />
         <input id="report-host" data-setting-id="agent_report_host" class="setting-input" v-model.trim="form.agent_report_host" autocomplete="off" spellcheck="false" placeholder="ingest.example.com">
@@ -61,7 +61,7 @@ const generate = () => {
     </CollapsibleSection>
     <div v-if="reportChanged" class="notice space-y-2">
       <p>{{ t('reportChanged') }}</p>
-      <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('sec_edge')">{{ t('goEdge') }} ↗</button>
     </div>
     <div class="divide-y divide-border">
       <div v-for="[key, title, hint] in switches" :key="key" class="py-2">
@@ -86,8 +86,8 @@ const generate = () => {
         </ol>
     </CollapsibleSection>
     <div class="flex flex-wrap gap-2">
-      <button type="button" class="action" @click="jumpToSetting('cf_ingest_route', 'cloudflare')">{{ t('goRoute') }} ↗</button>
-      <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('cf_ingest_route')">{{ t('goRoute') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('sec_edge')">{{ t('goEdge') }} ↗</button>
     </div>
   </CollapsibleSection>
 </template>

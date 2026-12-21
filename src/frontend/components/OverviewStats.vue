@@ -7,14 +7,13 @@ import { t } from '../utils/i18n.js'
 
 const props = defineProps({
   small: Boolean,
-  counts: { type: Object, required: true },
   stats: { type: Object, required: true },
   servers: { type: Array, default: () => [] },
   regionStats: { type: Object, default: () => ({}) },
   selectedRegion: { type: String, default: '' }
 })
 
-const emit = defineEmits(['select-region', 'filter'])
+const emit = defineEmits(['select-region'])
 const expanded = ref(false)
 
 const WorldMapPanel = defineAsyncComponent(() => import('./WorldMapPanel.vue'))
@@ -36,12 +35,6 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
       <button type="button" :aria-expanded="expanded" @click="expanded = !expanded">
         {{ t('online') }} <strong>{{ stats.online }}/{{ stats.total }}</strong> {{ expanded ? '▴' : '▾' }}
       </button>
-      <button type="button" class="cf-status" data-tone="danger" @click="emit('filter', 'offline')">
-        {{ t('offline') }} {{ counts.offline }}
-      </button>
-      <button type="button" class="cf-status" data-tone="warn" @click="emit('filter', 'faults')">
-        {{ t('faultCount') }} {{ counts.faults }}
-      </button>
     </div>
     <div v-if="!small || expanded" class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 tabular-nums">
       <!-- Online / Total (Hero full-width on narrow mobile so remaining 4 KPI cards form a clean 2x2 grid) -->
@@ -53,12 +46,6 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
         <div class="flex flex-wrap items-baseline gap-1.5">
           <span class="text-xl font-bold text-emerald-600 dark:text-emerald-400">{{ stats.online }}</span>
           <span class="text-xs text-muted-foreground">/ {{ stats.total }}</span>
-          <button type="button" class="cf-status ml-auto text-xs" data-tone="danger" @click="emit('filter', 'offline')">
-            {{ counts.offline }} {{ t('offline') }}
-          </button>
-          <button type="button" class="cf-status text-xs" data-tone="warn" @click="emit('filter', 'faults')">
-            {{ counts.faults }} {{ t('faultCount') }}
-          </button>
         </div>
       </div>
 

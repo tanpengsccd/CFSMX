@@ -90,3 +90,14 @@ export function diffRules(diff) {
     ref, before: before.get(ref), after: after.get(ref)
   }))
 }
+
+export function createSessionSecret() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export const shieldPresets = {
+  sensitive: ['60', '15', '12', '600', '60'],
+  standard: ['surge_shield_req_10s', 'surge_shield_ws_concurrent', 'surge_shield_ws_connect_10s',
+    'surge_shield_cooldown_sec', 'surge_shield_snapshot_ttl_sec'].map(key => SECURITY_DEFAULTS[key]),
+  relaxed: ['240', '60', '50', '150', '30']
+}

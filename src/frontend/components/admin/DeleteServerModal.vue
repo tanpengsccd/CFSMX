@@ -1,4 +1,5 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -26,12 +27,13 @@ const emit = defineEmits(['close', 'deleted'])
 
 const targetOs = ref('linux')
 const instance = ref('')
-const instanceHasInvalidChars = computed(() => targetOs.value !== 'docker' && hasInvalidInstanceChars(instance.value))
+const instanceHasInvalidChars = computed(() => hasInvalidInstanceChars(instance.value))
 const deleteAllInstances = ref(false)
 const deleting = ref(false)
 const copied = ref(false)
 const errorMsg = ref('')
 
+watch([targetOs, instance, deleteAllInstances], () => { copied.value = false })
 watch(() => props.open, (isOpen) => {
   if (!isOpen) return
   instance.value = ''
@@ -90,7 +92,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
       class="fixed inset-0 z-[55] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[3px]"
       @click.self="!deleting && emit('close')"
     >
-      <div class="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl">
+      <div class="max-h-[94vh] w-full max-w-lg overflow-y-auto rounded-2xl supports-[height:100dvh]:max-h-[94dvh] border border-border bg-card shadow-2xl">
         <div class="flex items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
           <h3 class="truncate text-sm font-bold text-rose-600 dark:text-rose-400">{{ t('deleteServerTitle') }} · {{ server.name }}</h3>
           <button
@@ -111,17 +113,18 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           </div>
 
           <div>
-            <div class="mb-1.5 flex items-center justify-between gap-2">
+            <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label class="font-medium text-muted-foreground">{{ t('uninstallCmdLabel') }}</label>
               <SegmentedControl v-model="targetOs" :options="UNINSTALL_OS_OPTIONS" size="sm" />
             </div>
-          <div class="space-y-1">
+          <CollapsibleSection id="uninstall_advanced" :title="t('uninstallAdvanced')" :tone="deleteAllInstances ? 'warning' : 'neutral'"
+            :badge="deleteAllInstances ? t('allInstances') : instance || t('stateDefault')" @update:open="open => { if (!open) deleteAllInstances = false }">
             <label><input v-model="deleteAllInstances" type="checkbox"> {{ t('allInstances') }}</label>
             <label v-if="!deleteAllInstances" class="block">{{ t('instanceLabel') }}
               <input v-model.trim="instance" type="text" class="setting-input" :aria-invalid="instanceHasInvalidChars">
             </label>
             <p v-if="instanceHasInvalidChars && !deleteAllInstances" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('instanceError') }}</p>
-          </div>
+          </CollapsibleSection>
             <div class="flex items-center gap-2 rounded-lg border border-border bg-muted/50 p-2">
               <pre class="min-w-0 flex-1 overflow-x-auto px-1 font-mono text-[11px] text-foreground">{{ instanceHasInvalidChars && !deleteAllInstances ? '—' : uninstallCommand }}</pre>
               <button type="button" class="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium hover:bg-muted" @click="copyUninstall">

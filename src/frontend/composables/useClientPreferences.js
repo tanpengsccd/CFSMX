@@ -2,7 +2,7 @@ import { readPreference } from '../utils/storage.js'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { LATENCY_TIMEFRAMES, STORAGE } from '../utils/constants.js'
 import { DEFAULT_SORT_DIR, isValidSortKey } from '../utils/nodeSort.js'
-import { BASE_ANCHOR_COLUMNS, DEFAULT_PINNED_COLUMNS } from '../utils/tableColumns.js'
+import { BASE_ANCHOR_COLUMNS, DEFAULT_HIDDEN_COLUMNS } from '../utils/tableColumns.js'
 import { isNarrowViewport, layoutBand, resolveView } from '../utils/viewport.js'
 
 export function detectDefaultEditOpenMode() {
@@ -59,7 +59,6 @@ const readJsonObject = (key) => {
 
 const storedSortKey = readStr(STORAGE.CLIENT_SORT_KEY)
 const storedSortDir = readStr(STORAGE.CLIENT_SORT_DIR)
-const storedOfflineLast = readStr(STORAGE.CLIENT_OFFLINE_LAST)
 const storedGroup = readStr(STORAGE.CLIENT_GROUP)
 const storedLatencyWindow = readStr(STORAGE.CLIENT_LATENCY_WINDOW)
 const storedEditOpenMode = readStr(STORAGE.CLIENT_EDIT_OPEN_MODE)
@@ -140,12 +139,10 @@ export function useAdaptiveView(root, preview, embed, listConfig) {
   return { band, preference, viewMode }
 }
 
-const pinnedColumns = ref(readJsonArray(STORAGE.CLIENT_PINNED_COLS, DEFAULT_PINNED_COLUMNS))
-const hiddenColumns = ref(readJsonArray(STORAGE.CLIENT_HIDDEN_COLS, []))
+const hiddenColumns = ref(readJsonArray(STORAGE.CLIENT_HIDDEN_COLS, DEFAULT_HIDDEN_COLUMNS))
 const columnWidths = ref(readJsonObject(STORAGE.CLIENT_COL_WIDTHS))
 const sortKey = ref(isValidSortKey(storedSortKey) ? storedSortKey : 'default')
 const sortDir = ref(storedSortDir === '-1' ? -1 : 1)
-const offlineLast = ref(storedOfflineLast === null ? true : (storedOfflineLast === '1' || storedOfflineLast === 'true'))
 const selectedGroup = ref(storedGroup || 'all')
 const latencyWindow = ref(LATENCY_TIMEFRAMES.includes(storedLatencyWindow) ? storedLatencyWindow : 'now')
 const editOpenMode = ref(
@@ -154,22 +151,16 @@ const editOpenMode = ref(
     : detectDefaultEditOpenMode()
 )
 
-watch(pinnedColumns, val => writeStr(STORAGE.CLIENT_PINNED_COLS, JSON.stringify(val)), { deep: true })
 watch(hiddenColumns, val => writeStr(STORAGE.CLIENT_HIDDEN_COLS, JSON.stringify(val)), { deep: true })
 watch(columnWidths, val => writeStr(STORAGE.CLIENT_COL_WIDTHS, JSON.stringify(val)), { deep: true })
 watch(sortKey, val => writeStr(STORAGE.CLIENT_SORT_KEY, val))
 watch(sortDir, val => writeStr(STORAGE.CLIENT_SORT_DIR, String(val)))
-watch(offlineLast, val => writeStr(STORAGE.CLIENT_OFFLINE_LAST, val ? '1' : '0'))
 watch(selectedGroup, val => writeStr(STORAGE.CLIENT_GROUP, val))
 watch(latencyWindow, val => writeStr(STORAGE.CLIENT_LATENCY_WINDOW, val))
 watch(editOpenMode, val => writeStr(STORAGE.CLIENT_EDIT_OPEN_MODE, val))
 
 export function applyServerClientDefaults(themeOptions, alias) {
   site.value = { theme: themeOptions?.defaultViewMode, alias }
-  if (!themeOptions) return
-  if (storedOfflineLast === null && typeof themeOptions.offlineNodesLast === 'boolean') {
-    offlineLast.value = themeOptions.offlineNodesLast
-  }
 }
 
 export function useClientPreferences() {
@@ -187,19 +178,6 @@ export function useClientPreferences() {
     sortDir.value = sortDir.value === 1 ? -1 : 1
   }
 
-  const toggleColumnPin = (colKey) => {
-    if (BASE_ANCHOR_COLUMNS.includes(colKey)) return
-    const current = new Set(pinnedColumns.value)
-    if (current.has(colKey)) {
-      current.delete(colKey)
-    } else {
-      current.add(colKey)
-      // Ensure pinned column is visible
-      hiddenColumns.value = hiddenColumns.value.filter(k => k !== colKey)
-    }
-    pinnedColumns.value = Array.from(current)
-  }
-
   const toggleColumnVisibility = (colKey) => {
     if (BASE_ANCHOR_COLUMNS.includes(colKey)) return
     const current = new Set(hiddenColumns.value)
@@ -207,8 +185,6 @@ export function useClientPreferences() {
       current.delete(colKey)
     } else {
       current.add(colKey)
-      // Unpin when hidden
-      pinnedColumns.value = pinnedColumns.value.filter(k => k !== colKey)
     }
     hiddenColumns.value = Array.from(current)
   }
@@ -249,24 +225,20 @@ export function useClientPreferences() {
   }
 
   const resetColumnPreferences = () => {
-    pinnedColumns.value = [...DEFAULT_PINNED_COLUMNS]
-    hiddenColumns.value = []
+    hiddenColumns.value = [...DEFAULT_HIDDEN_COLUMNS]
     columnWidths.value = {}
   }
 
   return {
-    pinnedColumns,
     hiddenColumns,
     columnWidths,
     sortKey,
     sortDir,
-    offlineLast,
     selectedGroup,
     latencyWindow,
     editOpenMode,
     selectSortKey,
     toggleSortDir,
-    toggleColumnPin,
     toggleColumnVisibility,
     setColumnWidth,
     resetColumnWidth,

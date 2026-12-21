@@ -1,7 +1,6 @@
 <script setup>
 import { Icon } from '@iconify/vue'
-import { computed, ref, watch } from 'vue'
-import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
+import { computed, ref } from 'vue'
 import { adminSettingUrl, copyTextToClipboard, GH_PROXY_OPTIONS } from '../../utils/adminApi.js'
 import { buildReportUrl } from '../../../shared/agentReport.js'
 import { getApiBaseByIndex } from '../../utils/config.js'
@@ -17,7 +16,6 @@ const TARGET_OS_OPTIONS = [
 ]
 
 const props = defineProps({
-  open: { type: Boolean, default: false },
   enabled: { type: Boolean, default: false },
   apiSecret: { type: String, default: '' },
   settings: { type: Object, default: () => ({}) },
@@ -26,23 +24,15 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close'])
-useStackedModalLayer(computed(() => props.open), () => emit('close'))
-
 const targetOs = ref('linux')
 const instance = ref('')
-const instanceHasInvalidChars = computed(() => targetOs.value !== 'docker' && hasInvalidInstanceChars(instance.value))
+const instanceHasInvalidChars = computed(() => hasInvalidInstanceChars(instance.value))
 const installMode = ref('current-user')
 const ghProxy = ref('')
 const name = ref('')
 const version = ref('')
 const autoUpdate = ref(false)
 const copied = ref(false)
-
-watch(() => props.open, (isOpen) => {
-  if (!isOpen) return
-  instance.value = ''
-  copied.value = false
-})
 
 const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
   value: o.value,
@@ -79,30 +69,12 @@ const copyCmd = async () => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      v-if="open"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="t('autoDiscoveryTitle')"
-      class="fixed inset-0 z-[55] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[3px]"
-      @click.self="emit('close')"
-    >
-      <div class="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
-        <div class="flex shrink-0 items-center justify-between border-b border-border/70 px-5 py-3.5">
-          <h3 class="text-sm font-bold text-foreground">{{ t('autoDiscoveryTitle') }}</h3>
-          <button
-            type="button"
-            :aria-label="t('close')"
-            :title="t('close')"
-            class="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            @click="emit('close')"
-          >
-            <Icon icon="tabler:x" width="16" height="16" />
-          </button>
-        </div>
-
         <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">
+            <strong>{{ t('autoDiscoveryBtn') }} · {{ t(enabled ? 'stateOn' : 'stateOff') }}</strong>
+            <a class="action" :href="adminSettingUrl(apiIndex, 'security', 'auto_discovery')">{{ t('manageDiscovery') }} ↗</a>
+            <p v-if="!enabled" class="basis-full text-amber-900 dark:text-amber-200">{{ t('autoDiscoveryDisabledWarn') }}</p>
+          </div>
           <div class="space-y-3">
             <div class="flex flex-wrap items-end justify-between gap-3">
               <div>
@@ -131,7 +103,7 @@ const copyCmd = async () => {
             <span>{{ t('serverAutoUpdate') }}</span>
           </label>
 
-          <div v-if="targetOs !== 'docker'" class="space-y-1">
+          <div class="space-y-1">
             <label class="block">{{ t('instanceLabel') }}
               <input v-model.trim="instance" type="text" class="setting-input" :aria-invalid="instanceHasInvalidChars">
             </label>
@@ -141,7 +113,7 @@ const copyCmd = async () => {
           <p v-if="settings.agent_report_host || settings.agent_report_path" class="rounded-lg bg-amber-500/10 px-3 py-2 leading-5 text-amber-800 dark:text-amber-300">{{ t('privateCommand') }}</p>
           <p v-if="settings.agent_report_host" class="rounded-lg bg-amber-100 px-3 py-2 text-amber-950 dark:bg-amber-950 dark:text-amber-100">{{ t('routeReminder') }}</p>
           <p v-if="!apiSecret.trim()" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('missingSecret') }}</p>
-          <LockedControlGuard :locked="!!commandLock" :reason="commandLock" :visible-reason="!enabled" :href="!enabled ? adminSettingUrl(apiIndex, 'display', 'display_switches') : ''" :action-label="t('enableDiscovery')" >
+          <LockedControlGuard :locked="!!commandLock" :reason="commandLock" :visible-reason="false">
             <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : command }}</pre>
           </LockedControlGuard>
         </div>
@@ -155,7 +127,4 @@ const copyCmd = async () => {
           </button>
           </LockedControlGuard>
         </div>
-      </div>
-    </div>
-  </Teleport>
 </template>

@@ -7,8 +7,10 @@ import PasskeyManager from './PasskeyManager.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import FieldHelpTip from './FieldHelpTip.vue'
 
-defineEmits(['clear-legacy'])
-const props = defineProps({ hasLegacyPassword: Boolean, form: Object, apiIndex: Number })
+import LockedControlGuard from './LockedControlGuard.vue'
+
+defineEmits(['clear-legacy', 'sign-out-all'])
+const props = defineProps({ dirty: Boolean, hasLegacyPassword: Boolean, form: Object, apiIndex: Number })
 const changePassword = defineModel('changePassword', { type: Boolean })
 function togglePassword() {
   changePassword.value = !changePassword.value
@@ -66,10 +68,11 @@ const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.a
       {{ t('oldPassword') }}
       <button type="button" class="action" @click="$emit('clear-legacy')">{{ t('clearOld') }}</button>
     </div>
-    <div>
-      <label for="jwt-secret">{{ t('secJwtSecret') }}</label><FieldHelpTip :text="t('helpJWT')" />
-      <input id="jwt-secret" data-setting-id="jwt_secret" v-model.trim="form.jwt_secret" type="password" class="setting-input" autocomplete="new-password">
-      <p class="mt-2 text-rose-700 dark:text-rose-300">{{ t('helpJWT') }}</p>
+    <div data-setting-id="jwt_secret" class="space-y-2">
+      <p class="text-muted-foreground">{{ t('helpJWT') }}</p>
+      <LockedControlGuard :locked="dirty || !form.password_configured" :reason="t(dirty ? 'need_save' : 'passwordNeeded')">
+        <button type="button" class="action text-rose-800 dark:text-rose-200" @click="$emit('sign-out-all')">{{ t('forceLogout') }}</button>
+      </LockedControlGuard>
     </div>
   </CollapsibleSection>
 </template>

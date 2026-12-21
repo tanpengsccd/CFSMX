@@ -25,7 +25,10 @@ test('旧偏好逐键迁移，保留布局、列宽、币种、侧栏与会话�
   const keys = Object.values(STORAGE).filter(key => key.startsWith('cfsmx_'))
   keys.push(STORAGE.VIEW_PREFIX + ':dashboard', 'cfsmx_chunk_reload_at')
   assert.equal(STORAGE.VIEW_PREFIX, 'cfsmx:view:v2')
-  assert.ok(keys.length >= 17)
+  for (const key of ['CLIENT_HIDDEN_COLS', 'FINANCE_CURRENCY', 'ADMIN_SIDEBAR_EXPANDED', 'CLIENT_LATENCY_WINDOW']) {
+    assert.ok(keys.includes(STORAGE[key]), key)
+  }
+  assert.ok(!keys.some(key => /pinned_cols|offline_last/.test(key)))
   assert.ok(keys.includes(STORAGE.CLIENT_COL_WIDTHS))
   assert.ok(!keys.some(key => /detail_mode|row_density/.test(key)))
   for (const key of keys) {
@@ -121,7 +124,7 @@ const themeSource = component('AdminThemeStoreView')
 const script = compileScript(parse(themeSource).descriptor, { id: 'legacy-theme' }).content
 const createTheme = new Function('deps', `
   const { computed, ref, adminPost, legacyThemePatch } = deps
-  const Icon = {}, LockedControlGuard = {}, currentLang = ref('zh'), t = key => key
+  const Icon = {}, CollapsibleSection = {}, LockedControlGuard = {}, currentLang = ref('zh'), t = key => key
   const useAdminSession = () => ({}), onMounted = () => {}, watch = () => {}, showAdminToast = () => {}
   const fetchThemeStoreCatalog = async () => [], isAdminThemeBypassRequested = () => false
   const normalizeGithubTreeUrl = String, themeCacheLabel = String

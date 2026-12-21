@@ -330,10 +330,10 @@ test('auto discovery command: empty host falls back to upstream script and cfsm-
   assert.ok(cfsmCmd.includes(`curl -fsSL '${HOST}/install-agent.sh' | sh -s -- install`))
 })
 
-const modals = ['CopyCommandModal', 'AutoDiscoveryModal', 'DeleteServerModal'].map(name =>
+const modals = ['CopyCommandModal', 'AutoDiscoveryPanel', 'DeleteServerModal'].map(name =>
   readSource('src/frontend/components/admin/' + name + '.vue'))
 
-test('三个命令弹窗复用共享构造器和实例名校验', () => {
+test('三个命令面板复用共享构造器和实例名校验', () => {
   for (const source of modals) {
     assert.match(source, /shared\/installCommand.js/)
     assert.match(source, /hasInvalidInstanceChars\(instance.value\)/)

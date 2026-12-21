@@ -1,26 +1,33 @@
 <script setup>
 import { Icon } from '@iconify/vue'
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
 import { adminPost } from '../../utils/adminApi.js'
-import { t } from '../../utils/i18n.js'
+import { t } from './i18n.js'
+import AutoDiscoveryPanel from './AutoDiscoveryPanel.vue'
+import SegmentedControl from './SegmentedControl.vue'
+import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
+  apiSecret: String,
+  settings: { type: Object, default: () => ({}) },
   groups: { type: Array, default: () => [] },
   apiIndex: { type: Number, default: 0 }
 })
 
 const emit = defineEmits(['close', 'created'])
-
+const mode = ref('manual')
 const nameRef = ref(null)
 const name = ref('')
 const group = ref('')
 const saving = ref(false)
 const errorMsg = ref('')
+useStackedModalLayer(computed(() => props.open), () => emit('close'), { canClose: () => !saving.value })
 
 watch(() => props.open, async (isOpen) => {
   if (!isOpen) return
+  mode.value = 'manual'
   name.value = ''
   group.value = ''
   errorMsg.value = ''
@@ -55,17 +62,24 @@ const submit = async () => {
   <Teleport to="body">
     <div
       v-if="open"
+      role="dialog" aria-modal="true" :aria-label="t('addServerTitle')"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[3px]"
       @click.self="emit('close')"
     >
-      <form class="w-full max-w-sm rounded-2xl border border-border bg-card shadow-2xl" @submit.prevent="submit">
+      <div class="flex max-h-[94vh] w-full max-w-xl flex-col rounded-2xl border border-border bg-card shadow-2xl supports-[height:100dvh]:max-h-[94dvh]">
         <div class="flex items-center justify-between border-b border-border/70 px-5 py-3.5">
           <h3 class="text-sm font-bold text-foreground">{{ t('addServerTitle') }}</h3>
-          <button type="button" class="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" @click="emit('close')">
+          <button type="button" :aria-label="t('close')" class="inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" @click="emit('close')">
             <Icon icon="tabler:x" width="16" height="16" />
           </button>
         </div>
-
+        <div class="px-5 pt-4">
+          <SegmentedControl v-model="mode" :aria-label="t('addServerTitle')" :disabled="saving"
+            :options="[{ value: 'manual', label: t('manualAdd') }, { value: 'auto', label: t('autoDiscoveryBtn') }]" />
+        </div>
+        <AutoDiscoveryPanel v-if="mode === 'auto'" :api-index="apiIndex" :api-secret="apiSecret" :settings="settings"
+          :site-ua="settings.ua || 'cfsm'" :enabled="String(settings.auto_discovery) === 'true'" @close="emit('close')" />
+        <form v-else class="min-h-0 overflow-y-auto" @submit.prevent="submit">
         <div class="space-y-3.5 px-5 py-4 text-xs">
           <div>
             <label class="mb-1.5 block font-medium text-foreground">{{ t('serverNameLabel') }} *</label>
@@ -108,7 +122,8 @@ const submit = async () => {
             {{ saving ? '...' : t('createBtn') }}
           </button>
         </div>
-      </form>
+        </form>
+      </div>
     </div>
   </Teleport>
 </template>

@@ -74,7 +74,7 @@ test('全部折叠区都有唯一双语命令和正确的路由归属', () => {
   }
   for (const [name, section] of Object.entries({
     AdminAccountView: 'account', SecurityCenter: 'security', SurgeShield: 'security',
-    EdgeProtection: 'cloudflare', ResourceAlertRules: 'notifications', AdminSettingsView: ''
+    EdgeProtection: 'security', ResourceAlertRules: 'notifications', AdminSettingsView: ''
   })) {
     const source = component(name)
     for (const [, id] of source.matchAll(/<CollapsibleSection id="([^"]+)"/g)) {
@@ -221,12 +221,14 @@ test('通知与资源告警共用折叠门禁，浏览器超时独立于 WSS 时
 test('永久静态模式仅快照周期可编辑，临时覆盖锁定', async () => {
   const html = await render('SurgeShield', { form: securityForm({ surge_shield_mode: 'always_static' }), isPublic: false })
   const fields = [...html.matchAll(/<fieldset([^>]*)>(.*?)<\/fieldset>/gs)]
-  assert.equal(fields.length, 3)
+  assert.equal(fields.length, 1)
   assert.match(fields[0][1], /disabled/)
-  assert.match(fields[1][1], /disabled/)
-  assert.equal(fields[1][2].match(/<input/g).length, 4)
-  assert.doesNotMatch(fields[2][1], /disabled/)
-  assert.match(fields[2][2], /surge_shield_snapshot_ttl_sec/)
+  assert.match(html, /30s.*45s.*60s/s)
+  assert.doesNotMatch(html, /type="number"/)
+  const auto = await render('SurgeShield', { form: securityForm({}), isPublic: true })
+  assert.match(auto, /data-setting-id="surge_thresholds"/)
+  assert.equal(auto.match(/role="radiogroup"/g).length, 2)
+  assert.doesNotMatch(auto, /type="number"/)
 })
 
 test('主题地址不合法时保留草稿，重置只能显式触发，清空历史需要输入确认词', () => {
@@ -285,4 +287,71 @@ test('内嵌向导仅保留用户级外链，三栏清单对 Turnstile 与 Edge 
   assert.match(css, /grid-template-rows 240ms cubic-bezier\(0.23, 1, 0.32, 1\)/)
   assert.match(css, /prefers-reduced-motion: reduce[^}]*cf-chevron[^}]*transition: none/)
   assert.doesNotMatch(component('CollapsibleSection'), /scale\(/)
+})
+
+import { createSessionSecret, shieldPresets } from '../src/frontend/components/admin/securitySettings.js'
+import { batchPatch, setBatchFlag } from '../src/frontend/components/admin/dependencies.js'
+import { normalizeSecuritySettings } from '../src/shared/securitySettings.js'
+
+test('强制退出须确认后随机轮换，仅提交 256 位密钥，成功后登出', () => {
+  const secrets = new Set(Array.from({ length: 20 }, createSessionSecret))
+  assert.equal(secrets.size, 20)
+  for (const key of secrets) assert.match(key, /^[a-f0-9]{64}$/)
+  const settings = component('AdminSettingsView')
+  assert.doesNotMatch(component('AdminAccountView'), /form\.jwt_secret/)
+  assert.match(settings, /confirm\(t\('forceLogout'\).*'LOGOUT'[\s\S]*saveChangedSettings\(\{ jwt_secret: createSessionSecret\(\) \}, site\)[\s\S]*onAdminLogout\(\)/)
+  assert.doesNotMatch(settings, /v-model="form.csp_admin_frame_ancestors"/)
+  assert.match(settings, /if \(customCode\) settings.csp_admin_frame_ancestors = ''/)
+})
+
+test('三态批量只提交显式选择，关闭传 0，恢复不变剔除键', () => {
+  for (const key of ['auto_update', 'auto_renewal', 'is_hidden']) {
+    const enabled = {}, values = {}
+    for (const choice of ['keep', true, false, 'keep']) {
+      setBatchFlag(enabled, values, key, choice)
+      assert.deepEqual(batchPatch(enabled, values), choice === 'keep' ? {} : { [key]: Number(choice) })
+    }
+  }
+  assert.doesNotMatch(component('BatchEditModal'), /v-model="enabled\.(auto_update|auto_renewal|is_hidden)"/)
+})
+
+test('防护三档采用后端范围，标准档沿用五项原始默认值，保留旧自定义设置', () => {
+  const fields = Object.keys(securityForm({})).filter(key => key.startsWith('surge_shield_') && !key.endsWith('_mode'))
+  assert.deepEqual(shieldPresets.standard, fields.map(key => securityForm({})[key]))
+  assert.equal(Object.keys(shieldPresets).length, 3)
+  for (const values of Object.values(shieldPresets)) {
+    const patch = Object.fromEntries(fields.map((key, i) => [key, values[i]]))
+    assert.deepEqual(normalizeSecuritySettings(patch), patch)
+  }
+  const custom = securityForm({ surge_shield_req_10s: 101, cf_waf_rate_limit_10s: 77 })
+  assert.deepEqual(changedSettings(custom, securityForm(custom), 'example.com'), {})
+  const edge = component('EdgeProtection')
+  assert.match(edge, /value: '30'.*value: '60'.*value: '120'/)
+  assert.match(edge, /id="waf_manual"/)
+  assert.doesNotMatch(component('SurgeShield'), /\[15, 30, 60\]/)
+})
+
+test('默认用户令牌、低频高级项和单层管理入口', async () => {
+  const wizard = await render('TokenWizard', { target: null })
+  assert.match(wizard, /<a .*permissionGroupKeys=.*aria-expanded="false".*inert/s)
+  assert.equal(wizard.match(/<td /g).length, 18)
+  const dashboard = read('views/Dashboard.vue')
+  assert.doesNotMatch(dashboard, /AutoDiscoveryModal|refreshCacheBtn|viewMode = null|toggleColumnPin|@filter=/)
+  assert.match(dashboard, /offlineLast: !canReorder.value/)
+  assert.match(component('AddServerModal'), /<AutoDiscoveryPanel/)
+  assert.match(component('AutoDiscoveryPanel'), /'security', 'auto_discovery'/)
+  assert.match(component('AdminSettingsView'), /=== 'security'">.*<SecurityCenter.*id="auto_discovery".*<EdgeProtection/s)
+  assert.match(component('AdminThemeStoreView'), /themeVisitorTitle.*<CollapsibleSection id="advanced_admin_theme"/s)
+  for (const [name, ids] of Object.entries({
+    EditServerModal: ['node_probes', 'node_agent', 'node_extra', 'node_overage'],
+    BatchEditModal: ['batch_advanced'], DeleteServerModal: ['uninstall_advanced'], QuickDdnsModal: ['ddns_advanced']
+  })) {
+    for (const id of ids) assert.ok(component(name).includes('<CollapsibleSection id="' + id + '"'))
+  }
+  for (const file of ['components/ServerDetailModal.vue', 'views/ServerDetail.vue']) {
+    assert.doesNotMatch(read(file), /ddnsStatusDotClass|copyCmdTitle|editNodeTip/)
+  }
+  assert.match(component('ServerDetailAdminPanel'), /emit\('copy-cmd', server\)/)
+  assert.match(component('AdminRowActions'), /v-if="compact"/)
+  assert.doesNotMatch(read('components/ColumnManagerPopover.vue'), /toggle-pin|tabler:pin/)
 })
