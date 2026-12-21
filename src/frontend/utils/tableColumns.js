@@ -1,5 +1,6 @@
 import { parseGpuInfo } from './format.js'
 import { normalizeProbeValue, PROBE_DEFS, resolveProbeLabel } from './latencyTriState.js'
+import { NARROW_VIEWPORT_BREAKPOINT_PX } from './viewport.js'
 
 export const BASE_ANCHOR_COLUMNS = Object.freeze(['name'])
 export const DEFAULT_PINNED_COLUMNS = BASE_ANCHOR_COLUMNS
@@ -287,6 +288,7 @@ export function resolveTableLayout({
   isLoggedIn = false,
   adminMode = false,
   batchMode = false,
+  coarsePointer = false,
   pinnedKeys = DEFAULT_PINNED_COLUMNS,
   hiddenKeys = [],
   columnWidths = {},
@@ -321,8 +323,10 @@ export function resolveTableLayout({
       (typeof s?.ip_v6 === 'string' && s.ip_v6.includes(':'))
     )
   )
+  const width = Number.isFinite(containerWidth) ? containerWidth : 1440
+  const compactActions = coarsePointer || width < NARROW_VIEWPORT_BREAKPOINT_PX || batchMode
   const resolvedWidth = (col) => {
-    if (col.key === 'actions' && adminMode) return 104
+    if (col.key === 'actions' && adminMode) return compactActions ? 48 : 104
     if (isColumnResizable(col) && Object.prototype.hasOwnProperty.call(customWidths, col.key)) {
       const clamped = clampColumnWidth(col, customWidths[col.key])
       if (clamped !== null) return clamped
@@ -334,27 +338,29 @@ export function resolveTableLayout({
   }
 
   // Effective widths are local to this layout. Never mutate saved preferences.
-  const width = Number.isFinite(containerWidth) ? containerWidth : 1440
-  const budget = Math.max(0, Math.floor(Math.min(width * 0.6, width - 160)))
+  const minScrollWidth = 160
+  const budget = Math.max(0, Math.floor(Math.min(width * 0.6, width - minScrollWidth)))
   const widths = new Map(ordered.map(col => [col.key, resolvedWidth(col)]))
   let rightStickyWidth = widths.get('actions') || 0
   let left = ordered.filter(pinned)
-  const excess = () => left.reduce((n, c) => n + widths.get(c.key), rightStickyWidth) - budget
+  const frozenWidth = () => left.reduce((n, c) => n + widths.get(c.key), rightStickyWidth)
+  const excess = () => frozenWidth() - budget
   const narrowGuardActive = excess() > 0
   if (excess() > 0) left = left.filter(c => c.group === 'anchor')
-  if (excess() > 0 && left.length) widths.set('name', Math.max(96, widths.get('name') - excess()))
-  if (excess() > 0 && rightStickyWidth > 44) {
-    rightStickyWidth = 44
-    widths.set('actions', 44)
-  }
-  if (excess() > 0) {
-    left = []
-    // Once unpinned, the name is scrollable and can use its original width.
-    const name = ordered.find(c => c.key === 'name')
-    if (name) widths.set('name', resolvedWidth(name))
-  }
+  // 两侧放不下时先释放右侧冻结，名称列仍可通过展开按钮进入操作区。
+  const minNameWidth = 148
+  const minAnchors = minNameWidth + (widths.get('batchSelect') || 0)
+  if (minAnchors <= budget && minAnchors + rightStickyWidth > budget) rightStickyWidth = 0
+  if (excess() > 0 && left.length) widths.set('name', Math.max(minNameWidth, widths.get('name') - excess()))
+  // 极窄屏取消冻结后也保持紧凑标题，首屏仍可见 CPU 数值。
+  if (excess() > 0) left = []
   if (excess() > 0) rightStickyWidth = 0
   const effectiveStickyKeys = new Set(left.map(c => c.key))
+  // 滑至末端时，DDNS 开关和同步按钮同时可见，不被两侧冻结列遮挡。
+  if (compactActions && widths.has('ddns') && !effectiveStickyKeys.has('ddns')) {
+    const available = Math.max(minScrollWidth, width - frozenWidth())
+    widths.set('ddns', Math.min(widths.get('ddns'), available))
+  }
 
   let leftOffset = 0
   let lastStickyKey = null
@@ -396,26 +402,32 @@ export function resolveTableLayout({
     totalWidthPx,
     pinnedWidthPx: leftOffset,
     rightStickyWidthPx: rightStickyWidth,
+    compactActions,
     narrowGuardActive
   }
 }
 
-// 滚动源可以是表体、键盘聚焦后的表头或横向滚轮。同步写入触发的同位置事件不反向调度。
+// 两个原生滚动区同帧对齐。忽略上一次写入的回声，避免反向打断惯性滚动。
 export function createTableScrollSync(header, body) {
-  let frame
+  const written = new WeakMap()
+  const clamp = (el, x) => Math.max(0, Math.min(x, el.scrollWidth - el.clientWidth))
   function syncScroll({ currentTarget: source }) {
     const target = source === header.value ? body.value : header.value
-    if (!target || target.scrollLeft === source.scrollLeft) return
-    cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(() => { target.scrollLeft = source.scrollLeft })
+    const echo = written.get(source) === source.scrollLeft
+    written.delete(source)
+    if (!target || echo) return
+    const left = clamp(target, clamp(source, source.scrollLeft))
+    if (target.scrollLeft === left) return
+    target.scrollLeft = left
+    written.set(target, target.scrollLeft)
   }
   function scrollHeader(event) {
     const dx = event.deltaX || (event.shiftKey ? event.deltaY : 0)
     if (!dx || event.ctrlKey) return
     event.preventDefault()
     const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? header.value.clientWidth : 1
-    header.value.scrollLeft += dx * scale
+    header.value.scrollLeft = clamp(header.value, header.value.scrollLeft + dx * scale)
     syncScroll(event)
   }
-  return { syncScroll, scrollHeader, dispose: () => cancelAnimationFrame(frame) }
+  return { syncScroll, scrollHeader }
 }

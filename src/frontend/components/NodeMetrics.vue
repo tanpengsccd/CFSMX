@@ -15,7 +15,7 @@ const m = computed(() => props.server._metrics)
     <div class="cf-resources">
       <div v-for="r in m.resources" :key="r.key" :data-tone="alertTone(r.tone) ? r.tone : undefined"
         class="cf-cell grid min-w-0 gap-1 rounded-md px-1.5 py-1">
-        <div class="flex flex-wrap items-baseline justify-between gap-x-1">
+        <div class="flex min-w-0 items-baseline justify-between gap-x-1 whitespace-nowrap tabular-nums">
           <span>{{ r.label }}</span><strong>{{ r.text }}</strong>
         </div>
         <ProgressBar :percentage="m.online ? r.value : 0" :tone="r.tone" />
@@ -28,7 +28,9 @@ const m = computed(() => props.server._metrics)
     </div>
     <div v-if="m.forecast" class="cf-cell cf-cycle" :data-tone="m.tones.traffic">
       <strong>{{ m.trafficInline.pctText }}</strong>
-      <ProgressBar v-if="m.forecast.hasLimit" class="min-w-6 flex-1" :percentage="m.forecast.usagePercent" :tone="m.tones.traffic" />
+      <div v-if="m.forecast.hasLimit" class="min-w-6 flex-1">
+        <ProgressBar :percentage="m.forecast.usagePercent" :tone="m.tones.traffic" />
+      </div>
       <span>{{ m.forecast.status === 'exhausted' ? m.trafficInline.forecastBadge : m.trafficInline.remainText }}</span>
       <span>{{ t('resetShort', { day: m.forecast.resetDay }) }}</span>
     </div>
@@ -38,7 +40,7 @@ const m = computed(() => props.server._metrics)
       <span v-if="m.faults.length > m.summary.length" class="cf-status" :data-tone="m.faults[0].tone">
         {{ t('extraLines', { n: m.faults.length - m.summary.length }) }}
       </span>
-      <span v-if="m.tags.length" class="flex min-w-0 max-w-full flex-1 gap-1">
+      <span v-if="m.tags.length" class="flex min-w-0 max-w-full grow basis-24 gap-1">
         <span class="truncate">{{ m.tags[0] }}</span><span v-if="m.tags.length > 1" class="shrink-0">+{{ m.tags.length - 1 }}</span>
       </span>
       <span v-if="m.priceText" class="wrap-anywhere">{{ m.priceText }}</span>

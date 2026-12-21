@@ -79,7 +79,10 @@ const emit = defineEmits([
 const scrollContainerRef = ref(null)
 const headerTrack = ref(null)
 const containerWidth = ref(0)
-const { syncScroll, scrollHeader, dispose } = createTableScrollSync(headerTrack, scrollContainerRef)
+const { syncScroll, scrollHeader } = createTableScrollSync(headerTrack, scrollContainerRef)
+const pointer = window.matchMedia('(pointer: coarse)')
+const coarsePointer = ref(pointer.matches)
+const updatePointer = () => { coarsePointer.value = pointer.matches }
 const resizingKey = ref('')
 const copiedKey = ref('')
 const draggingId = ref('')
@@ -222,6 +225,7 @@ const measureContainer = () => {
 }
 
 onMounted(() => {
+  pointer.addEventListener('change', updatePointer)
   measureContainer()
   if (typeof ResizeObserver !== 'undefined' && scrollContainerRef.value) {
     // Responsive column changes can resize this same element. Apply them
@@ -238,7 +242,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopColumnResize()
-  dispose()
+  pointer.removeEventListener('change', updatePointer)
   if (copyResetTimer) clearTimeout(copyResetTimer)
   cancelAnimationFrame(measureFrame)
   if (resizeObserver) resizeObserver.disconnect()
@@ -251,6 +255,7 @@ const layout = computed(() => resolveTableLayout({
   isLoggedIn: props.isLoggedIn,
   adminMode: props.adminMode,
   batchMode: props.batchMode,
+  coarsePointer: coarsePointer.value,
   pinnedKeys: props.pinnedColumns,
   hiddenKeys: props.hiddenColumns,
   columnWidths: props.columnWidths,
@@ -310,14 +315,14 @@ const stickyCellClass = col => {
   const surface = 'cf-frozen'
   if (col.isSticky) {
     return [
-      'z-10 transition-colors',
+      'z-10',
       surface,
       col.isLastSticky && 'border-r border-border shadow-[4px_0_8px_-4px_rgb(0_0_0/0.12)]'
     ]
   }
   if (col.isStickyRight) {
     return [
-      'z-10 transition-colors',
+      'z-10',
       surface,
       isHorizontalScroll.value && 'border-l border-emerald-500/30 shadow-[-6px_0_14px_-4px_rgba(0,0,0,0.30)]'
     ]
@@ -373,7 +378,7 @@ const handleHeaderSort = (col) => {
     </div>
 
     <div class="cf-table-header" :style="{ top: stickyTop + 'px' }">
-      <div ref="headerTrack" class="overflow-hidden" data-table-header @scroll.passive="syncScroll" @wheel="scrollHeader">
+      <div ref="headerTrack" class="overflow-x-auto" data-table-header @scroll.passive="syncScroll" @wheel="scrollHeader">
         <div class="cf-head grid items-center text-xs font-medium text-muted-foreground select-none"
           :style="gridStyle"
         >
@@ -431,24 +436,26 @@ const handleHeaderSort = (col) => {
 
             <!-- Unified Timeframe Selector on 3-Net Carrier Headers (Now / 30m / 1h / 2h, zero extra API calls) -->
             <div v-if="col.carrierKey" class="flex shrink-0 items-center gap-0.5">
-              <select
-                :value="latencyWindow"
-                :data-latency-window-select="col.carrierKey"
-                :title="t('latencyWindowTip')"
-                :aria-label="`${getColumnLabel(col, sysConfig, t)} ${t('latencyWindowTip')}`"
-                class="cf-select h-5 w-14 cursor-pointer rounded border border-border/60 bg-background/70 pl-0.5 text-[11.5px] md:w-12 font-medium text-muted-foreground transition-colors hover:border-emerald-500/50 hover:text-foreground focus:border-emerald-500 focus:outline-none"
-                @click.stop
-                @change="e => { if (LATENCY_TIMEFRAMES.includes(e.target.value)) emit('change-latency-window', e.target.value) }"
-              >
-                <option
-                  v-for="opt in latencyWindowOptions"
-                  :key="opt.key"
-                  :value="opt.key"
-                  class="bg-popover text-popover-foreground"
+              <label class="cf-latency-window">
+                <select
+                  :value="latencyWindow"
+                  :data-latency-window-select="col.carrierKey"
+                  :title="t('latencyWindowTip')"
+                  :aria-label="`${getColumnLabel(col, sysConfig, t)} ${t('latencyWindowTip')}`"
+                  class="cf-select h-5 w-14 cursor-pointer rounded border border-border/60 bg-background/70 pl-0.5 text-[11.5px] md:w-12 font-medium text-muted-foreground transition-colors hover:border-emerald-500/50 hover:text-foreground focus:border-emerald-500 focus:outline-none"
+                  @click.stop
+                  @change="e => { if (LATENCY_TIMEFRAMES.includes(e.target.value)) emit('change-latency-window', e.target.value) }"
                 >
-                  {{ opt.label }}
-                </option>
-              </select>
+                  <option
+                    v-for="opt in latencyWindowOptions"
+                    :key="opt.key"
+                    :value="opt.key"
+                    class="bg-popover text-popover-foreground"
+                  >
+                    {{ opt.label }}
+                  </option>
+                </select>
+              </label>
               <button
                 v-if="col.pinnable"
                 type="button"
@@ -972,11 +979,11 @@ const handleHeaderSort = (col) => {
 
             <!-- Logged-in Actions (Admin inline Copy/Edit/Delete vs Visitor-Preview quick edit link) -->
             <template v-else-if="col.key === 'actions'">
-              <button v-if="adminMode" type="button" :class="col.effectiveWidthPx > 44 && !batchMode && 'cf-touch-more'"
+              <button v-if="adminMode && layout.compactActions" type="button" class="cf-touch-more"
                 :aria-expanded="expandedKey === vm.key" :aria-controls="'more-' + vm.key" @click="toggleRow(vm.key)">
                 {{ t('rowMore') }}
               </button>
-              <div v-if="adminMode && col.effectiveWidthPx > 44 && !batchMode" class="cf-inline-actions flex items-center gap-1" @click.stop>
+              <div v-else-if="adminMode" class="cf-inline-actions flex items-center gap-1" @click.stop>
                 <button
                   type="button"
                   class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
@@ -1022,7 +1029,7 @@ const handleHeaderSort = (col) => {
           </div>
         </article>
         <section v-if="expandedKey === vm.key" :id="'more-' + vm.key" class="cf-extra sticky left-0 space-y-2 bg-card p-3 text-xs"
-          :style="{ maxWidth: containerWidth + 'px' }">
+          :style="{ maxWidth: containerWidth ? containerWidth + 'px' : '100%' }">
           <div class="flex flex-wrap items-center gap-2">
             <strong class="break-all">{{ vm.server.name }}</strong>
             <button v-if="!batchMode" type="button" @click="emit('select-node', vm.server)">{{ t('rowDetail') }}</button>

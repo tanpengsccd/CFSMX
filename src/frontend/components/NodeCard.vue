@@ -21,12 +21,12 @@ const m = computed(() => props.server._metrics)
   <article v-on="activation" :data-node="server._key" :data-tone="m.tone"
     class="cf-unit cf-card min-w-0 rounded-xl border border-border text-xs">
     <div class="flex min-w-0 items-center gap-1">
-      <button type="button" data-host class="min-w-0 flex-1 text-left" @click="emit('select-node', server)">
+      <button type="button" data-host class="block w-full min-w-0 flex-1 text-left" @click="emit('select-node', server)">
         <strong class="line-clamp-2 wrap-anywhere text-base leading-5">{{ server.name }}</strong>
         <span class="block truncate">{{ [server.region, server.server_group].filter(Boolean).join(' · ') }}</span>
       </button>
-      <div class="text-right">
-        <span class="cf-status">● {{ t(m.state) }}</span>
+      <div class="max-w-[45%] shrink-0 text-right">
+        <span class="cf-status whitespace-nowrap">● {{ t(m.state) }}</span>
         <span v-if="!m.online && m.report" class="mt-1 block">{{ t('lastSeenMinutes', { n: m.age }) }}</span>
       </div>
     </div>

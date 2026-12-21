@@ -30,7 +30,7 @@ const { root: rootRef, panel, open, narrow } = usePopover()
     <div
       ref="panel"
       v-if="open"
-      :class="sidebar && !narrow ? ['fixed bottom-4 max-h-[calc(100dvh-32px)] overflow-y-auto', expanded ? 'left-[248px]' : 'left-[68px]'] : 'absolute right-0 top-10'"
+      :class="sidebar && !narrow ? ['fixed bottom-4 max-h-[calc(100vh-32px)] supports-[height:100dvh]:max-h-[calc(100dvh-32px)] overflow-y-auto', expanded ? 'left-[248px]' : 'left-[68px]'] : 'absolute right-0 top-10'"
       class="cf-popover z-40 w-80 rounded-xl border border-border bg-popover p-3.5 text-xs text-popover-foreground shadow-xl shadow-black/15 dark:shadow-black/45"
     >
       <div class="mb-2.5 flex items-center justify-between border-b border-border/60 pb-2">

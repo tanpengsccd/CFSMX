@@ -49,11 +49,14 @@ const updatePosition = async () => {
   }
 }
 
-const onEnter = () => {
-  if (props.disabled) return
-  if (hideTimer) {
-    clearTimeout(hideTimer)
-    hideTimer = null
+const onEnter = event => {
+  clearTimeout(showTimer)
+  clearTimeout(hideTimer)
+  // 混合输入设备也会在轻点后合成鼠标和焦点事件。
+  if (props.disabled || event.pointerType === 'touch' || window.matchMedia('(hover: none)').matches ||
+      (event.type === 'focusin' && !event.target.matches(':focus-visible'))) {
+    open.value = false
+    return
   }
   showTimer = setTimeout(() => {
     open.value = true
@@ -62,10 +65,9 @@ const onEnter = () => {
 }
 
 const onLeave = () => {
-  if (showTimer) {
-    clearTimeout(showTimer)
-    showTimer = null
-  }
+  clearTimeout(showTimer)
+  clearTimeout(hideTimer)
+  if (!open.value) return
   hideTimer = setTimeout(() => {
     open.value = false
   }, 60)
@@ -80,9 +82,10 @@ onBeforeUnmount(() => {
 <template>
   <span
     ref="triggerRef"
-    class="inline-flex max-w-full"
-    @mouseenter="onEnter"
-    @mouseleave="onLeave"
+    class="inline-flex min-w-0 max-w-full"
+    @pointerenter="onEnter"
+    @pointerleave="onLeave"
+    @pointercancel="onLeave"
     @focusin="onEnter"
     @focusout="onLeave"
   >

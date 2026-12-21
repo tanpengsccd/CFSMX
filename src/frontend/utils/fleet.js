@@ -1,4 +1,5 @@
 import { normalizeTimestamp } from './time.js'
+import { parseExpireDate } from './server.js'
 
 export const serverKey = ({ source, id }) => `${source || ''}:${id}`
 export const sampleTime = row => normalizeTimestamp(row.sample_timestamp ?? row.report_timestamp ?? row.last_updated, 0)
@@ -29,7 +30,7 @@ export function matchesServer(row, text, filter, online, now, latest) {
   switch (filter) {
     case 'offline': return !online
     case 'online': return !!online
-    case 'expiry': return !!row.expire_date && Date.parse(row.expire_date) <= now + 7 * 86400000
+    case 'expiry': return !!row.expire_date && parseExpireDate(row.expire_date) <= now + 7 * 86400000
     case 'behind': return behind(row.agent_version, latest)
     default: return true
   }

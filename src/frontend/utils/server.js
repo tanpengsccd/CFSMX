@@ -93,13 +93,18 @@ export function formatServerPrice(server, lang = 'zh') {
   return `${currency}${Number(num.toFixed(2))}/${cycleText}`
 }
 
+// Safari 需要 ISO 日期时间分隔符，保留日期、时区和原有本地时间语义。
+export function parseExpireDate(value) {
+  return Date.parse(String(value ?? '').trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d{2}:\d{2})/, '$1T'))
+}
+
 export function computeExpireSummary(expireDateStr, lang = 'zh', now = Date.now()) {
   const raw = String(expireDateStr || '').trim()
   const isZh = String(lang || '').startsWith('zh')
   if (!raw || raw.startsWith('9999') || raw.startsWith('0000')) {
     return { configured: false, label: '', status: 'none', daysLeft: null, date: '' }
   }
-  const ts = Date.parse(raw)
+  const ts = parseExpireDate(raw)
   if (!Number.isFinite(ts)) {
     return { configured: true, label: raw, status: 'normal', daysLeft: null, date: raw }
   }

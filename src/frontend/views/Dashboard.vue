@@ -113,13 +113,13 @@ watch(filterBar, (bar, _, cleanup) => {
   const header = document.querySelector('[data-app-header]')
   const measure = () => {
     headerHeight.value = header?.getBoundingClientRect().height ?? 0
-    filterBarHeight.value = bar.getBoundingClientRect().height
+    filterBarHeight.value = getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().height : 0
   }
   measure()
   const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null
   if (header) observer?.observe(header, { box: 'border-box' })
   observer?.observe(bar, { box: 'border-box' })
-  if (!observer) window.addEventListener('resize', measure)
+  window.addEventListener('resize', measure)
   cleanup(() => {
     observer?.disconnect()
     window.removeEventListener('resize', measure)

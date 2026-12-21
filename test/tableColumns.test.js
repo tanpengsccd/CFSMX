@@ -171,19 +171,34 @@ test('Gen-2 adminMode adds per-node DDNS column + wider actions, and batchMode c
   assert.ok(batchKeys.includes('ddns'))
 })
 
-test('表头和数据区共享网格、双向帧同步并响应横向滚轮', async t => {
+test('窄屏管理员优先收窄操作区，保留可读名称、滚动空间和完整 DDNS 控件', () => {
+  for (const containerWidth of [302, 342, 349, 357, 364, 372, 375, 390, 704]) {
+    const layout = resolveTableLayout({ containerWidth, adminMode: true, columnWidths: { name: 400 } })
+    const name = layout.columns[0]
+    const actions = layout.columns.at(-1)
+    const middle = containerWidth - layout.pinnedWidthPx - layout.rightStickyWidthPx
+    assert.ok(layout.compactActions)
+    assert.equal(actions.effectiveWidthPx, 48)
+    assert.ok(name.effectiveWidthPx >= 148)
+    assert.ok(middle >= 160)
+    assert.ok(layout.columns.find(c => c.key === 'ddns').effectiveWidthPx <= middle)
+    if (containerWidth >= 308) assert.ok(name.isSticky)
+    if (containerWidth >= 356) assert.ok(actions.isStickyRight)
+  }
+  const tablet = resolveTableLayout({ containerWidth: 1024, adminMode: true, coarsePointer: true })
+  assert.equal(tablet.rightStickyWidthPx, 48)
+  assert.equal(tablet.columns[0].effectiveWidthPx, 224)
+})
+
+test('表头和数据区共享网格、原生双向横滑并响应横向滚轮', async () => {
   const { readFileSync } = await import('node:fs')
   const source = readFileSync(new URL('../src/frontend/components/NodeList.vue', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /cf-summary|detailMode|rowDensity/)
   assert.match(source, /data-table-header.*:style="gridStyle".*data-table-scroller.*:style="gridStyle"/s)
   assert.equal(source.match(/@scroll.passive="syncScroll"/g).length, 2)
-  const header = { scrollLeft: 0 }, body = { scrollLeft: 83 }
-  globalThis.requestAnimationFrame = fn => fn()
-  globalThis.cancelAnimationFrame = () => {}
-  t.after(() => {
-    delete globalThis.requestAnimationFrame
-    delete globalThis.cancelAnimationFrame
-  })
+  assert.match(source, /class="overflow-x-auto" data-table-header/)
+  const header = { scrollLeft: 0, scrollWidth: 960, clientWidth: 360 }
+  const body = { ...header, scrollLeft: 83 }
   const sync = createTableScrollSync({ value: header }, { value: body })
   sync.syncScroll({ currentTarget: body })
   assert.equal(header.scrollLeft, 83)
@@ -194,6 +209,31 @@ test('表头和数据区共享网格、双向帧同步并响应横向滚轮', as
   const dashboard = readFileSync(new URL('../src/frontend/views/Dashboard.vue', import.meta.url), 'utf8')
   assert.match(dashboard, /embedMode.value \? 0 : headerHeight.value \+ filterBarHeight.value/)
   assert.match(dashboard, /new ResizeObserver\(measure\)/)
+})
+
+test('WebKit 回弹双向钳位，旧滚动事件不打断后续惯性', () => {
+  const header = { scrollLeft: 0, scrollWidth: 960, clientWidth: 360 }
+  const body = { ...header, scrollLeft: -30, scrollWidth: 962 }
+  const { syncScroll, scrollHeader } = createTableScrollSync({ value: header }, { value: body })
+  const scroll = currentTarget => syncScroll({ currentTarget })
+  scroll(body)
+  assert.equal(header.scrollLeft, 0)
+  body.scrollLeft = 690
+  scroll(body)
+  assert.equal(header.scrollLeft, 600)
+  body.scrollLeft = 580
+  scroll(header)
+  assert.equal(body.scrollLeft, 580)
+  scroll(body)
+  assert.equal(header.scrollLeft, 580)
+  header.scrollLeft = -12
+  scroll(header)
+  assert.equal(body.scrollLeft, 0)
+  header.scrollLeft = 680
+  scroll(header)
+  assert.equal(body.scrollLeft, 600)
+  scrollHeader({ currentTarget: header, deltaX: -900, preventDefault() {} })
+  assert.deepEqual([header.scrollLeft, body.scrollLeft], [0, 0])
 })
 
 test('四个主指标上下分离，表格延迟格保留可访问名称和丢包徽标', async () => {

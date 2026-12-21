@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { layoutBand, resolveView, isNarrowViewport } from '../src/frontend/utils/viewport.js'
+import { hostActivation, layoutBand, resolveView, isNarrowViewport } from '../src/frontend/utils/viewport.js'
 import { migrateView, viewStorage } from '../src/frontend/composables/useClientPreferences.js'
 import { STORAGE } from '../src/frontend/utils/constants.js'
 import { resolveTableLayout } from '../src/frontend/utils/tableColumns.js'
@@ -44,4 +44,24 @@ test('left and right pins jointly preserve scroll space without rewriting widths
     assert.ok(result.pinnedWidthPx + result.rightStickyWidthPx <= Math.min(containerWidth * .6, containerWidth - 160))
   }
   assert.equal(columnWidths.name, 400)
+})
+
+test('取消触摸不会吞掉下次无 pointerdown 的点击，实际拖动仍只拦截一次', () => {
+  const activation = hostActivation()
+  let prevented = 0
+  let stopped = 0
+  const click = {
+    detail: 1, clientX: 100, clientY: 100, target: { closest: () => true },
+    preventDefault: () => prevented++, stopPropagation: () => stopped++
+  }
+  activation.pointerdown({ clientX: 0, clientY: 0 })
+  activation.pointermove(click)
+  activation.pointercancel()
+  activation.clickCapture(click)
+  assert.deepEqual([prevented, stopped], [0, 0])
+  activation.pointerdown({ clientX: 1, clientY: 1 })
+  activation.clickCapture(click)
+  activation.clickCapture(click)
+  activation.clickCapture({ ...click, detail: 0 })
+  assert.deepEqual([prevented, stopped], [1, 1])
 })

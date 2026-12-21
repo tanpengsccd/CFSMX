@@ -17,10 +17,11 @@ const props = defineProps({
 const emit = defineEmits(['open-ping'])
 const summary = computed(() =>
   computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick))
-const live = computed(() => pingLabel(summary.value.livePing, t('timeout')) + ' · ' + lossLabel(summary.value.liveLoss))
+const livePing = computed(() => pingLabel(summary.value.livePing, t('timeout')))
+const liveLoss = computed(() => lossLabel(summary.value.liveLoss))
 const tablePing = computed(() => pingLabel(summary.value.livePing.state === 'timeout'
   ? summary.value.livePing : summary.value.headline, t('timeout')))
-const reading = computed(() => props.table ? tablePing.value + ' · ' + lossLabel(summary.value.loss) : live.value)
+const reading = computed(() => props.table ? tablePing.value + ' · ' + lossLabel(summary.value.loss) : livePing.value + ' · ' + liveLoss.value)
 const lossTone = computed(() => {
   const loss = summary.value.loss
   if (loss.state !== 'ok') return 'neutral'
@@ -29,19 +30,22 @@ const lossTone = computed(() => {
 </script>
 
 <template>
-  <button type="button" class="cf-probe" :class="table ? 'cf-table-probe' : 'cf-cell'" :data-tone="table ? undefined : summary.tone" :data-carrier-cell="carrierKey"
+  <button type="button" class="cf-probe block w-full min-w-0" :class="table ? 'cf-table-probe' : 'cf-cell'" :data-tone="table ? undefined : summary.tone" :data-carrier-cell="carrierKey"
     :aria-label="carrierLabel + ' · ' + reading" :title="carrierLabel + ' · ' + reading" @click="emit('open-ping', server)">
-    <span v-if="table" class="flex items-center justify-between gap-1">
+    <span v-if="table" class="flex flex-wrap items-center justify-between gap-x-1 whitespace-nowrap">
       <strong>{{ tablePing }}</strong>
       <span class="cf-status" :data-tone="lossTone">{{ lossLabel(summary.loss) }}</span>
     </span>
     <template v-else>
       <span class="block max-w-full truncate font-medium">{{ carrierLabel }}</span>
-      <span class="font-semibold">{{ summary.tone === 'neutral' ? t('noSample') : live }}</span>
+      <span v-if="summary.tone === 'neutral'" class="font-semibold">{{ t('noSample') }}</span>
+      <span v-else class="flex flex-wrap justify-center gap-x-1 font-semibold whitespace-nowrap">
+        <span>{{ livePing }}</span><span>{{ liveLoss }}</span>
+      </span>
     </template>
-    <span v-if="perf.showHomeSparklines && summary.bars.length" class="flex w-full items-end gap-px"
-      :class="table ? 'mt-1.5 h-6' : 'h-1.5'" aria-hidden="true">
-      <span v-for="bar in summary.bars" :key="bar.key" class="flex-1 rounded-sm"
+    <span v-if="perf.showHomeSparklines && summary.bars.length" class="grid w-full auto-cols-fr grid-flow-col items-end gap-px"
+      :class="table ? 'mt-1.5 h-6' : 'mt-1 h-2'" aria-hidden="true">
+      <span v-for="bar in summary.bars" :key="bar.key" class="min-h-[2px] rounded-sm"
         :class="getLatencyBarClass(bar.norm)" :style="{ height: bar.heightPct + '%' }" />
     </span>
     <span v-if="!table && latencyWindow !== 'now'" class="block">

@@ -102,7 +102,7 @@ const handleOpenAdmin = () => {
 
 <template>
   <header data-app-header class="emerald-header-blur sticky top-0 z-40 border-b border-border/60 bg-background/95 md:bg-background/85">
-    <div class="mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-1 px-3 md:gap-3 md:px-4">
+    <div class="cf-header-inner mx-auto flex h-14 max-w-[1360px] items-center justify-between gap-1 px-3 md:gap-3 md:px-4">
       <div class="flex min-w-0 items-center gap-2">
         <!-- Mobile Sidebar Trigger (logged-in Admin Mode only) -->
         <button
@@ -157,7 +157,7 @@ const handleOpenAdmin = () => {
         :aria-label="t('rowMore')" aria-controls="header-actions" @click="menuOpen = !menuOpen">
         <ControlIcon name="more" :size="20" />
       </button>
-      <div v-if="menuOpen" class="fixed inset-x-0 top-full h-screen supports-[height:100dvh]:h-dvh md:hidden" @click="menuOpen = false" />
+      <div v-if="menuOpen" class="absolute inset-x-0 top-full h-screen supports-[height:100dvh]:h-dvh md:hidden" @click="menuOpen = false" />
       <div id="header-actions" class="cf-header-actions shrink-0 items-center gap-1.5 whitespace-nowrap md:flex md:gap-1 lg:gap-1.5"
         :class="menuOpen ? 'flex' : 'hidden'" @keydown.esc="menuOpen = false">
         <!-- Visitor Preview / Exit Preview Toggle (logged-in admins only) -->

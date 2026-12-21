@@ -57,11 +57,16 @@ export function hostActivation() {
       moved = false
     },
     pointermove: check,
-    pointercancel() { moved = true },
+    pointercancel() {
+      start = null
+      moved = false
+    },
     clickCapture(e) {
       if (!e.detail) return
       check(e)
+      start = null
       if (moved) {
+        moved = false
         e.preventDefault()
         e.stopPropagation()
         return

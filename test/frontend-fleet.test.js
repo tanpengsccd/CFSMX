@@ -1,12 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { behind, matchesServer, serverKey } from '../src/frontend/utils/fleet.js'
+import { computeExpireSummary, parseExpireDate } from '../src/frontend/utils/server.js'
 import { readFileSync } from 'node:fs'
 import { usageRows, usageBreakdown } from '../src/frontend/utils/usage.js'
 import { appendLiveLatencyPoint, mergeServerSample } from '../src/frontend/utils/sampleMerge.js'
 import { hasEnabledNotificationChannel } from '../src/frontend/components/admin/dependencies.js'
 
 const read = path => readFileSync(new URL('../src/frontend/' + path, import.meta.url), 'utf8')
+
+test('Safari 严格解析下，到期摘要和七天筛选共用 ISO 时间，保留时区与纯日期', t => {
+  const parse = Date.parse
+  t.mock.method(Date, 'parse', value => value.includes(' ') ? NaN : parse(value))
+  const date = '2026-05-10 12:00:00'
+  const iso = '2026-05-10T12:00:00'
+  const now = parse(iso) - 7 * 86400000
+  assert.equal(parseExpireDate(date), parse(iso))
+  assert.equal(parseExpireDate(date + '+08:00'), parse(iso + '+08:00'))
+  assert.equal(parseExpireDate('2026-05-10'), Date.UTC(2026, 4, 10))
+  assert.deepEqual(computeExpireSummary(date, 'zh', now), computeExpireSummary(iso, 'zh', now))
+  assert.equal(matchesServer({ expire_date: date }, '', 'expiry', true, now), true)
+  assert.equal(matchesServer({ expire_date: date }, '', 'expiry', true, now - 1), false)
+  assert.equal(matchesServer({ expire_date: 'invalid' }, '', 'expiry', true, now), false)
+})
 
 test('same host IDs on two sites remain independent and filters compare versions numerically', () => {
   const rows = ['alpha', 'beta'].map(source => ({ source, id: '1', tags: 'db,edge', agent_version: 'v2.9' }))
