@@ -26,7 +26,7 @@ const addresses = computed(() => [
   [t('apiRootLabel'), urls.value.root],
   ['REST API v1', urls.value.rest],
   ['MCP Streamable HTTP / OAuth 2.1', urls.value.mcp],
-  ['OpenAPI 3.1', baseOrigin.value + '/api/openapi.json']
+  ['OpenAPI 3.1', urls.value.openapi]
 ])
 const nameInput = ref(null)
 const passwordInput = ref(null)

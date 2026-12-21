@@ -37,7 +37,7 @@ test('token prefill requires the exact action and defaults ambiguous input to re
 test('each panel URL copies exactly, including a nonstandard port', async t => {
   const origin = 'https://panel.example.com:8443'
   const urls = buildTokenUrls(origin)
-  assert.deepEqual(urls, { root: origin, rest: origin + '/api/v1/servers', mcp: origin + '/mcp' })
+  assert.deepEqual(urls, { root: origin, rest: origin + '/api/v1/servers', mcp: origin + '/mcp', openapi: origin + '/api/v1/openapi.json' })
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   t.after(() => {
     if (original) Object.defineProperty(globalThis, 'navigator', original)

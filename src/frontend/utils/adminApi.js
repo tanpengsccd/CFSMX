@@ -230,7 +230,8 @@ export const parseTokenPrefill = (query) => {
 export const buildTokenUrls = (origin) => ({
   root: origin,
   rest: `${origin}/api/v1/servers`,
-  mcp: `${origin}/mcp`
+  mcp: `${origin}/mcp`,
+  openapi: `${origin}/api/v1/openapi.json`
 })
 
 export const buildAdminRouteQuery = (currentQuery = {}, { tab = 'servers', section = 'display', apiIndex = 0 } = {}) => {

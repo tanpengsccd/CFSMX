@@ -15,7 +15,7 @@ Your own edge shield · Automatic DDNS and Turnstile setup · 22 MCP tools · uT
 <p><a href="README.md">简体中文</a> · <a href="docs/DEPLOY.md">Deployment</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/AI-MCP.md">AI / MCP</a> · <a href="https://github.com/tanpengsccd/cfsm-utools-plugin">uTools plugin</a></p>
 
 <img width="100%" src="docs/screenshots/hero-split-monitor.png" alt="Resource use, traffic allowances and carrier latency for 10 nodes worldwide">
-<sub>Built-in Emerald Light · Dark on the left, light on the right · Synthetic data · Settings arranged in two columns for comparison</sub>
+<sub>Built-in Emerald Light · Dark on the left, light on the right · Synthetic data</sub>
 </div>
 
 > [!NOTE]
@@ -31,7 +31,7 @@ Your own edge shield · Automatic DDNS and Turnstile setup · 22 MCP tools · uT
 <table>
 <tr>
 <td width="50%" align="center"><img width="100%" src="docs/screenshots/feature-cf-shield-ddns-split.png" alt="Token checks and Cloudflare integrations"><br><sub>CF Shield · Automatic DDNS / Turnstile setup · Masked secrets</sub></td>
-<td width="50%" align="center"><img width="100%" src="docs/screenshots/feature-mcp-utools-split.png" alt="API addresses and token scopes"><br><sub>22 MCP tools · OAuth 2.1 · uTools tokens · <a href="https://panel.example.com/api/v1/openapi.json">Correct OpenAPI URL</a></sub></td>
+<td width="50%" align="center"><img width="100%" src="docs/screenshots/feature-mcp-utools-split.png" alt="API addresses and token scopes"><br><sub>22 MCP tools · OAuth 2.1 · uTools tokens</sub></td>
 </tr>
 </table>
 
@@ -54,7 +54,7 @@ flowchart LR
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFSMX) Set a strong random `API_SECRET` on your Worker.<br>
 **Docker** — Copy [the example](.env.example) to .env beside [Compose](docker-compose.yml), set `API_SECRET` and run `docker compose up -d`.<br>
-[Sign in](https://panel.example.com/admin#/admin) on your domain as `admin` with the secret. Change the password, add a node and copy its install command.
+Sign in at `https://<your-domain>/admin` as `admin` with the secret. Change the password, add a node and copy its install command.
 
 <details>
 <summary>Key environment variables</summary>
@@ -71,9 +71,9 @@ flowchart LR
 <details>
 <summary>Connect AI clients and uTools in three steps</summary>
 
-1. Add [https://panel.example.com/mcp](https://panel.example.com/mcp) on your domain as a remote MCP server in ChatGPT, Claude, Cursor, Codex or Antigravity.
-2. Authorize with OAuth 2.1 where supported or use a read-only Bearer token. Include v1 in the [OpenAPI URL](https://panel.example.com/api/v1/openapi.json).
-3. Enter your admin host in the [uTools plugin](https://github.com/tanpengsccd/cfsm-utools-plugin). [Prefill a token with action=create_token](https://panel.example.com/admin#/admin?tab=api_tokens&action=create_token), review its scope and confirm.
+1. Add `https://<your-domain>/mcp` as a remote MCP server in ChatGPT, Claude, Cursor, Codex or Antigravity.
+2. Authorize with OAuth 2.1 where supported or use a read-only Bearer token. Find the OpenAPI schema at `https://<your-domain>/api/v1/openapi.json`.
+3. Enter your admin host in the [uTools plugin](https://github.com/tanpengsccd/cfsm-utools-plugin). Prefill a token with `action=create_token`, review its scope and confirm.
 
 </details>
 

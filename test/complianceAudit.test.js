@@ -33,7 +33,7 @@ const ALLOWED_ADMIN_ONLY_API_PATHS = new Set([
   '/api/v1/maintenance/upgrade-db',
   '/api/v1/maintenance/clear-history',
   '/api/v1/servers', // Copyable endpoint for API clients in the admin console
-  '/api/openapi.json'
+  '/api/v1/openapi.json'
 ])
 
 function isAdminModulePath(relPath) {

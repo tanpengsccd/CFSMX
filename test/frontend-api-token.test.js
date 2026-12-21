@@ -20,7 +20,7 @@ test('只有显式创建 Token 的深链才填入授权范围', () => {
 test('panel URLs exclude admin path and query, clipboard writes exact values', async t => {
   const root = 'https://panel.example.com'
   const urls = buildTokenUrls(new URL(root + '/admin#/admin?tab=api_tokens').origin)
-  assert.deepEqual(urls, { root, rest: root + '/api/v1/servers', mcp: root + '/mcp' })
+  assert.deepEqual(urls, { root, rest: root + '/api/v1/servers', mcp: root + '/mcp', openapi: root + '/api/v1/openapi.json' })
   const copied = []
   const clipboard = { writeText: async text => copied.push(text) }
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -54,20 +54,22 @@ test('完整权限提示、密码聚焦和签发验密', async t => {
   assert.match(source, /:locked="!newName.trim\(\) \|\| !issuePassword"/)
   const compiled = compileScript(descriptor, { id: 'api-token-test' }).content
   const setup = new Function('deps', `
-    const { computed, ref, nextTick, adminPost } = deps
+    const { computed, ref, nextTick, buildTokenUrls, adminPost } = deps
     const Icon = {}, LockedControlGuard = {}, SegmentedControl = {}
     const onMounted = () => {}, watch = () => {}, t = key => key, showAdminToast = () => {}
-    const buildTokenUrls = () => ({}), getApiBaseByIndex = () => '', copyTextToClipboard = () => {}
+    const getApiBaseByIndex = () => 'https://panel.example.com', copyTextToClipboard = () => {}
     ${compiled.replace(/^import .* from .*$/gm, '').replace('export default', 'return')}
   `)
   const calls = []
-  const component = setup({ computed, ref, nextTick, adminPost: async data => {
+  const component = setup({ computed, ref, nextTick, buildTokenUrls, adminPost: async data => {
     calls.push(data)
     return { data: { success: true } }
   } })
   let emitted = 0
   const props = { prefill: { name: 'uTools CFSMX', scope: 'full' }, apiIndex: 0 }
   const state = component.setup(props, { expose() {}, emit: () => emitted++ })
+  assert.equal(state.addresses.value.find(([label]) => label === 'OpenAPI 3.1')?.[1],
+    'https://panel.example.com/api/v1/openapi.json')
   let focused = 0
   state.nameInput.value = {}
   state.passwordInput.value = { focus() { focused++ }, scrollIntoView() { focused++ } }
