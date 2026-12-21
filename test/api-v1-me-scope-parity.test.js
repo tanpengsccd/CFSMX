@@ -515,7 +515,7 @@ test('PATCH /api/v1/settings validates admin_theme, normalizes cf_dns_*, and pre
   assert.equal(okPatch.json.data.settings.cf_dns_reuse_cf_token, 'true');
   assert.equal(okPatch.json.data.settings.cf_dns_notify, 'false');
   assert.equal(okPatch.json.data.settings.cf_dns_zone_id, '023e105f4ecef8ad9ca31a8372d0c353');
-  assert.equal(okPatch.json.data.settings.cf_dns_token, '***configured***');
+  assert.equal(okPatch.json.data.settings.cf_dns_token, 'demo••••lder');
 
   const revealed = await apiV1(env, `Bearer ${fullToken.token}`, 'GET', '/api/v1/settings?include_secrets=true');
   assert.equal(revealed.status, 200);

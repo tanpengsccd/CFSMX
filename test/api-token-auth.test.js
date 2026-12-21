@@ -199,8 +199,10 @@ test('scope enforcement, Turnstile bypass, expiration, and credential isolation 
     headers: { Authorization: `Bearer ${fullTokenObj.token}` }
   }), env, { waitUntil() {} });
   const maskedSettings = await maskedSettingsRes.json();
-  assert.equal(maskedSettings.data.settings.tg_bot_token, '***configured***');
-  assert.equal(maskedSettings.data.api_secret, '***configured***');
+  assert.equal(maskedSettings.data.settings.tg_bot_token, '1234••••OKEN');
+  assert.equal(maskedSettings.data.api_secret, 'prob••••3456');
+  assert.equal(maskedSettings.data.api_secret_masked, 'prob••••3456');
+  assert.equal(maskedSettings.data.api_secret_configured, true);
   assert.equal(maskedSettings.data.settings.password, undefined);
   assert.equal(maskedSettings.data.settings.jwt_secret, undefined);
 

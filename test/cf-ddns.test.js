@@ -433,7 +433,7 @@ test('End-to-end DDNS lifecycle: auto sync on /update, cooldown, manual sync, RE
     }), env, { waitUntil() {} });
     assert.equal(settingsRes.status, 200);
     const settingsJson = await settingsRes.json();
-    assert.equal(settingsJson.data.settings.cf_dns_token, '***configured***');
+    assert.equal(settingsJson.data.settings.cf_dns_token, 'cf_v••••oken');
     assert.equal(settingsJson.data.settings.cf_dns_enabled, 'true');
 
     // 3. Create a server via REST API v1

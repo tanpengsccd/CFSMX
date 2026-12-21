@@ -1,10 +1,14 @@
-// Cloudflare Turnstile One-Click Widget Setup Service
+// Cloudflare Turnstile One-Click Widget Lifecycle Service
 //
 // Features:
-//   - Reuses an existing Turnstile widget covering the target domain(s) (fetching its secret via
+//   - Reuses an existing Turnstile widget covering all requested domains (fetching its secret via
 //     GET /accounts/{account_id}/challenges/widgets/{sitekey}) to prevent duplicate widgets.
+//   - When an existing widget covers the primary host (or matches bound sitekey) but lacks newly
+//     added visitor_only_hosts, updates it in-place via PUT /accounts/{account_id}/challenges/widgets/{sitekey}
+//     while preserving existing domains (up to Cloudflare's 10-domain cap; if exceeded, creates a new widget).
 //   - Automatically creates a new widget via POST /accounts/{account_id}/challenges/widgets when
-//     no matching widget exists, returning both sitekey and secret.
+//     no matching widget exists.
+//   - Provides read-only widget inspection (GET) and idempotent deletion (DELETE, 404 treated as success).
 //   - Surfaces a structured `turnstile_permission_denied` code when the Cloudflare API Token
 //     lacks Account -> Turnstile Sites: Edit permission so the UI can guide one-click token creation.
 
@@ -129,6 +133,31 @@ export function findMatchingTurnstileWidget(widgets = [], requestedDomains = [])
   return parentFallback;
 }
 
+function findUpdatableTurnstileWidget(widgets = [], requestedDomains = [], existingSitekey = '') {
+  if (!Array.isArray(widgets) || widgets.length === 0 || requestedDomains.length === 0) {
+    return null;
+  }
+  const cleanSitekey = String(existingSitekey || '').trim();
+  if (cleanSitekey) {
+    const byKey = widgets.find(w => w?.sitekey === cleanSitekey && Array.isArray(w.domains));
+    if (byKey) return byKey;
+  }
+  // Prefer a widget that already covers the primary host (requestedDomains[0])
+  return findMatchingTurnstileWidget(widgets, [requestedDomains[0]]);
+}
+
+function mergeWidgetDomains(existingDomains = [], requestedDomains = []) {
+  const merged = [];
+  const seen = new Set();
+  for (const raw of [...(Array.isArray(existingDomains) ? existingDomains : []), ...(Array.isArray(requestedDomains) ? requestedDomains : [])]) {
+    const clean = String(raw || '').trim().toLowerCase().replace(/\.+$/, '');
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    merged.push(clean);
+  }
+  return merged;
+}
+
 function isTurnstilePermissionError(status, cfErrors = [], message = '') {
   if (status === 401 || status === 403) return true;
   const codes = new Set((Array.isArray(cfErrors) ? cfErrors : []).map(e => Number(e?.code)));
@@ -156,7 +185,7 @@ async function cfTurnstileRequest(path, token, { method = 'GET', body = null, fe
     json = null;
   }
 
-  if (!res.ok || !json || json.success === false) {
+  if (!res.ok || (json && json.success === false)) {
     const cfErrors = Array.isArray(json?.errors) ? json.errors : [];
     const cfMsg = cfErrors.map(e => e.message || e.code).filter(Boolean).join('; ');
     const err = new Error(cfMsg || `Cloudflare Turnstile API HTTP ${res.status}`);
@@ -165,21 +194,35 @@ async function cfTurnstileRequest(path, token, { method = 'GET', body = null, fe
     throw err;
   }
 
-  return json;
+  return json || { success: true, result: null };
 }
 
-export async function autoSetupCloudflareTurnstile({
-  accountId = '',
-  token = '',
-  domains = [],
-  fallbackHost = '',
-  name = '',
-  mode = 'managed',
-  fetchImpl = fetch
-} = {}) {
+function mapTurnstileError(err, cleanToken, defaultError = 'turnstileAutoSetupFailed', defaultCode = 'turnstile_auto_setup_failed') {
+  if (isTurnstilePermissionError(err?.status, err?.cfErrors, err?.message)) {
+    const isAccountToken = cleanToken.startsWith('cfat_');
+    return {
+      ok: false,
+      status: 403,
+      error: 'turnstilePermissionDenied',
+      code: 'turnstile_permission_denied',
+      ...(isAccountToken ? { unsupportedByAccountToken: true } : {}),
+      message: isAccountToken
+        ? '检测到账号级 Token（cfat_），Cloudflare 官方暂不支持账号级 Token 管理 Turnstile，请改用用户级 Token（My Profile → API Tokens）'
+        : (err?.message || 'Cloudflare API Token lacks Account Turnstile Sites: Edit permission')
+    };
+  }
+  return {
+    ok: false,
+    status: err?.status >= 400 && err?.status < 600 ? err.status : 502,
+    error: defaultError,
+    code: defaultCode,
+    message: err?.message || String(err)
+  };
+}
+
+function validateTurnstileCredentials(accountId, token) {
   const cleanAccountId = String(accountId || '').trim();
   const cleanToken = String(token || '').trim();
-
   if (!cleanAccountId) {
     return {
       ok: false,
@@ -207,6 +250,22 @@ export async function autoSetupCloudflareTurnstile({
       message: 'Cloudflare API Token is required'
     };
   }
+  return { ok: true, cleanAccountId, cleanToken };
+}
+
+export async function autoSetupCloudflareTurnstile({
+  accountId = '',
+  token = '',
+  domains = [],
+  fallbackHost = '',
+  existingSitekey = '',
+  name = '',
+  mode = 'managed',
+  fetchImpl = fetch
+} = {}) {
+  const creds = validateTurnstileCredentials(accountId, token);
+  if (!creds.ok) return creds;
+  const { cleanAccountId, cleanToken } = creds;
 
   const parsedDomains = normalizeTurnstileDomains(domains, fallbackHost);
   if (!parsedDomains.valid) {
@@ -253,7 +312,52 @@ export async function autoSetupCloudflareTurnstile({
       }
     }
 
-    // 2. Create a new Turnstile widget for the requested domain(s)
+    // 2. If an existing widget matches the bound sitekey or primary host but lacks new visitor hosts,
+    //    merge and PUT update (preserving original domains, capped at Cloudflare's 10-domain limit).
+    const updatable = findUpdatableTurnstileWidget(existingWidgets, parsedDomains.domains, existingSitekey);
+    if (updatable?.sitekey) {
+      const mergedDomains = mergeWidgetDomains(updatable.domains, parsedDomains.domains);
+      if (mergedDomains.length <= MAX_TURNSTILE_DOMAINS) {
+        const updateBody = {
+          name: String(updatable.name || widgetName),
+          mode: normalizeTurnstileMode(updatable.mode, normalizedMode),
+          domains: mergedDomains
+        };
+        for (const optKey of ['bot_fight_mode', 'clearance_level', 'ephemeral_id', 'offlabel']) {
+          if (updatable[optKey] !== undefined) updateBody[optKey] = updatable[optKey];
+        }
+        const updateRes = await cfTurnstileRequest(
+          `${basePath}/${encodeURIComponent(updatable.sitekey)}`,
+          cleanToken,
+          { method: 'PUT', body: updateBody, fetchImpl }
+        );
+        let updated = updateRes.result || {};
+        if (!updated.secret) {
+          const detailRes = await cfTurnstileRequest(
+            `${basePath}/${encodeURIComponent(updatable.sitekey)}`,
+            cleanToken,
+            { fetchImpl }
+          );
+          updated = { ...updated, ...(detailRes.result || {}) };
+        }
+        if (updated.sitekey && updated.secret) {
+          return {
+            ok: true,
+            action: 'updated',
+            sitekey: String(updated.sitekey),
+            secret: String(updated.secret),
+            widget: {
+              name: String(updated.name || updateBody.name),
+              domains: Array.isArray(updated.domains) ? updated.domains : mergedDomains,
+              mode: String(updated.mode || updateBody.mode),
+              region: String(updated.region || updatable.region || 'world')
+            }
+          };
+        }
+      }
+    }
+
+    // 3. Create a new Turnstile widget for the requested domain(s)
     const createRes = await cfTurnstileRequest(basePath, cleanToken, {
       method: 'POST',
       body: {
@@ -288,25 +392,68 @@ export async function autoSetupCloudflareTurnstile({
       }
     };
   } catch (err) {
-    if (isTurnstilePermissionError(err?.status, err?.cfErrors, err?.message)) {
-      const isAccountToken = cleanToken.startsWith('cfat_');
-      return {
-        ok: false,
-        status: 403,
-        error: 'turnstilePermissionDenied',
-        code: 'turnstile_permission_denied',
-        ...(isAccountToken ? { unsupportedByAccountToken: true } : {}),
-        message: isAccountToken
-          ? '检测到账号级 Token（cfat_），Cloudflare 官方暂不支持账号级 Token 管理 Turnstile，请改用用户级 Token（My Profile → API Tokens）'
-          : (err?.message || 'Cloudflare API Token lacks Account Turnstile Sites: Edit permission')
-      };
-    }
+    return mapTurnstileError(err, cleanToken);
+  }
+}
+
+/**
+ * 只读检查远端 Turnstile Widget 详情（绝不返回 secret）。
+ */
+export async function inspectCloudflareTurnstileWidget({
+  accountId = '',
+  token = '',
+  sitekey = '',
+  fetchImpl = fetch
+} = {}) {
+  const creds = validateTurnstileCredentials(accountId, token);
+  if (!creds.ok) return creds;
+  const cleanSitekey = String(sitekey || '').trim();
+  if (!cleanSitekey) {
+    return { ok: false, status: 400, error: 'missingTurnstileSitekey', code: 'missing_turnstile_sitekey', message: 'Turnstile sitekey is required' };
+  }
+  const path = `/accounts/${encodeURIComponent(creds.cleanAccountId)}/challenges/widgets/${encodeURIComponent(cleanSitekey)}`;
+  try {
+    const res = await cfTurnstileRequest(path, creds.cleanToken, { method: 'GET', fetchImpl });
+    const w = res.result || {};
     return {
-      ok: false,
-      status: err?.status >= 400 && err?.status < 600 ? err.status : 502,
-      error: 'turnstileAutoSetupFailed',
-      code: 'turnstile_auto_setup_failed',
-      message: err?.message || String(err)
+      ok: true,
+      exists: true,
+      sitekey: String(w.sitekey || cleanSitekey),
+      name: String(w.name || ''),
+      domains: Array.isArray(w.domains) ? w.domains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean) : [],
+      mode: String(w.mode || 'managed')
     };
+  } catch (err) {
+    if (err?.status === 404) {
+      return { ok: true, exists: false, sitekey: cleanSitekey, name: '', domains: [], mode: '' };
+    }
+    return mapTurnstileError(err, creds.cleanToken, 'turnstileInspectFailed', 'turnstile_inspect_failed');
+  }
+}
+
+/**
+ * 删除远端 Turnstile Widget（HTTP 404 视为已不存在，幂等返回成功）。
+ */
+export async function deleteCloudflareTurnstileWidget({
+  accountId = '',
+  token = '',
+  sitekey = '',
+  fetchImpl = fetch
+} = {}) {
+  const creds = validateTurnstileCredentials(accountId, token);
+  if (!creds.ok) return creds;
+  const cleanSitekey = String(sitekey || '').trim();
+  if (!cleanSitekey) {
+    return { ok: true, deleted: false, notFound: true };
+  }
+  const path = `/accounts/${encodeURIComponent(creds.cleanAccountId)}/challenges/widgets/${encodeURIComponent(cleanSitekey)}`;
+  try {
+    await cfTurnstileRequest(path, creds.cleanToken, { method: 'DELETE', fetchImpl });
+    return { ok: true, deleted: true, notFound: false };
+  } catch (err) {
+    if (err?.status === 404) {
+      return { ok: true, deleted: true, notFound: true };
+    }
+    return mapTurnstileError(err, creds.cleanToken, 'turnstileDeleteFailed', 'turnstile_delete_failed');
   }
 }

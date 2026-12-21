@@ -3,7 +3,21 @@ import { SECURITY_ACTIONS, handleSecurityAction } from './security.js';
 import { normalizeSecuritySettings } from '../shared/securitySettings.js';
 import { readBoundedJson } from '../utils/requestBody.js';
 import { reserveLogin } from '../utils/loginLimit.js';
-import { REPORT_DEFAULTS, normalizeReportSettings } from '../shared/agentReport.js';
+import { REPORT_DEFAULTS, buildReportUrl, normalizeReportSettings } from '../shared/agentReport.js';
+import {
+  ADMIN_SECRET_FIELDS,
+  computeSecretFingerprint,
+  isSecretMaskSentinel,
+  maskSecretPreview
+} from '../shared/secretMask.js';
+import { parseVisitorOnlyHosts, validateVisitorHostPolicy } from '../shared/visitorHost.js';
+import {
+  buildAutoDiscoveryInstallCommand,
+  buildCustomInstallCommand,
+  buildUninstallCommand
+} from '../shared/installCommand.js';
+import { hasInvalidInstanceChars } from '../shared/instanceCommand.js';
+import { authenticateHarnessRequest } from '../middleware/apiToken.js';
 import { REPORT_FIELDS } from '../utils/settings.js';
 import { applyServerPatches, deleteServers, saveChangedOrder, ServiceError } from '../services/serverMutations.js';
 import { summarizeDurableObjectsUsage, DURABLE_OBJECTS_WEBSOCKET_MESSAGE_BILLING_RATIO } from '../utils/cfUsageClassifier.js';
@@ -20,7 +34,7 @@ import { verifyTurnstileToken, hashPassword } from '../utils/common.js';
 import { AppError, createSuccessResponse, createBadRequestResponse, createUnauthorizedResponse, createNotFoundResponse, createErrorResponse } from '../utils/errors.js';
 import { addServerColumns } from '../database/updateDatabase.js';
 import { clearResourceAlertState, executeTestNotification, hasNotificationTarget, isSmtpNotificationTarget, resolveNotificationChannels } from '../services/notification.js';
-import { prepareNotificationChannelsForSave } from '../shared/notificationChannels.js';
+import { maskNotificationChannels, prepareNotificationChannelsForSave } from '../shared/notificationChannels.js';
 import { HISTORY_PARTITION_PICK_SQL, insertServerWithPartition } from '../database/indexOptimization.js';
 import { agentProtocolState, normalizeConnectionMode, normalizePingMode, normalizeWssReportInterval, validatePingNode, validateNetworkInterfaces } from '../utils/agentConfig.js';
 import { scheduleAgentReportModeChanged } from '../utils/agentConfigNotify.js';
@@ -36,7 +50,11 @@ import {
   syncDdnsTargets,
   testCloudflareDdnsConnection
 } from '../services/ddnsService.js';
-import { autoSetupCloudflareTurnstile } from '../services/turnstileService.js';
+import {
+  autoSetupCloudflareTurnstile,
+  deleteCloudflareTurnstileWidget,
+  inspectCloudflareTurnstileWidget
+} from '../services/turnstileService.js';
 import {
   createEmptyAssetMeta,
   createEmptyDdnsConfig,
@@ -45,6 +63,7 @@ import {
   invalidateDdnsCache,
   isAssetMetaEmpty,
   loadCachedDdnsMap,
+  recordAuditLog,
   upsertAssetMeta,
   upsertServerDdnsConfig
 } from '../services/harnessStorage.js';
@@ -526,11 +545,51 @@ const PUBLIC_ADMIN_ACTION_HANDLERS = {
   clear_theme_preview_auth: handleClearThemePreviewAuthAction
 };
 
+function parseStoredJsonObject(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+export async function resolveValidCfTokenCheckCache(fullSettings = {}) {
+  const token = String(fullSettings?.cloudflare_token ?? '').trim();
+  if (!token || isSecretMaskSentinel(token)) return null;
+  const parsed = parseStoredJsonObject(fullSettings?.cf_token_check_cache);
+  if (!parsed || typeof parsed.tokenFingerprint !== 'string' || !parsed.tokenFingerprint) return null;
+  const currentFingerprint = await computeSecretFingerprint(token);
+  if (!currentFingerprint || parsed.tokenFingerprint !== currentFingerprint) return null;
+  const savedAccountId = String(fullSettings?.cloudflare_account_id ?? '').trim();
+  if (String(parsed.accountId ?? '').trim() !== savedAccountId) return null;
+  return {
+    ...parsed,
+    stale: false
+  };
+}
+
 export function sanitizeAdminSettings(fullSettings = {}) {
-  const { jwt_secret, password, ...safeSettings } = fullSettings || {};
+  const { jwt_secret, password, ...rest } = fullSettings || {};
+  const safeSettings = { ...rest };
+  const secretConfigured = {};
+  for (const field of ADMIN_SECRET_FIELDS) {
+    const raw = String(fullSettings?.[field] ?? '').trim();
+    const configured = raw.length > 0 && !isSecretMaskSentinel(raw);
+    secretConfigured[field] = configured;
+    safeSettings[field] = configured ? maskSecretPreview(raw) : '';
+  }
+  const managedWidget = parseStoredJsonObject(fullSettings?.turnstile_managed_widget);
   return {
     ...safeSettings,
-    notification_channels: resolveNotificationChannels(fullSettings),
+    notification_channels: maskNotificationChannels(resolveNotificationChannels(fullSettings)),
+    turnstile_managed_widget: managedWidget,
+    secret_configured: secretConfigured,
     password_configured: Boolean(String(password || '').trim())
   };
 }
@@ -538,12 +597,16 @@ export function sanitizeAdminSettings(fullSettings = {}) {
 async function handleGetSettingsAction({ env, sys, loadFullSettings }) {
   const fullSettings = loadFullSettings ? await loadFullSettings() : sys;
   const mergedSettings = { ...REPORT_DEFAULTS, ...fullSettings };
+  const sanitized = sanitizeAdminSettings(mergedSettings);
+  sanitized.cf_token_check_cache = await resolveValidCfTokenCheckCache(mergedSettings);
+  const rawApiSecret = String(env.API_SECRET || '').trim();
   return createSuccessResponse({
     success: true,
-    settings: sanitizeAdminSettings(mergedSettings),
+    settings: sanitized,
     ...getLegacyEmeraldThemeStatus(mergedSettings),
-    api_secret: env.API_SECRET
-  });
+    api_secret_masked: maskSecretPreview(rawApiSecret),
+    api_secret_configured: rawApiSecret.length > 0
+  }, { 'Cache-Control': 'private, no-store' });
 }
 
 async function handleStartThemePreviewAction({ request, data }) {
@@ -724,7 +787,8 @@ async function handleListAction({ env, sys, data }) {
 async function handleD1UsageAction({ data, sys }) {
   const hasCloudflareToken = Object.prototype.hasOwnProperty.call(data, 'cloudflare_token');
   const hasCloudflareAccountId = Object.prototype.hasOwnProperty.call(data, 'cloudflare_account_id');
-  const cloudflareToken = hasCloudflareToken ? data.cloudflare_token : (sys?.cloudflare_token || '');
+  const rawToken = hasCloudflareToken ? data.cloudflare_token : (sys?.cloudflare_token || '');
+  const cloudflareToken = isSecretMaskSentinel(rawToken) ? (sys?.cloudflare_token || '') : rawToken;
   const cloudflareAccountId = hasCloudflareAccountId ? data.cloudflare_account_id : (sys?.cloudflare_account_id || '');
 
   try {
@@ -838,13 +902,18 @@ async function handleDdnsTestAction({ sys, data }) {
     effectiveSettings.cf_dns_reuse_cf_token = normalizeBooleanSetting(data.cf_dns_reuse_cf_token, 'true');
   }
   if (hasExplicitDedicated) {
-    effectiveSettings.cf_dns_token = String(data.cf_dns_token ?? '').trim();
+    const rawDedicated = String(data.cf_dns_token ?? '').trim();
+    effectiveSettings.cf_dns_token = isSecretMaskSentinel(rawDedicated) ? String(sys?.cf_dns_token ?? '').trim() : rawDedicated;
   }
   if (hasExplicitCfToken) {
-    effectiveSettings.cloudflare_token = String(data.cloudflare_token ?? '').trim();
+    const rawMain = String(data.cloudflare_token ?? '').trim();
+    effectiveSettings.cloudflare_token = isSecretMaskSentinel(rawMain) ? String(sys?.cloudflare_token ?? '').trim() : rawMain;
   }
 
   let tokenOverride = String(data?.token ?? '').trim();
+  if (isSecretMaskSentinel(tokenOverride)) {
+    tokenOverride = '';
+  }
   // Backward compatibility: callers passing only cloudflare_token (without cf_dns_reuse_cf_token/cf_dns_token)
   // intend to test that token directly.
   if (!tokenOverride && hasExplicitCfToken && !hasExplicitReuse && !hasExplicitDedicated) {
@@ -864,7 +933,7 @@ async function handleDdnsTestAction({ sys, data }) {
   });
 }
 
-async function handleTurnstileAutoSetupAction({ request, sys, data }) {
+async function handleTurnstileAutoSetupAction({ request, env, sys, data }) {
   let fallbackHost = '';
   try {
     fallbackHost = new URL(request.url).hostname;
@@ -872,18 +941,38 @@ async function handleTurnstileAutoSetupAction({ request, sys, data }) {
     fallbackHost = '';
   }
 
-  const accountId = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_account_id')
-    ? data.cloudflare_account_id
+  const accountId = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_account_id') && String(data.cloudflare_account_id ?? '').trim()
+    ? String(data.cloudflare_account_id).trim()
     : (sys?.cloudflare_account_id || '');
-  const token = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_token')
+  const rawToken = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_token')
     ? data.cloudflare_token
     : (sys?.cloudflare_token || '');
+  const token = isSecretMaskSentinel(rawToken) ? (sys?.cloudflare_token || '') : String(rawToken || '').trim();
+
+  let domainsInput = data?.domains ?? data?.domain ?? '';
+  if (data?.includeVisitorHosts === true) {
+    const explicitList = Array.isArray(domainsInput)
+      ? domainsInput
+      : String(domainsInput || '').split(/[\s,;]+/).filter(Boolean);
+    const visitorHosts = parseVisitorOnlyHosts(sys?.visitor_only_hosts);
+    const combined = [];
+    const seen = new Set();
+    for (const host of [...(explicitList.length ? explicitList : (fallbackHost ? [fallbackHost] : [])), ...visitorHosts]) {
+      const clean = String(host || '').trim().toLowerCase();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        combined.push(clean);
+      }
+    }
+    domainsInput = combined;
+  }
 
   const result = await autoSetupCloudflareTurnstile({
     accountId,
     token,
-    domains: data?.domains ?? data?.domain ?? '',
+    domains: domainsInput,
     fallbackHost,
+    existingSitekey: sys?.turnstile_site_key || '',
     name: data?.name ?? '',
     mode: data?.mode ?? 'managed'
   });
@@ -896,6 +985,7 @@ async function handleTurnstileAutoSetupAction({ request, sys, data }) {
       success: false,
       error: result.error || 'turnstileAutoSetupFailed',
       code: result.code || result.error || 'turnstile_auto_setup_failed',
+      ...(result.unsupportedByAccountToken ? { unsupportedByAccountToken: true } : {}),
       upstream_status: result.status || 400,
       message: result.message || result.error || 'Turnstile auto setup failed'
     }), {
@@ -904,13 +994,356 @@ async function handleTurnstileAutoSetupAction({ request, sys, data }) {
     });
   }
 
+  const requestedScope = data?.scope === 'global'
+    ? 'global'
+    : (data?.scope === 'login' ? 'login' : (sys?.turnstile_enabled === 'true' ? 'global' : 'login'));
+  const wantPersist = data?.persist === true;
+  let managedWidget = null;
+
+  if (wantPersist && env?.DB) {
+    const prevManaged = parseStoredJsonObject(sys?.turnstile_managed_widget);
+    managedWidget = {
+      sitekey: result.sitekey,
+      name: result.widget?.name || '',
+      managedByCfsmx: result.action === 'created' || Boolean(prevManaged?.sitekey === result.sitekey && prevManaged?.managedByCfsmx),
+      action: result.action,
+      domains: Array.isArray(result.widget?.domains) ? result.widget.domains : [],
+      updatedAt: new Date().toISOString()
+    };
+    const updates = {
+      turnstile_site_key: result.sitekey,
+      turnstile_secret_key: result.secret,
+      turnstile_enabled: requestedScope === 'global' ? 'true' : 'false',
+      turnstile_login_enabled: 'true',
+      turnstile_managed_widget: JSON.stringify(managedWidget)
+    };
+    await saveSiteOptions(env.DB, updates);
+    if (sys && typeof sys === 'object') {
+      Object.assign(sys, updates);
+    }
+  }
+
   return createSuccessResponse({
     success: true,
+    persisted: wantPersist,
     action: result.action,
     sitekey: result.sitekey,
-    secret: result.secret,
-    widget: result.widget
+    secretMasked: maskSecretPreview(result.secret),
+    domains: Array.isArray(result.widget?.domains) ? result.widget.domains : [],
+    widgetName: result.widget?.name || '',
+    scope: requestedScope,
+    widget: result.widget,
+    ...(managedWidget ? { managedWidget } : {})
+  }, { 'Cache-Control': 'private, no-store' });
+}
+
+async function handleTurnstileInspectWidgetAction({ request, env, sys, data }) {
+  let freshSys = sys || {};
+  if (env?.DB) {
+    try {
+      freshSys = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
+    } catch {
+      freshSys = sys || {};
+    }
+  }
+  const sitekey = String(freshSys?.turnstile_site_key || '').trim();
+  const localMeta = parseStoredJsonObject(freshSys?.turnstile_managed_widget);
+  if (!sitekey) {
+    return createSuccessResponse({
+      success: true,
+      configured: false,
+      sitekey: '',
+      widgetName: '',
+      managedByCfsmx: false,
+      domains: [],
+      otherDomains: [],
+      remoteChecked: false,
+      remoteExists: false
+    });
+  }
+
+  let currentHost = '';
+  try {
+    currentHost = new URL(request.url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch (_) {
+    currentHost = '';
+  }
+  const knownSiteHosts = new Set([currentHost, ...parseVisitorOnlyHosts(freshSys?.visitor_only_hosts)].filter(Boolean));
+
+  const accountId = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_account_id') && String(data.cloudflare_account_id ?? '').trim()
+    ? String(data.cloudflare_account_id).trim()
+    : String(freshSys?.cloudflare_account_id || '').trim();
+  const rawToken = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_token')
+    ? data.cloudflare_token
+    : (freshSys?.cloudflare_token || '');
+  const token = isSecretMaskSentinel(rawToken) ? String(freshSys?.cloudflare_token || '').trim() : String(rawToken || '').trim();
+
+  let domains = Array.isArray(localMeta?.domains) ? localMeta.domains : [];
+  let widgetName = String(localMeta?.name || '');
+  let remoteChecked = false;
+  let remoteExists = null;
+  let remoteError = '';
+
+  if (accountId && token) {
+    const inspected = await inspectCloudflareTurnstileWidget({ accountId, token, sitekey });
+    if (inspected.ok) {
+      remoteChecked = true;
+      remoteExists = Boolean(inspected.exists);
+      if (inspected.exists) {
+        domains = inspected.domains;
+        widgetName = inspected.name || widgetName;
+      }
+    } else {
+      remoteError = inspected.message || inspected.error || '无法查询远端 Turnstile Widget';
+    }
+  }
+
+  const normalizedDomains = domains.map(d => String(d || '').trim().toLowerCase()).filter(Boolean);
+  const otherDomains = normalizedDomains.filter(d => !knownSiteHosts.has(d));
+
+  return createSuccessResponse({
+    success: true,
+    configured: true,
+    sitekey,
+    widgetName,
+    managedByCfsmx: Boolean(localMeta?.sitekey === sitekey && localMeta?.managedByCfsmx),
+    domains: normalizedDomains,
+    otherDomains,
+    remoteChecked,
+    remoteExists,
+    ...(remoteError ? { remoteError } : {})
+  }, { 'Cache-Control': 'private, no-store' });
+}
+
+async function handleTurnstileDisableAndDeleteAction({ env, sys, data, principal }) {
+  let freshSys = sys || {};
+  if (env?.DB) {
+    try {
+      freshSys = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
+    } catch {
+      freshSys = sys || {};
+    }
+  }
+  const sitekey = String(freshSys?.turnstile_site_key || '').trim();
+  const forceLocalOnly = data?.forceLocalOnly === true;
+  const accountId = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_account_id') && String(data.cloudflare_account_id ?? '').trim()
+    ? String(data.cloudflare_account_id).trim()
+    : String(freshSys?.cloudflare_account_id || '').trim();
+  const rawToken = data && Object.prototype.hasOwnProperty.call(data, 'cloudflare_token')
+    ? data.cloudflare_token
+    : (freshSys?.cloudflare_token || '');
+  const token = isSecretMaskSentinel(rawToken) ? String(freshSys?.cloudflare_token || '').trim() : String(rawToken || '').trim();
+
+  let remoteDeleted = false;
+  let remoteNotFound = false;
+
+  if (sitekey && !forceLocalOnly) {
+    const delRes = await deleteCloudflareTurnstileWidget({ accountId, token, sitekey });
+    if (!delRes.ok) {
+      return createSuccessResponse({
+        success: false,
+        remoteDeleteFailed: true,
+        canForceLocalOnly: true,
+        code: delRes.code || 'turnstile_remote_delete_failed',
+        error: delRes.message || delRes.error || '远端 Turnstile Widget 删除失败',
+        message: delRes.message || delRes.error || '远端 Turnstile Widget 删除失败'
+      }, { 'Cache-Control': 'private, no-store' });
+    }
+    remoteDeleted = Boolean(delRes.deleted);
+    remoteNotFound = Boolean(delRes.notFound);
+  }
+
+  const clearUpdates = {
+    turnstile_site_key: '',
+    turnstile_secret_key: '',
+    turnstile_managed_widget: '',
+    turnstile_enabled: 'false',
+    turnstile_login_enabled: 'false'
+  };
+  if (env?.DB) {
+    await saveSiteOptions(env.DB, clearUpdates);
+    if (sys && typeof sys === 'object') {
+      Object.assign(sys, clearUpdates);
+    }
+    await recordAuditLog(env.DB, {
+      actorType: principal?.kind || 'admin_session',
+      actorId: principal?.id || 'admin',
+      actorName: principal?.name || 'admin',
+      ip: principal?.ip || '',
+      action: 'turnstile_disable_and_delete',
+      targetType: 'security',
+      targetId: 'global',
+      summary: [
+        'disabled',
+        sitekey ? (forceLocalOnly ? 'force_local_only' : (remoteNotFound ? 'remote_404' : 'remote_deleted')) : 'no_sitekey'
+      ].join(' ')
+    });
+  }
+
+  return createSuccessResponse({
+    success: true,
+    disabled: true,
+    remoteDeleted,
+    remoteNotFound,
+    forcedLocalOnly: Boolean(forceLocalOnly && sitekey)
+  }, { 'Cache-Control': 'private, no-store' });
+}
+
+const INSTALL_CMD_TRANS_FALLBACK = Object.freeze({
+  nonRootInstallRunStep: 'Install and start user service as cfsm',
+  dedicatedUserSystemdRequired: 'Dedicated user mode requires systemd, loginctl, useradd, and runuser',
+  nonRootInstallSudoRequired: 'Root or sudo privileges are required',
+  dedicatedUserUninstallUnsupported: 'runuser is required to uninstall dedicated cfsm user service',
+  nonRootUninstallUserMissing: 'Dedicated user cfsm does not exist'
+});
+
+async function handleGetAgentInstallCommandAction({ request, env, sys, data }) {
+  const rawMode = String(data?.mode || (data?.serverId || data?.server_id ? 'server' : 'auto')).trim().toLowerCase();
+  const mode = (rawMode === 'auto_discovery' || rawMode === 'auto')
+    ? 'auto'
+    : ((rawMode === 'install' || rawMode === 'server') ? 'server' : '');
+  if (!mode) {
+    return createBadRequestResponse('invalidCommandMode');
+  }
+
+  const os = String(data?.os || data?.targetOs || data?.target_os || 'linux').trim().toLowerCase();
+  if (!['linux', 'windows', 'docker', 'mac'].includes(os)) {
+    return createBadRequestResponse('invalidTargetOs');
+  }
+
+  const installMode = String(data?.installMode || data?.install_mode || 'current-user').trim();
+  if (!['current-user', 'cfsm-user'].includes(installMode)) {
+    return createBadRequestResponse('invalidInstallMode');
+  }
+
+  const instanceName = String(data?.instanceName ?? data?.instance ?? '').trim();
+  if (os !== 'docker' && instanceName && hasInvalidInstanceChars(instanceName)) {
+    return createBadRequestResponse('invalidInstanceName');
+  }
+
+  let panelOrigin = String(data?.panelOrigin || data?.host || '').trim().replace(/\/+$/, '');
+  if (panelOrigin) {
+    try {
+      const parsed = new URL(panelOrigin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return createBadRequestResponse('invalidPanelOrigin');
+      }
+      panelOrigin = `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    } catch (_) {
+      return createBadRequestResponse('invalidPanelOrigin');
+    }
+  } else {
+    panelOrigin = new URL(request.url).origin;
+  }
+
+  const freshSys = env?.DB ? await loadSiteSettings(env.DB) : (sys || {});
+  const reportUrl = buildReportUrl(panelOrigin, freshSys);
+  const ua = freshSys?.ua && freshSys.ua !== 'cfsm' ? freshSys.ua : '';
+  const useProxy = data?.useProxy !== false;
+  const ghProxy = (os === 'docker' || !useProxy)
+    ? ''
+    : String(data?.proxyUrl ?? data?.ghProxy ?? data?.gh_proxy ?? '').trim();
+  const pingSource = os === 'docker'
+    ? ''
+    : String(data?.probeSource ?? data?.pingSource ?? data?.ping_source ?? '').trim();
+  const version = String(data?.version ?? '').trim();
+  const uninstall = data?.uninstall === true;
+  const uninstallAll = data?.uninstallAll === true || data?.all === true;
+  const reveal = data?.reveal === true;
+
+  if (uninstall) {
+    const command = buildUninstallCommand({
+      host: panelOrigin,
+      targetOs: os === 'docker' ? 'linux' : os,
+      version: 'go',
+      ghProxy,
+      installMode,
+      instance: os === 'docker' ? '' : instanceName,
+      all: uninstallAll,
+      trans: INSTALL_CMD_TRANS_FALLBACK
+    });
+    return createSuccessResponse({
+      success: true,
+      mode,
+      os,
+      uninstall: true,
+      masked: false,
+      reportUrl,
+      command
+    }, { 'Cache-Control': 'private, no-store' });
+  }
+
+  const rawSecret = String(env?.API_SECRET || '').trim();
+  if (reveal && !rawSecret) {
+    return createBadRequestResponse('missingApiSecret');
+  }
+  const secretForCommand = reveal
+    ? rawSecret
+    : (maskSecretPreview(rawSecret) || '<API_SECRET>');
+
+  if (mode === 'auto') {
+    const command = buildAutoDiscoveryInstallCommand({
+      host: panelOrigin,
+      reportUrl,
+      targetOs: os === 'docker' ? 'linux' : os,
+      installMode,
+      ghProxy,
+      name: String(data?.name || '').trim(),
+      instance: os === 'docker' ? '' : instanceName,
+      version,
+      autoUpdate: Boolean(data?.autoUpdate ?? data?.auto_update),
+      secret: secretForCommand,
+      ua,
+      trans: INSTALL_CMD_TRANS_FALLBACK
+    });
+    return createSuccessResponse({
+      success: true,
+      mode: 'auto',
+      os,
+      masked: !reveal,
+      reportUrl,
+      command
+    }, { 'Cache-Control': 'private, no-store' });
+  }
+
+  const serverId = String(data?.serverId ?? data?.server_id ?? '').trim();
+  if (!isValidUUID(serverId)) {
+    return createBadRequestResponse('invalidServerId');
+  }
+  const server = await getServerDetail(env.DB, serverId, true);
+  if (!server) {
+    return createNotFoundResponse('serverNotFound');
+  }
+
+  const autoUpdate = data?.autoUpdate !== undefined || data?.auto_update !== undefined
+    ? Boolean(data?.autoUpdate ?? data?.auto_update)
+    : (server.auto_update === '1' || server.auto_update === 1);
+
+  const command = buildCustomInstallCommand({
+    host: panelOrigin,
+    reportUrl,
+    targetOs: os,
+    installMode,
+    ghProxy,
+    version,
+    instance: os === 'docker' ? '' : instanceName,
+    pingSource,
+    autoUpdate,
+    serverId,
+    secret: secretForCommand,
+    ua,
+    trans: INSTALL_CMD_TRANS_FALLBACK
   });
+
+  return createSuccessResponse({
+    success: true,
+    mode: 'server',
+    serverId,
+    os,
+    masked: !reveal,
+    reportUrl,
+    command
+  }, { 'Cache-Control': 'private, no-store' });
 }
 
 async function handleSaveAdminThemeAction({ env, data }) {
@@ -927,6 +1360,11 @@ async function handleSaveAdminThemeAction({ env, data }) {
   });
 }
 
+const FULL_SCOPE_TURNSTILE_ACTIONS = new Set([
+  'turnstile_inspect_widget',
+  'turnstile_disable_and_delete'
+]);
+
 const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   passkey_list: handlePasskeyAction,
   passkey_register_options: handlePasskeyAction,
@@ -941,6 +1379,7 @@ const AUTHENTICATED_ADMIN_ACTION_HANDLERS = {
   ddns_sync: handleDdnsSyncAction,
   ddns_test: handleDdnsTestAction,
   turnstile_auto_setup: handleTurnstileAutoSetupAction,
+  get_agent_install_command: handleGetAgentInstallCommandAction,
   get_settings: handleGetSettingsAction,
   start_theme_preview: handleStartThemePreviewAction,
   save_theme_options: handleSaveThemeOptionsAction,
@@ -1044,6 +1483,17 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
     if (SECURITY_ACTIONS.has(data.action)) return handleSecurityAction(request, env, sys, data, ctx);
 
+    if (FULL_SCOPE_TURNSTILE_ACTIONS.has(data.action)) {
+      const principal = await authenticateHarnessRequest(request, env, sys, ctx);
+      if (!principal.authenticated || !principal.canMutate) {
+        return Response.json({ error: 'full_scope_required' }, { status: principal.authenticated ? 403 : 401 });
+      }
+      if (data.action === 'turnstile_inspect_widget') {
+        return handleTurnstileInspectWidgetAction({ request, env, sys, data, principal });
+      }
+      return handleTurnstileDisableAndDeleteAction({ request, env, sys, data, principal });
+    }
+
     const publicActionHandler = PUBLIC_ADMIN_ACTION_HANDLERS[data.action];
     if (publicActionHandler) {
       return publicActionHandler({ request, env, sys, data, loadFullSettings, ctx });
@@ -1059,14 +1509,59 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
     }
 
     if (data.action === 'save_settings') {
-      const settings = data.settings || {};
+      const settings = { ...(data.settings || {}) };
+      // 所有敏感字段命中掩码哨兵时自动跳过覆写，保留 D1 原值；显式传 "" 才清空。
+      for (const secretField of ADMIN_SECRET_FIELDS) {
+        if (settings[secretField] !== undefined && isSecretMaskSentinel(settings[secretField])) {
+          delete settings[secretField];
+        }
+      }
+
+      const currentHost = new URL(request.url).hostname;
       let report;
       try {
-        report = normalizeReportSettings(settings, new URL(request.url).hostname);
+        report = normalizeReportSettings(settings, currentHost);
         Object.assign(settings, normalizeSecuritySettings(settings));
       } catch (e) {
         return createBadRequestResponse(e.message);
       }
+
+      // 游客专用域防自锁死、三域互斥与公开访问前置校验（返回结构化 HTTP 422）
+      const effectiveVisitorHostsRaw = settings.visitor_only_hosts !== undefined
+        ? settings.visitor_only_hosts
+        : (sys?.visitor_only_hosts || '');
+      const effectiveReportHost = report.agent_report_host !== undefined
+        ? report.agent_report_host
+        : (sys?.agent_report_host || '');
+      const effectiveWafPanelHosts = settings.cf_waf_panel_hosts !== undefined
+        ? settings.cf_waf_panel_hosts
+        : (sys?.cf_waf_panel_hosts || '');
+      const effectiveIsPublic = settings.is_public !== undefined
+        ? normalizeBooleanSetting(settings.is_public, 'true')
+        : normalizeBooleanSetting(sys?.is_public, 'true');
+
+      const visitorValidation = validateVisitorHostPolicy({
+        visitorHostsRaw: effectiveVisitorHostsRaw,
+        currentHost,
+        agentReportHost: effectiveReportHost,
+        wafPanelHostsRaw: effectiveWafPanelHosts,
+        isPublic: effectiveIsPublic
+      });
+      if (!visitorValidation.ok) {
+        return new Response(JSON.stringify({
+          success: false,
+          code: visitorValidation.code,
+          error: visitorValidation.code,
+          message: visitorValidation.message
+        }), {
+          status: 422,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      if (settings.visitor_only_hosts !== undefined) {
+        settings.visitor_only_hosts = visitorValidation.value;
+      }
+
       if (!String(sys?.password || '').trim() && !String(settings.password || '')) {
         return createBadRequestResponse('passwordRequired');
       }
@@ -1078,12 +1573,14 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         return createBadRequestResponse('invalidThemeUrl');
       }
 
-      // 如果 turnstile_enabled 或 turnstile_login_enabled 开启，验证 turnstile_site_key 和 turnstile_secret_key 都不为空
+      // 如果 turnstile_enabled 或 turnstile_login_enabled 开启，验证 turnstile_site_key 和 turnstile_secret_key（支持回退 D1 原值）
       if (settings.turnstile_enabled === 'true' || settings.turnstile_enabled === true || settings.turnstile_login_enabled === 'true' || settings.turnstile_login_enabled === true) {
-        if (!settings.turnstile_site_key || settings.turnstile_site_key.trim().length === 0) {
+        const effSiteKey = settings.turnstile_site_key !== undefined ? settings.turnstile_site_key : sys?.turnstile_site_key;
+        const effSecretKey = settings.turnstile_secret_key !== undefined ? settings.turnstile_secret_key : sys?.turnstile_secret_key;
+        if (!effSiteKey || String(effSiteKey).trim().length === 0) {
           return createBadRequestResponse('turnstileSiteKeyRequired');
         }
-        if (!settings.turnstile_secret_key || settings.turnstile_secret_key.trim().length === 0) {
+        if (!effSecretKey || String(effSecretKey).trim().length === 0) {
           return createBadRequestResponse('turnstileSecretKeyRequired');
         }
       }
@@ -1273,6 +1770,14 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         }
       }
       Object.assign(siteOptions, report);
+      // 主动修改或清空 cloudflare_token / cloudflare_account_id 时，立即作废旧权限体检缓存防陈旧误放行
+      const cfTokenMutated = siteOptions.cloudflare_token !== undefined &&
+        String(siteOptions.cloudflare_token).trim() !== String(sys?.cloudflare_token ?? '').trim();
+      const cfAccountMutated = siteOptions.cloudflare_account_id !== undefined &&
+        String(siteOptions.cloudflare_account_id).trim() !== String(sys?.cloudflare_account_id ?? '').trim();
+      if (cfTokenMutated || cfAccountMutated) {
+        siteOptions.cf_token_check_cache = '';
+      }
       const savedSite = await saveSiteOptions(env.DB, siteOptions);
       await syncShieldSettings(env, savedSite, siteOptions, sys);
       // 保存设置后非致命补列：确保 servers 表的告警相关列存在，避免启用月流量阈值后

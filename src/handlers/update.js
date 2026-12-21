@@ -389,12 +389,21 @@ async function forwardWebSocketUpgrade(request, env, internalPath, logPrefix, ad
   }
 
   const url = new URL(request.url);
+  if (viewer?.visitorOnly) {
+    url.searchParams.delete('token');
+  }
   const qs = url.search || '';
   try {
     const id = env.METRICS_BROADCASTER.idFromName('global');
     const stub = env.METRICS_BROADCASTER.get(id);
     const realOrigin = new URL(request.url).origin;
     const headers = new Headers(request.headers);
+    if (viewer?.visitorOnly) {
+      headers.delete('Cookie');
+      headers.delete('Authorization');
+      headers.delete('X-App-Password');
+      headers.delete('X-API-Key');
+    }
     headers.set('X-Real-Origin', realOrigin);
     headers.set('X-CFSMX-Timeout', String(timeoutMinutes));
     headers.set('X-CFSMX-Client-IP', request.headers.get('CF-Connecting-IP') || 'unknown');
@@ -430,9 +439,9 @@ async function forwardWebSocketUpgrade(request, env, internalPath, logPrefix, ad
 export async function handleWebSocketUpgrade(request, env, access = {}) {
   if (!access.shield && !isWebSocketUpgradeRequest(request)) return new Response(null, { status: 426 });
   const settings = await loadSiteSettings(env.DB);
-  // 私有站点的实时订阅：登录态或第三方 App 口令任一通过即可。
-  const admin = access.admin ?? await checkWebSocketAuth(request, env, settings);
-  const appAccess = access.authenticated || hasAppPasswordAccess(request, settings);
+  // 私有站点的实时订阅：登录态或第三方 App 口令任一通过即可；游客专用域强制剥离所有认证态。
+  const admin = access.visitorOnly ? false : (access.admin ?? await checkWebSocketAuth(request, env, settings));
+  const appAccess = access.visitorOnly ? false : (access.authenticated || hasAppPasswordAccess(request, settings));
   if (settings.turnstile_enabled === 'true' && !admin && !appAccess && !await isTurnstileVerified(request, env, settings)) {
     return new Response(null, { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
   }
@@ -446,7 +455,7 @@ export async function handleWebSocketUpgrade(request, env, access = {}) {
 
   if (access.shield) return pausedResponse(access.shield);
   const response = await forwardWebSocketUpgrade(request, env, '/ws', '[ws]', admin, settings.frontend_ws_timeout_minutes,
-    { authenticated: admin || appAccess, cfg: shieldConfig(settings) });
+    { authenticated: admin || appAccess, visitorOnly: Boolean(access.visitorOnly), cfg: shieldConfig(settings) });
   const local = isolateShield(env);
   const state = response.headers?.get('X-CFSMX-Shield-State');
   if (state) local.observe(JSON.parse(state));

@@ -1,6 +1,8 @@
 import { syncShieldSettings } from '../services/surgeShield.js';
 import { normalizeSecuritySettings } from '../shared/securitySettings.js';
 import { normalizeReportSettings, buildReportUrl } from '../shared/agentReport.js';
+import { ADMIN_SECRET_FIELDS, isSecretMaskSentinel, maskSecretPreview } from '../shared/secretMask.js';
+import { validateVisitorHostPolicy } from '../shared/visitorHost.js';
 // Shared Asset & Operations Service Layer for /api/v1/* and /mcp
 //
 // Centralizes validation, partial-merge (PATCH) semantics, D1 batching,
@@ -86,7 +88,7 @@ import { maskNotificationChannels, prepareNotificationChannelsForSave } from '..
 import { hashPassword } from '../utils/common.js';
 import { HISTORY_ALL_QUERY_COLUMNS } from '../utils/historyFields.js';
 import { handleTheme } from '../handlers/theme.js';
-import { getD1DailyUsage, normalizeThemeUrl, validateThemeUrlAvailable } from '../handlers/admin.js';
+import { getD1DailyUsage, normalizeThemeUrl, resolveValidCfTokenCheckCache, validateThemeUrlAvailable } from '../handlers/admin.js';
 import {
   buildAutoDiscoveryInstallCommand,
   buildCustomInstallCommand,
@@ -1637,9 +1639,25 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
   const { password, jwt_secret, ...rest } = full || {};
 
   const resolvedChannels = resolveNotificationChannels(full);
+  const secretConfigured = {};
+  for (const key of SECRET_SETTING_FIELDS) {
+    const raw = String(full?.[key] ?? '').trim();
+    secretConfigured[key] = raw.length > 0 && !isSecretMaskSentinel(raw);
+  }
+  let managedWidget = null;
+  if (typeof full?.turnstile_managed_widget === 'string' && full.turnstile_managed_widget.trim()) {
+    try {
+      const parsed = JSON.parse(full.turnstile_managed_widget);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) managedWidget = parsed;
+    } catch (_) {}
+  }
+
   const settings = {
     ...rest,
     notification_channels: wantSecrets ? resolvedChannels : maskNotificationChannels(resolvedChannels),
+    turnstile_managed_widget: managedWidget,
+    cf_token_check_cache: await resolveValidCfTokenCheckCache(full),
+    secret_configured: secretConfigured,
     password_configured: Boolean(String(password || '').trim())
   };
 
@@ -1650,15 +1668,19 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
     }
     for (const key of SECRET_SETTING_FIELDS) {
       if (settings[key] && String(settings[key]).trim().length > 0) {
-        settings[key] = '***configured***';
+        settings[key] = maskSecretPreview(String(settings[key]));
       }
     }
   }
 
+  const rawApiSecret = String(env.API_SECRET || '').trim();
+  const maskedApiSecret = maskSecretPreview(rawApiSecret);
   return {
     settings,
     ...getLegacyEmeraldThemeStatus(full),
-    api_secret: wantSecrets ? env.API_SECRET : '***configured***',
+    api_secret: wantSecrets ? env.API_SECRET : maskedApiSecret,
+    api_secret_masked: maskedApiSecret,
+    api_secret_configured: rawApiSecret.length > 0,
     secrets_masked: !wantSecrets
   };
 }
@@ -1669,13 +1691,22 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     throw new ServiceError('invalid_payload', 'Settings patch must be a JSON object', 400);
   }
 
-  const patch = patchInput.settings && typeof patchInput.settings === 'object' && !Array.isArray(patchInput.settings)
+  const rawPatch = patchInput.settings && typeof patchInput.settings === 'object' && !Array.isArray(patchInput.settings)
     ? patchInput.settings
     : patchInput;
+  const patch = { ...rawPatch };
+  let skippedSentinelCount = 0;
+  for (const secretField of ADMIN_SECRET_FIELDS) {
+    if (patch[secretField] !== undefined && isSecretMaskSentinel(patch[secretField])) {
+      delete patch[secretField];
+      skippedSentinelCount += 1;
+    }
+  }
 
+  const currentHost = request ? new URL(request.url).hostname : '';
   let report;
   try {
-    report = normalizeReportSettings(patch, request ? new URL(request.url).hostname : '');
+    report = normalizeReportSettings(patch, currentHost);
   } catch (e) {
     throw new ServiceError('invalid_report_settings', e.message, 400);
   }
@@ -1702,6 +1733,33 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
 
   await initDatabase(env.DB);
   const sys = await loadSettings(env.DB);
+
+  const effectiveVisitorHostsRaw = patch.visitor_only_hosts !== undefined
+    ? patch.visitor_only_hosts
+    : (sys.visitor_only_hosts || '');
+  const effectiveReportHost = report.agent_report_host !== undefined
+    ? report.agent_report_host
+    : (sys.agent_report_host || '');
+  const effectiveWafPanelHosts = security.cf_waf_panel_hosts !== undefined
+    ? security.cf_waf_panel_hosts
+    : (sys.cf_waf_panel_hosts || '');
+  const effectiveIsPublic = patch.is_public !== undefined
+    ? normalizeBooleanSetting(patch.is_public, 'true')
+    : normalizeBooleanSetting(sys.is_public, 'true');
+
+  const visitorValidation = validateVisitorHostPolicy({
+    visitorHostsRaw: effectiveVisitorHostsRaw,
+    currentHost,
+    agentReportHost: effectiveReportHost,
+    wafPanelHostsRaw: effectiveWafPanelHosts,
+    isPublic: effectiveIsPublic
+  });
+  if (!visitorValidation.ok) {
+    throw new ServiceError(visitorValidation.code, visitorValidation.message, 422);
+  }
+  if (patch.visitor_only_hosts !== undefined) {
+    patch.visitor_only_hosts = visitorValidation.value;
+  }
 
   let normalizedThemeUrl;
   if (patch.theme_url !== undefined) {
@@ -1916,8 +1974,22 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
 
   Object.assign(siteUpdates, report, security);
 
+  const cfTokenMutated = siteUpdates.cloudflare_token !== undefined &&
+    String(siteUpdates.cloudflare_token).trim() !== String(sys?.cloudflare_token ?? '').trim();
+  const cfAccountMutated = siteUpdates.cloudflare_account_id !== undefined &&
+    String(siteUpdates.cloudflare_account_id).trim() !== String(sys?.cloudflare_account_id ?? '').trim();
+  if (cfTokenMutated || cfAccountMutated) {
+    siteUpdates.cf_token_check_cache = '';
+  }
+
   const updatedKeys = [...Object.keys(appearanceUpdates), ...Object.keys(siteUpdates)];
   if (updatedKeys.length === 0) {
+    if (skippedSentinelCount > 0) {
+      return {
+        updated_fields: [],
+        ...(await getSettingsForHarness(env, principal, { includeSecrets: false }))
+      };
+    }
     throw new ServiceError('empty_patch', 'No recognized settings fields provided', 400);
   }
 
@@ -1994,7 +2066,8 @@ export async function getCloudflareUsageForHarness(env, principal, overrides = {
   assertReadPermission(principal);
   await initDatabase(env.DB);
   const sys = await loadSiteSettings(env.DB);
-  const token = String(overrides.cloudflare_token ?? sys?.cloudflare_token ?? '').trim();
+  const rawToken = overrides.cloudflare_token ?? sys?.cloudflare_token ?? '';
+  const token = String(isSecretMaskSentinel(rawToken) ? (sys?.cloudflare_token ?? '') : rawToken).trim();
   const accountId = String(overrides.cloudflare_account_id ?? sys?.cloudflare_account_id ?? '').trim();
 
   try {
@@ -2387,13 +2460,16 @@ export async function testDdnsForHarness(env, principal, overrides = {}) {
     effectiveSettings.cf_dns_reuse_cf_token = normalizeBooleanSetting(data.cf_dns_reuse_cf_token, 'true');
   }
   if (hasExplicitDedicated) {
-    effectiveSettings.cf_dns_token = String(data.cf_dns_token ?? '').trim();
+    const rawDed = String(data.cf_dns_token ?? '').trim();
+    effectiveSettings.cf_dns_token = isSecretMaskSentinel(rawDed) ? String(siteSettings?.cf_dns_token ?? '').trim() : rawDed;
   }
   if (hasExplicitCfToken) {
-    effectiveSettings.cloudflare_token = String(data.cloudflare_token ?? '').trim();
+    const rawMain = String(data.cloudflare_token ?? '').trim();
+    effectiveSettings.cloudflare_token = isSecretMaskSentinel(rawMain) ? String(siteSettings?.cloudflare_token ?? '').trim() : rawMain;
   }
 
   let tokenOverride = String(data.token ?? '').trim();
+  if (isSecretMaskSentinel(tokenOverride)) tokenOverride = '';
   if (!tokenOverride && hasExplicitCfToken && !hasExplicitReuse && !hasExplicitDedicated) {
     tokenOverride = effectiveSettings.cloudflare_token;
   }

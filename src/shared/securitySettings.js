@@ -1,3 +1,5 @@
+import { isSecretMaskSentinel } from './secretMask.js';
+
 export const SECURITY_DEFAULTS = Object.freeze({
   cf_waf_token: '',
   cf_waf_reuse_cf_token: 'true',
@@ -51,7 +53,7 @@ export function normalizeSecuritySettings(input) {
       let value = raw.trim();
       if (key === 'cf_waf_panel_hosts' && value) value = [...new Set(value.split(',').map(hostname))].join(',');
       if (key === 'cf_waf_zone_id' && !/^[a-zA-Z0-9_-]{0,64}$/.test(value)) invalid();
-      if (key === 'cf_waf_token' && (!/^[!-~]{0,256}$/.test(value) || value === '***configured***')) invalid();
+      if (key === 'cf_waf_token' && !isSecretMaskSentinel(value) && !/^[!-~]{0,256}$/.test(value)) invalid();
       if (key === 'surge_shield_mode' && !['auto', 'always_static', 'off'].includes(value)) invalid();
       result[key] = value;
     }

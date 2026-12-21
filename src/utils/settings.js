@@ -1,6 +1,8 @@
 import { normalizeSecuritySettings, SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
 import { REPORT_DEFAULTS, normalizeReportSettings } from '../shared/agentReport.js';
 import { normalizeStoredNotificationChannelsValue } from '../shared/notificationChannels.js';
+import { ADMIN_SECRET_FIELDS, isSecretMaskSentinel } from '../shared/secretMask.js';
+import { normalizeVisitorOnlyHosts } from '../shared/visitorHost.js';
 export {
   LEGACY_BUILTIN_EMERALD_OWNER,
   LEGACY_BUILTIN_EMERALD_REPO,
@@ -28,7 +30,7 @@ export const ADMIN_THEME_FOLLOW = 'follow';
 
 export const REPORT_FIELDS = Object.freeze(Object.keys(REPORT_DEFAULTS));
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', ...REPORT_FIELDS, ...SECURITY_FIELDS];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'turnstile_managed_widget', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_token_check_cache', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', 'visitor_only_hosts', ...REPORT_FIELDS, ...SECURITY_FIELDS];
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -49,11 +51,14 @@ export const SETTINGS_EXCLUDED_FIELDS = [
   'turnstile_login_enabled',
   'turnstile_site_key',
   'turnstile_secret_key',
+  'turnstile_managed_widget',
   'ua',
   'app_password',
   'cloudflare_token',
+  'cf_token_check_cache',
   'cf_dns_token',
   'cf_waf_token',
+  'visitor_only_hosts',
   'notification_channels',
   'resource_alert_rules',
   'csp_static',
@@ -181,9 +186,11 @@ const defaults = {
   turnstile_login_enabled: 'false',
   turnstile_site_key: '',
   turnstile_secret_key: '',
+  turnstile_managed_widget: '',
   jwt_secret: '',
   cloudflare_account_id: '',
   cloudflare_token: '',
+  cf_token_check_cache: '',
   cf_dns_enabled: 'false',
   cf_dns_token: '',
   cf_dns_reuse_cf_token: 'true',
@@ -212,6 +219,7 @@ const defaults = {
   servers_optimized: 'false',
   ua: DEFAULT_USER_AGENT,
   app_password: '',
+  visitor_only_hosts: '',
   ...REPORT_DEFAULTS,
   ...SECURITY_DEFAULTS
 };
@@ -781,7 +789,7 @@ export function isWssReportEnabled(settings = {}, now = Date.now()) {
 // 这些字段是在旧版「逐 key 存 settings」方案废弃之后才加入的，库里不可能存在对应的旧行，
 // 因此缺失时直接回退默认值即可。把它们排除在 hasMissingFields 之外，避免老部署每次
 // 刷新设置缓存都多做一次 SELECT * FROM settings 的兼容查询。
-const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password', 'notification_channels', ...REPORT_FIELDS, ...SECURITY_FIELDS]);
+const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password', 'notification_channels', 'visitor_only_hosts', 'cf_token_check_cache', 'turnstile_managed_widget', ...REPORT_FIELDS, ...SECURITY_FIELDS]);
 
 function normalizeStoredReportFields(target) {
   for (const key of ['agent_report_host', 'agent_report_path']) {
@@ -922,6 +930,10 @@ async function fetchSiteSettingsFromDb(db, { skipJwtPersist = false } = {}) {
     result.cf_dns_notify = normalizeBooleanSetting(result.cf_dns_notify, defaults.cf_dns_notify);
     result.cf_dns_token = String(result.cf_dns_token ?? '').trim();
     result.cf_dns_zone_id = String(result.cf_dns_zone_id ?? '').trim();
+    result.cf_token_check_cache = typeof result.cf_token_check_cache === 'string' ? result.cf_token_check_cache.trim() : '';
+    result.turnstile_managed_widget = typeof result.turnstile_managed_widget === 'string' ? result.turnstile_managed_widget.trim() : '';
+    const storedVisitor = normalizeVisitorOnlyHosts(result.visitor_only_hosts);
+    result.visitor_only_hosts = storedVisitor.ok ? storedVisitor.value : '';
     normalizeStoredReportFields(result);
     normalizeStoredSecurityFields(result);
     return { ok: true, value: result, cacheable: hasPersistedJwt || !skipJwtPersist };
@@ -1125,10 +1137,16 @@ export async function saveSiteOptions(db, updates) {
   
   const definedUpdates = {};
   for (const [key, value] of Object.entries(updates || {})) {
-    if (value !== undefined) definedUpdates[key] = value;
+    if (value === undefined) continue;
+    // 防御纵深：绝不将掩码哨兵落入 D1，遇到敏感字段哨兵一律跳过覆写保留原值
+    if (ADMIN_SECRET_FIELDS.includes(key) && isSecretMaskSentinel(value)) continue;
+    definedUpdates[key] = value;
   }
 
   Object.assign(definedUpdates, normalizeSecuritySettings(definedUpdates));
+  if (definedUpdates.cf_waf_token !== undefined && isSecretMaskSentinel(definedUpdates.cf_waf_token)) {
+    delete definedUpdates.cf_waf_token;
+  }
   const merged = { ...legacySiteOptions, ...existingSiteOptions, ...definedUpdates };
   const siteOptions = {};
   for (const field of SITE_FIELDS) {
@@ -1161,6 +1179,10 @@ export async function saveSiteOptions(db, updates) {
   siteOptions.cf_dns_notify = normalizeBooleanSetting(siteOptions.cf_dns_notify, defaults.cf_dns_notify);
   siteOptions.cf_dns_token = String(siteOptions.cf_dns_token ?? '').trim();
   siteOptions.cf_dns_zone_id = String(siteOptions.cf_dns_zone_id ?? '').trim();
+  siteOptions.cf_token_check_cache = typeof siteOptions.cf_token_check_cache === 'string' ? siteOptions.cf_token_check_cache.trim() : '';
+  siteOptions.turnstile_managed_widget = typeof siteOptions.turnstile_managed_widget === 'string' ? siteOptions.turnstile_managed_widget.trim() : '';
+  const normVisitor = normalizeVisitorOnlyHosts(siteOptions.visitor_only_hosts);
+  siteOptions.visitor_only_hosts = normVisitor.ok ? normVisitor.value : '';
   normalizeStoredReportFields(siteOptions);
   
   await db.prepare(
@@ -1197,7 +1219,7 @@ export function debug(...args) {
 // Routing policy is persisted in D1 settings (site_options) and served from the
 // isolate site-settings cache (120s TTL + singleflight, invalidated on save).
 export async function loadReportSettings(env) {
-  if (!env?.DB) return REPORT_DEFAULTS;
+  if (!env?.DB) return { ...REPORT_DEFAULTS, visitor_only_hosts: '' };
   const settings = await loadSiteSettings(env.DB, { throwOnColdFailure: true, skipJwtPersist: true });
   return {
     agent_report_host: settings.agent_report_host,
@@ -1205,6 +1227,7 @@ export async function loadReportSettings(env) {
     agent_report_host_only: settings.agent_report_host_only,
     agent_report_host_block_web: settings.agent_report_host_block_web,
     agent_allow_legacy_update: settings.agent_allow_legacy_update,
-    agent_ws_require_handshake_auth: settings.agent_ws_require_handshake_auth
+    agent_ws_require_handshake_auth: settings.agent_ws_require_handshake_auth,
+    visitor_only_hosts: settings.visitor_only_hosts || ''
   };
 }

@@ -18,6 +18,7 @@ import {
   normalizeNotificationWebhookMethod,
   debug
 } from '../utils/settings.js';
+import { isSecretMaskSentinel } from '../shared/secretMask.js';
 import {
   NOTIFICATION_CHANNEL_DEFAULT_NAMES,
   NOTIFICATION_SECRET_MASK,
@@ -1426,8 +1427,14 @@ export async function executeTestNotification(savedSettings = {}, input = {}, op
   const hasLegacyOverride = LEGACY_TEST_FIELDS.some(key => Object.prototype.hasOwnProperty.call(data, key));
   if (hasLegacyOverride) {
     const rawToken = data.tg_bot_token !== undefined
-      ? (String(data.tg_bot_token).trim() === NOTIFICATION_SECRET_MASK ? (safeSaved.tg_bot_token || '') : data.tg_bot_token)
+      ? (isSecretMaskSentinel(data.tg_bot_token) ? (safeSaved.tg_bot_token || '') : data.tg_bot_token)
       : (safeSaved.tg_bot_token || '');
+    const rawWebhookUrl = data.notification_webhook_url !== undefined
+      ? (isSecretMaskSentinel(data.notification_webhook_url) ? (safeSaved.notification_webhook_url || '') : data.notification_webhook_url)
+      : (safeSaved.notification_webhook_url || '');
+    const rawWebhookHeaders = data.notification_webhook_headers !== undefined
+      ? (isSecretMaskSentinel(data.notification_webhook_headers) ? (safeSaved.notification_webhook_headers || '') : data.notification_webhook_headers)
+      : (safeSaved.notification_webhook_headers || '');
     const legacySettings = {
       ...renderSettings,
       notification_channels: '',
@@ -1436,18 +1443,14 @@ export async function executeTestNotification(savedSettings = {}, input = {}, op
       notification_webhook_enabled: normalizeBooleanSetting(
         data.notification_webhook_enabled !== undefined ? data.notification_webhook_enabled : safeSaved.notification_webhook_enabled
       ),
-      notification_webhook_url: data.notification_webhook_url !== undefined
-        ? data.notification_webhook_url
-        : (safeSaved.notification_webhook_url || ''),
+      notification_webhook_url: rawWebhookUrl,
       notification_webhook_method: normalizeNotificationWebhookMethod(
         data.notification_webhook_method !== undefined ? data.notification_webhook_method : safeSaved.notification_webhook_method
       ),
       notification_webhook_format: normalizeNotificationWebhookFormat(
         data.notification_webhook_format !== undefined ? data.notification_webhook_format : safeSaved.notification_webhook_format
       ),
-      notification_webhook_headers: normalizeNotificationWebhookHeaders(
-        data.notification_webhook_headers !== undefined ? data.notification_webhook_headers : safeSaved.notification_webhook_headers
-      ),
+      notification_webhook_headers: normalizeNotificationWebhookHeaders(rawWebhookHeaders),
       notification_webhook_body: normalizeNotificationWebhookBody(
         data.notification_webhook_body !== undefined ? data.notification_webhook_body : safeSaved.notification_webhook_body
       )

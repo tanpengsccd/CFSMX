@@ -830,3 +830,234 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
   ]
 }
 ```
+
+
+---
+
+## Item 110 阶段 1 契约：游客专用域隔离 + CF Account ID 自动发现与缓存持久化 + Turnstile 闭环 + 全链路首尾真脱敏
+
+本节为阶段 2 前端（Codex）的权威后端契约，覆盖所有新增/变更的 `POST /admin/api` Action、REST `/api/v1/settings` 行为、HTTP `422` 错误码、D1 字段与首尾掩码规则。示例域名均使用 `panel.example.com`、`ingest.example.com`、`status.example.com`、`public.example.org`。
+
+### 1. 新增 D1 字段（`settings.site_options`）
+
+以下 3 个字段均为环境/凭证绑定字段，已加入 `SETTINGS_EXCLUDED_FIELDS`（不随便携 JSON 导入导出）与 `LEGACY_FALLBACK_EXEMPT_FIELDS`：
+
+| 键 | 默认值 | 存储类型 | `get_settings` 下发形态 | 说明 |
+| --- | --- | --- | --- | --- |
+| `visitor_only_hosts` | `""` | 小写去重逗号分隔 FQDN 字符串（上限 10 个） | 字符串 | 游客专用域列表，空串表示未启用 |
+| `cf_token_check_cache` | `""` | JSON 字符串（严禁含明文 Token，仅存 `tokenFingerprint`） | 校验通过的对象（含 `stale: false`）或 `null` | `get_settings` 实时比对 `tokenFingerprint === sha256_16(cloudflare_token)` 且 `accountId === cloudflare_account_id`，不一致或无 Token 时下发 `null` |
+| `turnstile_managed_widget` | `""` | JSON 字符串 | 对象 `{ sitekey, name, managedByCfsmx, action, domains, updatedAt }` 或 `null` | 由 `turnstile_auto_setup`（`persist: true`）写入，供关闭确认弹窗识别归属与关联域名 |
+
+### 2. 游客专用域（`visitor_only_hosts`）隔离与三域互斥 `HTTP 422`
+
+共享纯逻辑模块：[visitorHost.js](file:///src/shared/visitorHost.js)（导出 `normalizeVisitorOnlyHosts`、`parseVisitorOnlyHosts`、`validateVisitorHostPolicy`、`isVisitorOnlyHost`、`isVisitorAllowedRequest`、`VISITOR_ONLY_HOSTS_MAX`）。
+
+#### 保存校验与 `HTTP 422` 错误码
+
+`POST /admin/api`（`action: "save_settings"`）返回 `HTTP 422` `{"success":false,"code":"...","error":"...","message":"..."}`；REST `PATCH /api/v1/settings` 返回 `HTTP 422` `{"ok":false,"error":{"code":"...","message":"..."}}`。校验始终基于**最终合并态**（无论修改 `visitor_only_hosts`、`agent_report_host`、`cf_waf_panel_hosts` 还是 `is_public` 都会触发）：
+
+| 错误码 `code` | 触发条件 |
+| --- | --- |
+| `invalid_visitor_only_host` | 含非法 FQDN（协议/端口/路径/通配符/IP/`localhost`/空分段）或超过 10 个域名 |
+| `visitor_host_self_lockout` | Tier 0 防自锁：包含当前管理员请求 `Host` |
+| `visitor_host_conflict` | 三域互斥：与 `agent_report_host` 或 `cf_waf_panel_hosts` 任一项重合 |
+| `visitor_host_requires_public` | 最终 `visitor_only_hosts` 非空且 `is_public === "false"` |
+
+#### Worker 路由隔离与零认证穿透
+
+- 复用 `loadReportSettings(env)`（120s Isolate singleflight 缓存，零额外 D1 读；保存 `site_options` 立即失效缓存）。
+- 命中 `isVisitorOnlyHost(url.hostname, policy)` 时：
+  - **严格仅放行**：`GET /`、`GET /static/*`、`GET /assets/*`（不含 `/admin/assets/*`）、`GET /favicon.ico`、`GET /manifest.json`、`GET /api/config`、`GET /theme`、`GET /api/server`、`GET /api/servers`、`GET /api/ws`、`GET /api/history/all`（以及静态资源/首页的 `HEAD` 和白名单路径的 `OPTIONS`）。
+  - **其余全部路径一律返回空 `404`**：`/admin`、`/admin/`、`/admin/*`、`/admin/api`、`/admin/assets/*`、`/api/v1*`、`/mcp*`、`/api/mcp*`、`/.well-known/oauth-*`、`/.well-known/openid-*`、`/oauth/*`、`/__do/health`、`/install-agent.sh`、`/install-agent.ps1`、`/api/theme_options`、`/updateDatabase`、`/clearHistory`、`/update` 与动态 `agent_report_path`。
+  - **强制剥离一切认证态**：无视管理员 Cookie、`Authorization: Bearer ...`、`X-API-Key`、`X-App-Password` 或 WS `?token=`；`GET /api/config` 强制返回 `visitor_only: true` 与 `authorization: false`；隐藏节点绝不返回；`hours > 24` 历史返回 `401`；WS 转发至 DO 前删除 `?token=` 及鉴权头，固定 `X-CFSMX-View: public`、`X-CFSMX-Authenticated: 0`；开启全局 Turnstile 时无法通过管理员会话或 App 口令绕过。
+
+#### 游客域一键建路 `cf_visitor_route_provision`
+
+`POST /admin/api`（需管理员会话或 `full` API 凭据），支持单域或全部已保存 `visitor_only_hosts` 自动反查各自 Cloudflare Zone（支持跨 Zone），幂等创建代理 `AAAA 100::` + Workers Route `<host>/* → cf-server-monitor`，遇 DNS/路由冲突硬拦截不覆盖。
+
+```json
+{
+  "action": "cf_visitor_route_provision",
+  "host": "status.example.com",
+  "script": "cf-server-monitor"
+}
+```
+
+省略 `host`（或传 `hosts: [...]`）时批量处理全部（或指定子集）已保存游客域。响应结构：
+
+```json
+{
+  "success": true,
+  "results": [
+    {
+      "host": "status.example.com",
+      "zoneId": "zone_demo",
+      "zoneName": "example.com",
+      "dnsAction": "created",
+      "routeAction": "created",
+      "ok": true,
+      "error": ""
+    }
+  ],
+  "warnings": [],
+  "written": ["status.example.com"]
+}
+```
+
+#### 收紧 Edge WAF 规则与跨 Zone 分组同步
+
+- 同 Zone 下的 `visitor_only_hosts` 与面板域完全分离，新增独立规则 `cfsmx_visitor_path_allowlist`（仅放行 `/`、`/favicon.ico`、`/manifest.json`、`/api/config`、`/theme`、`/api/server`、`/api/servers`、`/api/ws`、`/api/history/all` 及 `/static/`、`/assets/`、`/cdn-cgi/` 前缀，边缘即拦 `/admin*`、`/api/v1*`、`/mcp*`、`/oauth*`、`/install-agent*`、`/update*`），并纳入 `cfsmx_block_dangerous_and_invalid_ws` 与 `cfsmx_edge_rate_limit`（绝不波及同 Zone 无关域名）。
+- 跨 Zone 的 `visitor_only_hosts` 在 `cf_waf_preview` / `cf_waf_apply` / `cf_waf_remove`（兼容别名 `cf_waf_rollback`）中按 Zone 自动分组处理，结果附于响应 `visitorZones: [{ zoneId, zoneName, hosts, success, error?, preflight, rules, custom, rate, written, warnings }]`，绝不触发主面板 Zone `zone_mismatch` 报错。
+
+### 3. Cloudflare Account ID 自动发现 + `cf_token_check` 持久化校验
+
+- `probeZones` 从 `GET /zones?status=active&per_page=50`（或单 Zone 查询）自动提取 `zone.account.{id,name}` 去重生成 `discoveredAccounts: [{ id, name }]`；若 `/zones` 返回空数组，轻量尝试 `GET /accounts?per_page=20` 兜底（401/403 静默降级）。
+- 未显式传 `cloudflare_account_id` 时：
+  - `discoveredAccounts.length === 1` → 自动采用该 Account ID 跑完 `analytics` + `turnstile`，响应返回 `resolvedAccountId`；
+  - `discoveredAccounts.length > 1` → 若 D1 已保存 ID 在列表中则沿用，否则返回 `accountSelectionRequired: true` 与 `discoveredAccounts` 供前端下拉选择；
+  - `discoveredAccounts.length === 0` → `analytics` / `turnstile` 标 `missing_account_id`。
+- `POST /admin/api` `action: "cf_token_check"` 新增可选 `persist: boolean`（默认 `false` 只读兼容）：
+  - 若 `tokenInvalid === true`（401 或认证彻底无效）：**绝不覆写 D1**，返回 `persisted: false`；
+  - 若 Token 身份有效（即使部分可选权限缺失）且 `persist: true`：
+    - 传入新明文 Token 时落库 `cloudflare_token` 并自动清空历史拆分令牌（`cf_dns_token=""`、`cf_waf_token=""`、`cf_dns_reuse_cf_token="true"`、`cf_waf_reuse_cf_token="true"`）；
+    - 若已解析出 `resolvedAccountId`，落库 `cloudflare_account_id`；
+    - 计算 `tokenFingerprint = sha256_hex_16(effectiveToken)` 并持久化精简 `cf_token_check_cache`（零明文 Token）；
+    - 响应新增：`persisted: true`、`resolvedAccountId`、`discoveredAccounts`、`accountSelectionRequired`、`tokenInvalid: false`、`allPassed`、`cloudflare_token_masked`、`cf_token_check_cache`（含 `stale: false`）。
+- 手动通过 `save_settings` 或 `PATCH /api/v1/settings` 修改/清空 `cloudflare_token` 或 `cloudflare_account_id` 时，后端自动清空 `cf_token_check_cache`。
+
+### 4. Turnstile 顶栏单一主开关后端闭环
+
+#### 4.1 升级 `turnstile_auto_setup`（一键直存 + 游客域合并更新 + 零明文回传）
+
+```json
+{
+  "action": "turnstile_auto_setup",
+  "includeVisitorHosts": true,
+  "scope": "login",
+  "persist": true
+}
+```
+
+- `includeVisitorHosts: true` 时自动合并当前请求管理域与 D1 已保存 `visitor_only_hosts`（去重上限 10 域）。
+- 若命中已有 Widget 但缺少新增游客域，调用 `PUT /accounts/{account_id}/challenges/widgets/{sitekey}` 保留原域名并追加新域名（超 10 域上限则新建专用 Widget），返回 `action: "updated"`（否则 `"reused"` 或 `"created"`）。
+- `persist: true` 时原子落库 `turnstile_site_key`、`turnstile_secret_key`、`turnstile_enabled`（`scope === "global"` 为 `"true"`，否则 `"false"`）、`turnstile_login_enabled: "true"`、`turnstile_managed_widget`。
+- **严禁回传明文 `secret`**，统一返回：
+
+```json
+{
+  "success": true,
+  "persisted": true,
+  "action": "created",
+  "sitekey": "0x4AAAAAAA_demo_site_1",
+  "secretMasked": "0x4A••••et_1",
+  "domains": ["panel.example.com", "status.example.com"],
+  "widgetName": "CFSMX (panel.example.com)",
+  "scope": "login",
+  "widget": {
+    "name": "CFSMX (panel.example.com)",
+    "domains": ["panel.example.com", "status.example.com"],
+    "mode": "managed",
+    "region": "world"
+  },
+  "managedWidget": {
+    "sitekey": "0x4AAAAAAA_demo_site_1",
+    "name": "CFSMX (panel.example.com)",
+    "managedByCfsmx": true,
+    "action": "created",
+    "domains": ["panel.example.com", "status.example.com"],
+    "updatedAt": "2026-12-21T13:00:00.000Z"
+  }
+}
+```
+
+#### 4.2 新增只读检查 `turnstile_inspect_widget`
+
+供关闭二次确认弹窗展示是否波及其他域名（需管理员会话或 `full` API 凭据）：
+
+```json
+{ "action": "turnstile_inspect_widget" }
+```
+
+```json
+{
+  "success": true,
+  "configured": true,
+  "sitekey": "0x4AAAAAAA_demo_site_1",
+  "widgetName": "CFSMX (panel.example.com)",
+  "managedByCfsmx": true,
+  "domains": ["panel.example.com", "status.example.com", "blog.example.com"],
+  "otherDomains": ["blog.example.com"],
+  "remoteChecked": true,
+  "remoteExists": true
+}
+```
+
+#### 4.3 新增关闭并删除远端 Widget `turnstile_disable_and_delete`
+
+需管理员会话或 `full` API 凭据：
+
+```json
+{ "action": "turnstile_disable_and_delete", "forceLocalOnly": false }
+```
+
+- 默认调用 `DELETE /accounts/{account_id}/challenges/widgets/{sitekey}`（远端 `404` 视为幂等成功 `remoteNotFound: true`），随后清空 D1 `turnstile_site_key`、`turnstile_secret_key`、`turnstile_managed_widget` 并置 `turnstile_enabled = "false"`、`turnstile_login_enabled = "false"`。
+- 远端删除失败且未传 `forceLocalOnly: true` 时**保留 D1 不清空**，返回：
+
+```json
+{
+  "success": false,
+  "remoteDeleteFailed": true,
+  "canForceLocalOnly": true,
+  "code": "turnstile_permission_denied",
+  "error": "...",
+  "message": "..."
+}
+```
+
+### 5. 全链路后端首尾真脱敏与按需探针命令接口
+
+共享模块：[secretMask.js](file:///src/shared/secretMask.js)（导出 `SECRET_MASK_ELLIPSIS`、`maskSecretPreview`、`isSecretMaskSentinel`、`computeSecretFingerprint`、`ADMIN_SECRET_FIELDS`）。
+
+#### 5.1 首尾脱敏规则
+
+- 空/非字符串 → `""`
+- `len <= 8` → `"••••••"`
+- `9 <= len <= 15` → `${s.slice(0, 2)}••••${s.slice(-2)}`
+- `len >= 16` → 含 `http://` / `https://` 等短协议前缀时返回 `${scheme}••••${s.slice(-4)}`（如 `https://••••path`），其余返回 `${s.slice(0, 4)}••••${s.slice(-4)}`
+- `isSecretMaskSentinel(val)` 同时识别旧哨兵 `"***configured***"` 与任何包含 `"••••"` 的首尾脱敏值。
+
+#### 5.2 `get_settings` / REST / 写入哨兵防覆写
+
+- `POST /admin/api`（`action: "get_settings"`）彻底禁发完整明文：
+  - `cloudflare_token`、`turnstile_secret_key`、`tg_bot_token`、`cf_dns_token`、`cf_waf_token`、`app_password` 均输出 `maskSecretPreview(v)`，并附 `settings.secret_configured: { <field>: boolean }`；
+  - `settings.notification_channels` 所有敏感子字段均输出 `maskSecretPreview(v)`；
+  - **彻底移除响应顶层明文 `api_secret` 字段**，改为下发 `api_secret_masked: maskSecretPreview(apiSecret)` 与 `api_secret_configured: boolean`（`Cache-Control: private, no-store`）。
+- REST `GET /api/v1/settings` 与 MCP `cfsmx_get_settings` 在 `include_secrets !== true` 时同步输出首尾掩码，并附 `api_secret_masked` / `api_secret_configured` / `secret_configured`。
+- `save_settings`、`PATCH /api/v1/settings`、`saveSiteOptions` 遇到任意敏感字段命中 `isSecretMaskSentinel` 自动跳过覆写保留 D1 原值，仅显式传 `""` 才清空；`cf_token_check`、`d1_usage`、`ddns_test`、`turnstile_auto_setup`、`turnstile_inspect_widget`、`turnstile_disable_and_delete`、`cf_waf_*`、`send_test_notification` 均识别新旧哨兵并回退 D1 原值。
+
+#### 5.3 按需拼装探针安装命令 `get_agent_install_command`
+
+`POST /admin/api`（需管理员会话 `checkAuth`），响应强制 `Cache-Control: private, no-store`：
+
+```json
+{
+  "action": "get_agent_install_command",
+  "mode": "server",
+  "serverId": "11111111-2222-4333-8444-555555555555",
+  "os": "linux",
+  "reveal": false,
+  "useProxy": true,
+  "proxyUrl": "https://ghfast.top",
+  "probeSource": "",
+  "instanceName": "",
+  "installMode": "current-user",
+  "uninstall": false,
+  "uninstallAll": false,
+  "panelOrigin": "https://panel.example.com"
+}
+```
+
+- `mode`: `"auto"`（自动发现）或 `"server"`（单机，需合法 UUID `serverId`）；
+- `os`: `"linux"` | `"windows"` | `"docker"` | `"mac"`；
+- `reveal: false`（默认预览）：密钥槽位替换为 `maskSecretPreview(apiSecret)`（`masked: true`），安全渲染在弹窗中；
+- `reveal: true`（点击「复制完整命令」时按需单次拉取）：后端使用真实 `API_SECRET` 与最新 D1 上报域/路径/UA 拼装完整命令返回 `{ success: true, mode, os, masked: false, reportUrl, command }`，前端写入剪贴板后立即丢弃。

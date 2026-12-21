@@ -264,9 +264,9 @@ async function getRealtimeStateForServers(env, serverIds, sys) {
 }
 
 export async function handleServerAPI(request, env, sys, access = {}) {
-  const isLoggedIn = access.admin ?? await checkAuth(request, env, sys);
-  // App 口令只放宽可见范围（私有站点、隐藏服务器），与登录态等价，不涉及管理操作。
-  const canViewPrivate = access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys);
+  const isLoggedIn = access.visitorOnly ? false : (access.admin ?? await checkAuth(request, env, sys));
+  // App 口令只放宽可见范围（私有站点、隐藏服务器），与登录态等价，不涉及管理操作；游客专用域强制匿名。
+  const canViewPrivate = access.visitorOnly ? false : (access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys));
   
   if (sys.is_public !== 'true' && !canViewPrivate) {
     return simpleAuthResponse();
@@ -296,8 +296,8 @@ export async function handleServerAPI(request, env, sys, access = {}) {
 }
 
 export async function handleServersAPI(request, env, sys, access = {}) {
-  const isLoggedIn = access.admin ?? await checkAuth(request, env, sys);
-  const canViewPrivate = access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys);
+  const isLoggedIn = access.visitorOnly ? false : (access.admin ?? await checkAuth(request, env, sys));
+  const canViewPrivate = access.visitorOnly ? false : (access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys));
   
   if (sys.is_public !== 'true' && !canViewPrivate) {
     return simpleAuthResponse();

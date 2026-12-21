@@ -11,6 +11,7 @@
 //   - Cloudflare Free Plan safe: zero D1 reads on /update hot path (120s cache), 60s per-address cooldown.
 
 import { loadSiteSettings, DEFAULT_NOTIFICATION_TIMEZONE } from '../utils/settings.js';
+import { isSecretMaskSentinel } from '../shared/secretMask.js';
 import { sendNotification } from './notification.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers } from '../utils/cache.js';
@@ -134,15 +135,16 @@ export function buildDdnsComment(trigger = 'auto', timezone = DEFAULT_NOTIFICATI
 
 export function resolveDdnsToken(siteSettings = {}, overrideToken = '') {
   const explicitOverride = String(overrideToken || '').trim();
-  if (explicitOverride) return explicitOverride;
+  if (explicitOverride && !isSecretMaskSentinel(explicitOverride)) return explicitOverride;
   const dedicated = String(siteSettings?.cf_dns_token || '').trim();
-  if (dedicated) return dedicated;
+  if (dedicated && !isSecretMaskSentinel(dedicated)) return dedicated;
   const reuseRaw = siteSettings?.cf_dns_reuse_cf_token;
   const reuseDisabled = reuseRaw === false ||
     reuseRaw === 0 ||
     ['false', '0', 'no', 'off'].includes(String(reuseRaw ?? '').trim().toLowerCase());
   if (!reuseDisabled) {
-    return String(siteSettings?.cloudflare_token || '').trim();
+    const mainToken = String(siteSettings?.cloudflare_token || '').trim();
+    return isSecretMaskSentinel(mainToken) ? '' : mainToken;
   }
   return '';
 }

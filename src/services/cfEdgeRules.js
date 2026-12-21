@@ -1,5 +1,6 @@
 import { hostname, normalizeSecuritySettings, SECURITY_DEFAULTS } from '../shared/securitySettings.js';
 import { normalizeReportSettings } from '../shared/agentReport.js';
+import { parseVisitorOnlyHosts } from '../shared/visitorHost.js';
 
 const quote = JSON.stringify;
 const set = values => '{' + values.map(value => quote(value)).join(' ') + '}';
@@ -7,6 +8,28 @@ const hosts = names => '(http.host in ' + set(names) + ')';
 const path = 'http.request.uri.path';
 const exact = values => path + ' in ' + set(values);
 const prefix = value => 'starts_with(' + path + ', ' + quote(value) + ')';
+
+export const VISITOR_WAF_RULE_REF = 'cfsmx_visitor_path_allowlist';
+
+const VISITOR_EDGE_EXACT_ROUTES = Object.freeze([
+  '/',
+  '/favicon.ico',
+  '/manifest.json',
+  '/api/config',
+  '/theme',
+  '/api/server',
+  '/api/servers',
+  '/api/ws',
+  '/api/history/all'
+]);
+
+const VISITOR_EDGE_PREFIXES = Object.freeze([
+  '/static/',
+  '/assets/',
+  '/cdn-cgi/'
+]);
+
+const inZone = (name, zone) => name === zone || name.endsWith('.' + zone);
 
 // Accept only a positive host predicate AND a single balanced group. Quoted
 // parentheses (e.g. in a UA) cannot terminate the group or introduce a root OR.
@@ -33,31 +56,85 @@ export function assertStrictlyHostScoped(rule, allowedHosts) {
   return true;
 }
 
+function makeScopedRule(ref, scope, body) {
+  const rule = { ref, description: ref, action: 'block', enabled: true, expression: hosts(scope) + ' and (' + body + ')' };
+  assertStrictlyHostScoped(rule, scope);
+  if (rule.expression.length > 4096) throw new Error('规则过长，请减少面板域名数量');
+  return rule;
+}
+
+function dangerousPathPredicates() {
+  return [
+    exact(['/__do/health', '/clearHistory', '/updateDatabase']),
+    '(' + path + ' eq "/api/ws" and not any(lower(http.request.headers["upgrade"][*])[*] eq "websocket"))',
+    ...['..', '.env', '.git', '.php', '.map'].map(part => 'lower(' + path + ') contains ' + quote(part))
+  ];
+}
+
+function visitorAllowlistBody() {
+  return 'not (' + [exact(VISITOR_EDGE_EXACT_ROUTES), ...VISITOR_EDGE_PREFIXES.map(prefix)].join(' or ') + ')';
+}
+
 export function edgeHosts(settings, panel) {
   const panels = settings.cf_waf_panel_hosts
     ? [...new Set(settings.cf_waf_panel_hosts.split(',').map(hostname))] : [hostname(panel)];
   const ingest = settings.agent_report_host && hostname(settings.agent_report_host);
   const currentPanel = String(panel || '').trim().toLowerCase().replace(/\.$/, '');
   if (ingest && (panels.includes(ingest) || ingest === currentPanel)) throw new Error('上报域不能与面板域相同');
-  return { panels, ingest, allowed: ingest ? [...panels, ingest] : panels };
+  const visitors = parseVisitorOnlyHosts(settings.visitor_only_hosts);
+  if (visitors.some(v => panels.includes(v) || v === currentPanel || (ingest && v === ingest))) {
+    throw new Error('游客专用域不能与面板域或上报域重合');
+  }
+  return { panels, ingest, visitors, allowed: ingest ? [...panels, ingest] : panels };
 }
 
-export function generateEdgeRules(settings, panel, zoneName) {
-  const cfg = { ...SECURITY_DEFAULTS, ...normalizeSecuritySettings(settings), ...normalizeReportSettings(settings) };
-  const { panels, ingest, allowed } = edgeHosts(cfg, panel);
-  const custom = [];
-  const make = (ref, scope, body) => {
-    const rule = { ref, description: ref, action: 'block', enabled: true, expression: hosts(scope) + ' and (' + body + ')' };
-    assertStrictlyHostScoped(rule, scope);
-    if (rule.expression.length > 4096) throw new Error('规则过长，请减少面板域名数量');
-    return rule;
-  };
-  const dangers = [
-    exact(['/__do/health', '/clearHistory', '/updateDatabase']),
-    '(' + path + ' eq "/api/ws" and not any(lower(http.request.headers["upgrade"][*])[*] eq "websocket"))',
-    ...['..', '.env', '.git', '.php', '.map'].map(part => 'lower(' + path + ') contains ' + quote(part))
+/**
+ * 为独立 Zone 下的游客专用域生成严格收紧的边缘 WAF 规则（与管理面板域完全分离）：
+ * - cfsmx_block_dangerous_and_invalid_ws：拦无效非 WS /api/ws 与探测路径
+ * - cfsmx_visitor_path_allowlist：边缘仅放行访客只读路径，拦截 /admin*、/api/v1*、/mcp*、/oauth*、/install-agent*、/update*
+ * - cfsmx_edge_rate_limit：仅对游客专用域限流，不影响同 Zone 其他无关域名
+ */
+export function generateVisitorEdgeRules(visitorHosts, settings, zoneName) {
+  const cfg = { ...SECURITY_DEFAULTS, ...normalizeSecuritySettings(settings) };
+  const scopedVisitors = [...new Set((Array.isArray(visitorHosts) ? visitorHosts : []).map(hostname))];
+  if (scopedVisitors.length === 0) return { custom: [], rate: [] };
+
+  const custom = [
+    makeScopedRule('cfsmx_block_dangerous_and_invalid_ws', scopedVisitors, dangerousPathPredicates().join(' or ')),
+    makeScopedRule(VISITOR_WAF_RULE_REF, scopedVisitors, visitorAllowlistBody())
   ];
-  custom.push(make('cfsmx_block_dangerous_and_invalid_ws', allowed, dangers.join(' or ')));
+
+  const rate = [];
+  if (cfg.cf_waf_rate_limit_enabled === 'true') {
+    const rule = makeScopedRule('cfsmx_edge_rate_limit', scopedVisitors,
+      'not (' + prefix('/cdn-cgi/') + ') and (cf.worker.upstream_zone eq "" or cf.worker.upstream_zone ne ' + quote(hostname(zoneName)) + ')');
+    rule.ratelimit = {
+      characteristics: ['cf.colo.id', 'ip.src'],
+      period: 10,
+      requests_per_period: +cfg.cf_waf_rate_limit_10s,
+      mitigation_timeout: 10
+    };
+    rate.push(rule);
+  }
+  return { custom, rate };
+}
+
+export function generateEdgeRules(settings, panel, zoneName, { visitorHosts = null } = {}) {
+  const cfg = {
+    ...SECURITY_DEFAULTS,
+    ...normalizeSecuritySettings(settings),
+    ...normalizeReportSettings(settings),
+    visitor_only_hosts: settings?.visitor_only_hosts || ''
+  };
+  const { panels, ingest, visitors, allowed } = edgeHosts(cfg, panel);
+  const normZone = zoneName ? hostname(zoneName) : '';
+  const sameZoneVisitors = visitorHosts !== null
+    ? [...new Set(visitorHosts.map(hostname))]
+    : (normZone ? visitors.filter(v => inZone(v, normZone)) : visitors);
+
+  const customScopeAll = sameZoneVisitors.length ? [...allowed, ...sameZoneVisitors] : allowed;
+  const custom = [];
+  custom.push(makeScopedRule('cfsmx_block_dangerous_and_invalid_ws', customScopeAll, dangerousPathPredicates().join(' or ')));
 
   const dynamic = cfg.agent_report_path;
   const allPaths = dynamic ? ['/update', dynamic] : ['/update'];
@@ -69,18 +146,23 @@ export function generateEdgeRules(settings, panel, zoneName) {
   // Dedicated ingress is always closed to web traffic at the edge, even during
   // a migration with the Worker-side block disabled (warn in preview).
   if (ingest) deny.push('(' + hosts([ingest]) + ' and not ' + valid + ')');
-  custom.push(make('cfsmx_ingest_guard', allowed, deny.join(' or ')));
+  custom.push(makeScopedRule('cfsmx_ingest_guard', allowed, deny.join(' or ')));
 
   const routes = ['/', '/admin', '/favicon.ico', '/robots.txt', '/manifest.json', '/manifest.webmanifest',
     '/apple-touch-icon.png', '/sw.js', '/theme', '/admin/api', '/mcp', '/install-agent.sh', '/install-agent.ps1',
     '/install.sh', ...(sealed ? [] : paths)];
   const prefixes = ['/api/', '/assets/', '/admin/assets/', '/static/', '/flags/', '/os-icons/', '/images/',
     '/fonts/', '/oauth/', '/.well-known/oauth-', '/.well-known/openid-', '/mcp/', '/cdn-cgi/'];
-  custom.push(make('cfsmx_path_allowlist', panels, 'not (' + [exact(routes), ...prefixes.map(prefix)].join(' or ') + ')'));
+  custom.push(makeScopedRule('cfsmx_path_allowlist', panels, 'not (' + [exact(routes), ...prefixes.map(prefix)].join(' or ') + ')'));
 
+  if (sameZoneVisitors.length > 0) {
+    custom.push(makeScopedRule(VISITOR_WAF_RULE_REF, sameZoneVisitors, visitorAllowlistBody()));
+  }
+
+  const rateScope = sameZoneVisitors.length ? [...panels, ...sameZoneVisitors] : panels;
   const rate = [];
   if (cfg.cf_waf_rate_limit_enabled === 'true') {
-    const rule = make('cfsmx_edge_rate_limit', panels,
+    const rule = makeScopedRule('cfsmx_edge_rate_limit', rateScope,
       'not (' + exact(allPaths) + ' or ' + prefix('/cdn-cgi/') + ') and (cf.worker.upstream_zone eq "" or cf.worker.upstream_zone ne ' + quote(hostname(zoneName)) + ')');
     rule.ratelimit = { characteristics: ['cf.colo.id', 'ip.src'], period: 10,
       requests_per_period: +cfg.cf_waf_rate_limit_10s, mitigation_timeout: 10 };

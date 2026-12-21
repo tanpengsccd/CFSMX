@@ -2,6 +2,7 @@ import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
 import { authenticateHarnessRequest } from './middleware/apiToken.js';
 import { matchAgentReportRoute } from './shared/agentReport.js';
+import { isVisitorAllowedRequest, isVisitorOnlyHost } from './shared/visitorHost.js';
 import { loadReportSettings } from './utils/settings.js';
 import { recordRouteSample } from './utils/routeSamples.js';
 import { initDatabase, weeklyCleanup, getMetricsHistory, clearHistory } from './database/schema.js';
@@ -68,9 +69,10 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null, ac
   if (!sys) {
     sys = await loadSiteSettings(env.DB);
   }
-  const isLoggedIn = access.admin ?? await checkAuth(request, env, sys);
+  const isLoggedIn = access.visitorOnly ? false : (access.admin ?? await checkAuth(request, env, sys));
   // App 口令与登录态等价，只放宽只读范围：私有站点、隐藏服务器与超过 24 小时的历史。
-  const canViewPrivate = access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys);
+  // 游客专用域强制剥离一切认证态，绝不放行私有数据或超 24 小时历史。
+  const canViewPrivate = access.visitorOnly ? false : (access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys));
   
   if (sys.is_public !== 'true' && !canViewPrivate) {
     return simpleAuthResponse();
@@ -162,12 +164,39 @@ async function dispatch(request, env, ctx, url) {
       // Never fall through to panel content when the isolation policy is unavailable.
       return new Response(null, { status: 503 });
     }
-    const report = matchAgentReportRoute(url, policy);
+    const visitorOnly = isVisitorOnlyHost(url.hostname, policy);
+    const report = visitorOnly ? null : matchAgentReportRoute(url, policy);
     if (report === false || (report && method !== 'GET' && method !== 'POST')) {
       return new Response(null, { status: 404 });
     }
     const corsAllowedOrigins = getCorsAllowedOrigins(env);
-    
+
+    // 游客专用域严格 404 隔离：仅放行公开只读白名单路径，零泄露管理后台/API/MCP/脚本/上报入口
+    if (visitorOnly) {
+      if (method === 'OPTIONS') {
+        if (!isVisitorAllowedRequest('GET', path)) {
+          return new Response(null, { status: 404 });
+        }
+        return createOptionsResponse(request, corsAllowedOrigins);
+      }
+      if (!isVisitorAllowedRequest(method, path)) {
+        return new Response(null, { status: 404 });
+      }
+      if (path.startsWith('/static/') || path === '/favicon.ico' || path === '/manifest.json') {
+        if (env.ASSETS) {
+          try {
+            const assetRes = await env.ASSETS.fetch(new Request(`http://static${path}`, { method }));
+            if (assetRes && assetRes.ok) {
+              return applyCors(assetRes, request, corsAllowedOrigins);
+            }
+          } catch (_) {
+            // fall through to 404
+          }
+        }
+        return new Response(null, { status: 404 });
+      }
+    }
+
     if (!env.API_SECRET || env.API_SECRET.length === 0) {
       const response = createBadRequestResponse('API_SECRET is required');
       return applyCors(response, request, corsAllowedOrigins);
@@ -237,7 +266,7 @@ async function dispatch(request, env, ctx, url) {
       }), request, corsAllowedOrigins);
     }
 
-    const access = {};
+    const access = visitorOnly ? { visitorOnly: true, admin: false, authenticated: false } : {};
     let setTurnstileVerified = false;
     let sys = null;
 
@@ -283,7 +312,7 @@ async function dispatch(request, env, ctx, url) {
         const appearanceOptions = await loadAppearanceOptions(env.DB);
         const turnstileEnabled = sys.turnstile_enabled === 'true';
         const turnstileLoginEnabled = sys.turnstile_login_enabled === 'true';
-        const isLoggedIn = await checkAuth(request, env, sys);
+        const isLoggedIn = access.visitorOnly ? false : await checkAuth(request, env, sys);
         let verified = false;
         let turnstileVerified = null;
 
@@ -312,6 +341,7 @@ async function dispatch(request, env, ctx, url) {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
+          ...(access.visitorOnly ? { visitor_only: true } : {}),
           ...(access.shield ? { shield: access.shield } : {}),
           turnstile_enabled: turnstileEnabled,
           turnstile_login_enabled: turnstileEnabled || turnstileLoginEnabled,
@@ -442,13 +472,19 @@ async function dispatch(request, env, ctx, url) {
 
     if (method === 'GET' && SHIELD_PATHS.has(path)) {
       await ensureSiteSettings();
-      access.admin = path === '/api/ws' ? await checkWebSocketAuth(request, env, sys) : await checkAuth(request, env, sys);
-      access.authenticated = access.admin || hasAppPasswordAccess(request, sys);
-      if (!access.authenticated && (request.headers.has('X-API-Key') || request.headers.has('Authorization'))) {
-        const principal = await authenticateHarnessRequest(request, env, sys, ctx);
-        access.authenticated = principal.authenticated && principal.canRead;
+      if (access.visitorOnly) {
+        access.admin = false;
+        access.authenticated = false;
+        access.shield = guestVisit(env, sys, ctx);
+      } else {
+        access.admin = path === '/api/ws' ? await checkWebSocketAuth(request, env, sys) : await checkAuth(request, env, sys);
+        access.authenticated = access.admin || hasAppPasswordAccess(request, sys);
+        if (!access.authenticated && (request.headers.has('X-API-Key') || request.headers.has('Authorization'))) {
+          const principal = await authenticateHarnessRequest(request, env, sys, ctx);
+          access.authenticated = principal.authenticated && principal.canRead;
+        }
+        if (!access.authenticated) access.shield = guestVisit(env, sys, ctx);
       }
-      if (!access.authenticated) access.shield = guestVisit(env, sys, ctx);
     }
 
     // 配置探测由处理器报告旧票状态。提交新挑战时仍必须经过 Siteverify。
@@ -462,10 +498,10 @@ async function dispatch(request, env, ctx, url) {
 
       // 全局 Turnstile 验证：仅 turnstile_enabled 开启时拦截所有 API 请求
       // turnstile_login_enabled 仅在登录时验证，不在此处拦截
-      // 携带正确 App 访问口令的第三方客户端与已通过管理员登录鉴权的会话放行；登录处的 Turnstile 校验同样可由 App 口令绕过。
-      if (turnstileEnabled && !hasAppPasswordAccess(request, sys) && !access.authenticated) {
+      // 携带正确 App 访问口令的第三方客户端与已通过管理员登录鉴权的会话放行（游客专用域强制按匿名访客校验）。
+      if ((access.visitorOnly && turnstileEnabled) || (turnstileEnabled && !hasAppPasswordAccess(request, sys) && !access.authenticated)) {
         const alreadyVerified = (!turnstileToken && await isTurnstileVerified(request, env, sys))
-          || await checkAuth(request, env, sys);
+          || (!access.visitorOnly && await checkAuth(request, env, sys));
 
         if (!alreadyVerified) {
           const isVerified = await verifyTurnstileToken(turnstileToken, turnstileSecretKey);

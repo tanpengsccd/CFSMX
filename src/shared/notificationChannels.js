@@ -1,6 +1,8 @@
 // 单一权威多渠道通知模型与前后端共享契约（Item 103）
 // 零外部依赖纯模块：可供 Worker 后端、单测与前端表单校验直接复用。
 
+import { isSecretMaskSentinel, maskSecretPreview } from './secretMask.js';
+
 export const NOTIFICATION_CHANNELS_MAX = 20;
 export const NOTIFICATION_SECRET_MASK = '***configured***';
 
@@ -332,7 +334,7 @@ function stripPrefixInsensitive(value, prefix) {
 
 function normalizeBarkUrl(rawUrl) {
   const stripped = stripPrefixInsensitive(rawUrl, 'bark:');
-  if (!stripped || stripped === NOTIFICATION_SECRET_MASK) return stripped;
+  if (!stripped || isSecretMaskSentinel(stripped)) return stripped;
   if (/^https?:\/\//i.test(stripped)) return stripped;
   // 纯 <key> 或 <key>/... 自动拼接官方 Bark 地址
   if (!HAS_CONTROL_OR_WHITESPACE_RE.test(stripped) && !stripped.includes('://')) {
@@ -343,7 +345,7 @@ function normalizeBarkUrl(rawUrl) {
 
 function normalizeWxPusherSpt(rawSpt) {
   const trimmed = String(rawSpt ?? '').trim();
-  if (!trimmed || trimmed === NOTIFICATION_SECRET_MASK) return trimmed;
+  if (!trimmed || isSecretMaskSentinel(trimmed)) return trimmed;
   if (/^https?:\/\//i.test(trimmed)) {
     const match = trimmed.match(/\/message\/(SPT_[^/?#\s]+)/);
     if (match) return match[1];
@@ -355,12 +357,12 @@ function normalizeGotifyConfig(rawConfig = {}) {
   let serverUrl = String(rawConfig.server_url ?? '').trim();
   let appToken = String(rawConfig.app_token ?? '').trim();
 
-  if (serverUrl && serverUrl !== NOTIFICATION_SECRET_MASK) {
+  if (serverUrl && !isSecretMaskSentinel(serverUrl)) {
     const parsed = parseHttpUrl(serverUrl);
     if (parsed) {
       const queryToken = parsed.searchParams.get('token');
       if (queryToken) {
-        if (!appToken || appToken === NOTIFICATION_SECRET_MASK) {
+        if (!appToken || isSecretMaskSentinel(appToken)) {
           appToken = queryToken.trim();
         }
         parsed.searchParams.delete('token');
@@ -401,12 +403,12 @@ function normalizeOneBotConfig(rawConfig = {}) {
   let targetType = String(rawConfig.target_type ?? '').trim().toLowerCase();
   let inferredFromUrl = '';
 
-  if (apiUrl && apiUrl !== NOTIFICATION_SECRET_MASK) {
+  if (apiUrl && !isSecretMaskSentinel(apiUrl)) {
     const parsed = parseHttpUrl(apiUrl);
     if (parsed) {
       const queryToken = parsed.searchParams.get('access_token');
       if (queryToken) {
-        if (!accessToken || accessToken === NOTIFICATION_SECRET_MASK) {
+        if (!accessToken || isSecretMaskSentinel(accessToken)) {
           accessToken = queryToken.trim();
         }
         parsed.searchParams.delete('access_token');
@@ -1003,7 +1005,7 @@ export function maskNotificationChannel(channel) {
   for (const key of secretFields) {
     const val = config[key];
     if (val !== undefined && val !== null && String(val).trim().length > 0) {
-      config[key] = NOTIFICATION_SECRET_MASK;
+      config[key] = maskSecretPreview(String(val));
     }
   }
   return {
@@ -1036,7 +1038,7 @@ export function backfillSingleChannelSecrets(rawChannel, existingById) {
 
   for (const key of secretFields) {
     const val = rawConfig[key];
-    if (typeof val === 'string' && val.trim() === NOTIFICATION_SECRET_MASK) {
+    if (typeof val === 'string' && isSecretMaskSentinel(val)) {
       const savedVal = matchedExisting?.config?.[key];
       if (savedVal !== undefined && savedVal !== null && String(savedVal).trim().length > 0) {
         rawConfig[key] = savedVal;

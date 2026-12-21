@@ -1,12 +1,15 @@
 // Unified Read-Only Cloudflare API Token Multi-Capability Health Check
 //
 // Probes 6 capability dimensions strictly via read-only requests (zero POST/PUT/DELETE mutations):
-//   1. zones          - GET  /zones/{zoneId} or GET /zones?status=active&per_page=50
+//   1. zones          - GET  /zones/{zoneId} or GET /zones?status=active&per_page=50 (also extracts zone.account)
+//   1b. accounts      - Optional lightweight fallback GET /accounts?per_page=20 only when /zones is empty & no accountId
 //   2. analytics      - GraphQL read-only query (d1AnalyticsAdaptiveGroups limit 1, 1 day)
 //   3. dns            - GET  /zones/{targetZoneId}/dns_records?per_page=1
 //   4. turnstile      - GET  /accounts/{accountId}/challenges/widgets?per_page=5
 //   5. waf            - GET  /zones/{targetZoneId}/rulesets/phases/{custom,ratelimit}/entrypoint
 //   6. workers_routes - GET  /zones/{targetZoneId}/workers/routes
+
+import { isSecretMaskSentinel } from '../shared/secretMask.js';
 
 const CF_API_BASE = 'https://api.cloudflare.com/client/v4';
 const CF_GRAPHQL_URL = `${CF_API_BASE}/graphql`;
@@ -52,6 +55,16 @@ function formatCfErrorDetail(cfErrors = []) {
 }
 
 const hasOwn = (obj, key) => Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
+
+export function resolveEffectiveCheckToken(savedSettings = {}, overrides = {}) {
+  const saved = savedSettings && typeof savedSettings === 'object' ? savedSettings : {};
+  const draft = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides : {};
+  if (hasOwn(draft, 'cloudflare_token') && draft.cloudflare_token !== undefined) {
+    const raw = String(draft.cloudflare_token ?? '').trim();
+    return isSecretMaskSentinel(raw) ? String(saved.cloudflare_token ?? '').trim() : raw;
+  }
+  return String(saved.cloudflare_token ?? '').trim();
+}
 
 function normalizeHostCandidate(raw) {
   let value = String(raw || '').trim().toLowerCase();
@@ -103,6 +116,27 @@ function pickTargetZone(zones, candidateHosts) {
     if (best) return best;
   }
   return zones[0];
+}
+
+function collectAccountsFromZones(rawZones = []) {
+  const seen = new Set();
+  const accounts = [];
+  for (const z of Array.isArray(rawZones) ? rawZones : []) {
+    const id = String(z?.account?.id || '').trim();
+    if (!id || !ACCOUNT_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    accounts.push({
+      id,
+      name: String(z?.account?.name || id).trim() || id
+    });
+  }
+  return accounts;
+}
+
+function isTokenAuthInvalid(status, cfErrors = []) {
+  if (status === 401) return true;
+  const codes = new Set((Array.isArray(cfErrors) ? cfErrors : []).map(e => Number(e?.code)));
+  return codes.has(6003) || codes.has(6111) || codes.has(9103);
 }
 
 function isPermissionDenied(status, cfErrors = []) {
@@ -159,12 +193,35 @@ async function cfGetJson(path, token, { fetchImpl = fetch, timeoutMs = DEFAULT_T
   };
 }
 
+async function probeAccountsFallback(token, opts) {
+  const res = await cfGetJson('/accounts?per_page=20', token, opts);
+  if (!res.ok) {
+    return { accounts: [], authInvalid: isTokenAuthInvalid(res.status, res.cfErrors) };
+  }
+  const rawList = Array.isArray(res.json?.result) ? res.json.result : [];
+  const seen = new Set();
+  const accounts = [];
+  for (const item of rawList) {
+    const id = String(item?.id || '').trim();
+    if (!id || !ACCOUNT_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    accounts.push({
+      id,
+      name: String(item?.name || id).trim() || id
+    });
+  }
+  return { accounts, authInvalid: false };
+}
+
 async function probeZones(token, explicitZoneId, candidateHosts, opts) {
   if (explicitZoneId) {
     if (!ZONE_ID_RE.test(explicitZoneId)) {
       return {
         targetZone: null,
         zones: [],
+        discoveredAccounts: [],
+        rawZonesEmpty: false,
+        authInvalid: false,
         capability: {
           status: 'invalid_zone',
           ok: false,
@@ -179,6 +236,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
       return {
         targetZone: null,
         zones: [],
+        discoveredAccounts: [],
+        rawZonesEmpty: false,
+        authInvalid: false,
         capability: {
           status: 'error',
           ok: false,
@@ -192,9 +252,13 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
         id: String(res.json.result.id),
         name: String(res.json.result.name || explicitZoneId)
       };
+      const discoveredAccounts = collectAccountsFromZones([res.json.result]);
       return {
         targetZone: zone,
         zones: [zone],
+        discoveredAccounts,
+        rawZonesEmpty: false,
+        authInvalid: false,
         capability: {
           status: 'ok',
           ok: true,
@@ -207,6 +271,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
       return {
         targetZone: null,
         zones: [],
+        discoveredAccounts: [],
+        rawZonesEmpty: false,
+        authInvalid: isTokenAuthInvalid(res.status, res.cfErrors),
         capability: {
           status: 'denied',
           ok: false,
@@ -219,6 +286,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
       return {
         targetZone: null,
         zones: [],
+        discoveredAccounts: [],
+        rawZonesEmpty: false,
+        authInvalid: false,
         capability: {
           status: 'invalid_zone',
           ok: false,
@@ -230,6 +300,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
     return {
       targetZone: null,
       zones: [],
+      discoveredAccounts: [],
+      rawZonesEmpty: false,
+      authInvalid: false,
       capability: {
         status: 'error',
         ok: false,
@@ -244,6 +317,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
     return {
       targetZone: null,
       zones: [],
+      discoveredAccounts: [],
+      rawZonesEmpty: false,
+      authInvalid: false,
       capability: {
         status: 'error',
         ok: false,
@@ -254,6 +330,7 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
   }
   if (res.ok) {
     const rawList = Array.isArray(res.json?.result) ? res.json.result : [];
+    const discoveredAccounts = collectAccountsFromZones(rawList);
     const zones = rawList
       .filter(z => z && z.id && z.name)
       .map(z => ({ id: String(z.id), name: String(z.name) }));
@@ -261,6 +338,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
       return {
         targetZone: null,
         zones: [],
+        discoveredAccounts,
+        rawZonesEmpty: true,
+        authInvalid: false,
         capability: {
           status: 'denied',
           ok: false,
@@ -273,6 +353,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
     return {
       targetZone,
       zones,
+      discoveredAccounts,
+      rawZonesEmpty: false,
+      authInvalid: false,
       capability: {
         status: 'ok',
         ok: true,
@@ -285,6 +368,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
     return {
       targetZone: null,
       zones: [],
+      discoveredAccounts: [],
+      rawZonesEmpty: false,
+      authInvalid: isTokenAuthInvalid(res.status, res.cfErrors),
       capability: {
         status: 'denied',
         ok: false,
@@ -296,6 +382,9 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
   return {
     targetZone: null,
     zones: [],
+    discoveredAccounts: [],
+    rawZonesEmpty: false,
+    authInvalid: false,
     capability: {
       status: 'error',
       ok: false,
@@ -361,6 +450,7 @@ async function probeAnalytics(token, accountId, accountIdValid, { fetchImpl = fe
       status: 'denied',
       ok: false,
       requiredKey: CF_TOKEN_REQUIRED_KEYS.analytics,
+      _authInvalid: response.status === 401,
       message: 'Token 无效或缺少 Account Analytics:Read 权限'
     };
   }
@@ -478,6 +568,7 @@ async function probeTurnstile(token, accountId, accountIdValid, tokenKind, opts)
       ok: false,
       requiredKey: CF_TOKEN_REQUIRED_KEYS.turnstile,
       unsupportedByAccountToken: true,
+      _authInvalid: isTokenAuthInvalid(res.status, res.cfErrors),
       message: '检测到账号级 Token（cfat_），Cloudflare 官方暂不支持账号级 Token 管理 Turnstile，请改用用户级 Token（My Profile → API Tokens）'
     };
   }
@@ -486,6 +577,7 @@ async function probeTurnstile(token, accountId, accountIdValid, tokenKind, opts)
       status: 'denied',
       ok: false,
       requiredKey: CF_TOKEN_REQUIRED_KEYS.turnstile,
+      _authInvalid: isTokenAuthInvalid(res.status, res.cfErrors),
       message: '缺少 Account Turnstile 权限（Account → Turnstile → Edit）'
     };
   }
@@ -681,6 +773,12 @@ async function probeWorkersRoutes(token, targetZoneId, opts) {
   };
 }
 
+function stripInternalFlags(cap) {
+  if (!cap || typeof cap !== 'object') return cap;
+  const { _authInvalid, ...rest } = cap;
+  return rest;
+}
+
 export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
   panelHost = '',
   fetchImpl = fetch,
@@ -691,14 +789,8 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
   const saved = savedSettings && typeof savedSettings === 'object' ? savedSettings : {};
   const draft = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides : {};
 
-  // Resolve cloudflare_token: mask or omitted falls back to D1 saved token; explicit "" clears it.
-  let token;
-  if (hasOwn(draft, 'cloudflare_token') && draft.cloudflare_token !== undefined) {
-    const raw = String(draft.cloudflare_token ?? '').trim();
-    token = raw === CF_TOKEN_MASK ? String(saved.cloudflare_token ?? '').trim() : raw;
-  } else {
-    token = String(saved.cloudflare_token ?? '').trim();
-  }
+  // Resolve cloudflare_token: sentinel mask or omitted falls back to D1 saved token; explicit "" clears it.
+  const token = resolveEffectiveCheckToken(saved, draft);
 
   if (token && !TOKEN_CHAR_RE.test(token)) {
     return {
@@ -709,10 +801,13 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     };
   }
 
-  const accountId = hasOwn(draft, 'cloudflare_account_id') && draft.cloudflare_account_id !== undefined
+  const hasExplicitDraftAccount = hasOwn(draft, 'cloudflare_account_id') && draft.cloudflare_account_id !== undefined;
+  const requestedAccountId = hasExplicitDraftAccount
     ? String(draft.cloudflare_account_id ?? '').trim()
-    : String(saved.cloudflare_account_id ?? '').trim();
-  const accountIdValid = ACCOUNT_ID_RE.test(accountId);
+    : '';
+  const savedAccountId = String(saved.cloudflare_account_id ?? '').trim();
+  const inputAccountId = hasExplicitDraftAccount ? requestedAccountId : savedAccountId;
+  const inputAccountIdValid = ACCOUNT_ID_RE.test(inputAccountId);
 
   let explicitZoneId;
   if (hasOwn(draft, 'cf_dns_zone_id') && draft.cf_dns_zone_id !== undefined) {
@@ -732,8 +827,13 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
       success: true,
       checkedAt,
       tokenConfigured: false,
+      tokenInvalid: false,
       tokenKind: 'unknown',
-      accountIdConfigured: accountIdValid,
+      accountIdConfigured: inputAccountIdValid,
+      resolvedAccountId: inputAccountIdValid ? inputAccountId : '',
+      discoveredAccounts: [],
+      accountSelectionRequired: false,
+      allPassed: false,
       targetZone: null,
       zones: [],
       capabilities: {
@@ -752,17 +852,44 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
   const candidateHosts = collectCandidateHosts(panelHostsRaw, panelHost);
   const reqOpts = { fetchImpl, timeoutMs };
 
-  // Wave 1: zones + account-scoped probes in parallel
-  const [zoneProbe, analyticsCap, turnstileCap] = await Promise.all([
-    probeZones(token, explicitZoneId, candidateHosts, reqOpts),
-    probeAnalytics(token, accountId, accountIdValid, { fetchImpl, timeoutMs, now: checkedAt }),
-    probeTurnstile(token, accountId, accountIdValid, detectedTokenKind, reqOpts)
-  ]);
+  // Wave 1: probeZones first so we can auto-discover Account IDs from zone.account
+  const zoneProbe = await probeZones(token, explicitZoneId, candidateHosts, reqOpts);
 
+  let discoveredAccounts = zoneProbe.discoveredAccounts || [];
+  let fallbackAuthInvalid = false;
+  // 若 /zones 返回空数组，轻量尝试 GET /accounts?per_page=20 兜底（401/403 静默降级不报错）
+  if (discoveredAccounts.length === 0 && zoneProbe.rawZonesEmpty) {
+    const accFallback = await probeAccountsFallback(token, reqOpts);
+    discoveredAccounts = accFallback.accounts;
+    fallbackAuthInvalid = accFallback.authInvalid;
+  }
+
+  // 解析最终生效的 Account ID（零手填自动发现）
+  let effectiveAccountId = '';
+  let accountSelectionRequired = false;
+  if (hasExplicitDraftAccount && requestedAccountId) {
+    // 前端显式指定了 Account ID（用户输入或从下拉列表中选中）
+    effectiveAccountId = requestedAccountId;
+  } else if (discoveredAccounts.length === 1) {
+    effectiveAccountId = discoveredAccounts[0].id;
+  } else if (discoveredAccounts.length > 1) {
+    if (ACCOUNT_ID_RE.test(savedAccountId) && discoveredAccounts.some(a => a.id.toLowerCase() === savedAccountId.toLowerCase())) {
+      effectiveAccountId = savedAccountId;
+    } else {
+      effectiveAccountId = '';
+      accountSelectionRequired = true;
+    }
+  } else {
+    effectiveAccountId = inputAccountId;
+  }
+
+  const effectiveAccountIdValid = ACCOUNT_ID_RE.test(effectiveAccountId);
   const targetZoneId = zoneProbe.targetZone?.id || '';
 
-  // Wave 2: zone-scoped probes in parallel
-  const [dnsCap, wafCap, workersRoutesCap] = await Promise.all([
+  // Wave 2: account-scoped + zone-scoped probes in parallel
+  const [analyticsCapRaw, turnstileCapRaw, dnsCap, wafCap, workersRoutesCap] = await Promise.all([
+    probeAnalytics(token, effectiveAccountId, effectiveAccountIdValid, { fetchImpl, timeoutMs, now: checkedAt }),
+    probeTurnstile(token, effectiveAccountId, effectiveAccountIdValid, detectedTokenKind, reqOpts),
     probeDns(token, targetZoneId, reqOpts),
     probeWaf(token, targetZoneId, reqOpts),
     probeWorkersRoutes(token, targetZoneId, reqOpts)
@@ -770,14 +897,28 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
 
   const capabilities = {
     zones: zoneProbe.capability,
-    analytics: analyticsCap,
+    analytics: stripInternalFlags(analyticsCapRaw),
     dns: dnsCap,
-    turnstile: turnstileCap,
+    turnstile: stripInternalFlags(turnstileCapRaw),
     waf: wafCap,
     workers_routes: workersRoutesCap
   };
 
   const anyCapabilityOk = CF_TOKEN_CAPABILITY_ORDER.some(name => capabilities[name]?.ok === true);
+  const allPassed = CF_TOKEN_CAPABILITY_ORDER.every(name => capabilities[name]?.ok === true);
+  const anyAuthInvalid = Boolean(
+    zoneProbe.authInvalid ||
+    fallbackAuthInvalid ||
+    analyticsCapRaw?._authInvalid ||
+    turnstileCapRaw?._authInvalid
+  );
+  const tokenInvalid = !anyCapabilityOk && (
+    anyAuthInvalid ||
+    (zoneProbe.capability.status === 'denied' &&
+      !zoneProbe.rawZonesEmpty &&
+      (!effectiveAccountIdValid || (capabilities.analytics.status === 'denied' && capabilities.turnstile.status === 'denied')))
+  );
+
   const tokenKind = detectedTokenKind !== 'unknown'
     ? detectedTokenKind
     : (anyCapabilityOk ? 'user' : 'unknown');
@@ -790,8 +931,13 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     success: true,
     checkedAt,
     tokenConfigured: true,
+    tokenInvalid,
     tokenKind,
-    accountIdConfigured: accountIdValid,
+    accountIdConfigured: effectiveAccountIdValid,
+    resolvedAccountId: effectiveAccountIdValid ? effectiveAccountId : '',
+    discoveredAccounts,
+    accountSelectionRequired,
+    allPassed,
     targetZone: zoneProbe.targetZone,
     zones: zoneProbe.zones,
     capabilities,

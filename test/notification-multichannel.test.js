@@ -512,7 +512,7 @@ test('REST/MCP masking, save_settings/PATCH backfill, /api/config zero-leak, and
   assert.equal(legacyChannels[0].id, 'legacy_telegram');
   assert.equal(legacyChannels[0].type, 'telegram');
   assert.equal(legacyChannels[0].enabled, true);
-  assert.equal(legacyChannels[0].config.bot_token, NOTIFICATION_SECRET_MASK);
+  assert.equal(legacyChannels[0].config.bot_token, '9999••••OKEN');
   assert.equal(legacyChannels[0].config.chat_id, '-1008888');
 
   // 2. 通过 PATCH /api/v1/settings 传回掩码 '***configured***' + 新增多种渠道：自动回填原密钥不覆盖
@@ -608,10 +608,10 @@ test('REST/MCP masking, save_settings/PATCH backfill, /api/config zero-leak, and
   assert.equal(maskedSmtp.config.secure, 'starttls');
   assert.equal(maskedSmtp.config.from, 'sender@example.com');
   assert.equal(maskedSmtp.config.to, 'ops@example.com');
-  assert.equal(maskedSmtp.config.pass, NOTIFICATION_SECRET_MASK);
+  assert.equal(maskedSmtp.config.pass, 'SMTP••••CRET');
   const maskedWh = mcpChannels.find(c => c.id === 'ch_wh_1');
-  assert.equal(maskedWh.config.url, NOTIFICATION_SECRET_MASK);
-  assert.equal(maskedWh.config.headers, NOTIFICATION_SECRET_MASK);
+  assert.equal(maskedWh.config.url, 'https://••••path');
+  assert.equal(maskedWh.config.headers, '{"Au••••ET"}');
   assert.equal(maskedWh.config.method, 'POST');
   assert.equal(maskedWh.config.format, 'json');
 
@@ -691,16 +691,16 @@ test('REST/MCP masking, save_settings/PATCH backfill, /api/config zero-leak, and
     { id: '8', type: 'onebot', enabled: true, config: { api_url: 'http://192.0.2.1:3000', access_token: 'a1', target_type: 'group', target_id: '100' } },
     { id: '9', type: 'webhook', enabled: true, config: { url: 'https://hooks.example.com/a', method: 'POST', format: 'json', headers: 'X-K: V', body: '{}' } }
   ]);
-  assert.equal(allMasked[0].config.bot_token, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[1].config.webhook_url, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[2].config.url, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[3].config.pass, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[4].config.send_key, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[5].config.spt, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[6].config.app_token, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[7].config.access_token, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[8].config.url, NOTIFICATION_SECRET_MASK);
-  assert.equal(allMasked[8].config.headers, NOTIFICATION_SECRET_MASK);
+  assert.equal(allMasked[0].config.bot_token, '••••••');
+  assert.equal(allMasked[1].config.webhook_url, 'https://••••cn/x');
+  assert.equal(allMasked[2].config.url, 'https://••••pp/k');
+  assert.equal(allMasked[3].config.pass, '••••••');
+  assert.equal(allMasked[4].config.send_key, '••••••');
+  assert.equal(allMasked[5].config.spt, '••••••');
+  assert.equal(allMasked[6].config.app_token, '••••••');
+  assert.equal(allMasked[7].config.access_token, '••••••');
+  assert.equal(allMasked[8].config.url, 'https://••••om/a');
+  assert.equal(allMasked[8].config.headers, '••••••');
 });
 
 // ============================================================================

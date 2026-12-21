@@ -227,7 +227,8 @@ test('Admin /admin/api turnstile_auto_setup creates, reuses, and maps upstream 4
     assert.equal(createJson.success, true);
     assert.equal(createJson.action, 'created');
     assert.match(createJson.sitekey, /^0x4AAAAAAA_demo_site_/);
-    assert.match(createJson.secret, /^0x4AAAAAAA_demo_secret_/);
+    assert.equal(createJson.secret, undefined);
+    assert.match(createJson.secretMasked, /^0x4A••••et_\d+$/);
     assert.deepEqual(createJson.widget.domains, ['monitor.example.com']);
 
     // 4. Second call reuses the created widget without issuing another POST
@@ -247,7 +248,8 @@ test('Admin /admin/api turnstile_auto_setup creates, reuses, and maps upstream 4
     const reuseJson = await reuseRes.json();
     assert.equal(reuseJson.action, 'reused');
     assert.equal(reuseJson.sitekey, createJson.sitekey);
-    assert.equal(reuseJson.secret, createJson.secret);
+    assert.equal(reuseJson.secret, undefined);
+    assert.equal(reuseJson.secretMasked, createJson.secretMasked);
     assert.equal(calls.filter(c => c.method === 'POST').length, postsAfterCreate);
 
     // 5. Upstream Cloudflare 403 permission error returns HTTP 400 (NOT 403) + structured code
