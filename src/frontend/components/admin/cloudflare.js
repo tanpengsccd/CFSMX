@@ -3,7 +3,7 @@ export const permissions = {
   zones: 'zone:read',
   analytics: 'account_analytics:read',
   dns: 'dns:edit',
-  turnstile: 'turnstile:edit',
+  turnstile: 'challenge_widgets:edit',
   waf: 'zone_waf:edit',
   workers_routes: 'workers_routes:edit'
 }
@@ -11,12 +11,11 @@ export const consoleGroups = {
   zones: ['Zone', 'Zone', 'Read'],
   analytics: ['Account', 'Account Analytics', 'Read'],
   dns: ['Zone', 'DNS', 'Edit'],
-  turnstile: ['Account', 'Turnstile', 'Edit'],
+  turnstile: ['Account', 'Turnstile Sites (Turnstile)', 'Edit'],
   waf: ['Zone', 'Zone WAF', 'Edit'],
   workers_routes: ['Zone', 'Workers Routes', 'Edit']
 }
 export const features = Object.keys(permissions)
-export const USER_TOKEN_MANUAL_VERIFY_FEATURES = Object.freeze(['turnstile', 'waf'])
 export const requirements = {
   analytics: ['account', 'analytics'],
   dns: ['zones', 'dns'],
@@ -41,7 +40,7 @@ export function templateKeys({ features: selected, permissions: extra } = {}) {
   }
   for (const item of extra || []) {
     const raw = typeof item === 'string' ? item : item.key + ':' + item.type
-    wanted.add(raw === 'challenge_widgets:edit' ? permissions.turnstile : raw)
+    wanted.add(raw === 'turnstile:edit' ? permissions.turnstile : raw)
   }
   return Object.values(permissions).filter(key => wanted.has(key))
 }
@@ -49,7 +48,7 @@ export function templateKeys({ features: selected, permissions: extra } = {}) {
 export function upgradeFeatures(report, target) {
   const requested = requirements[target] || []
   const missingSet = new Set(
-    (report?.missingKeys || []).map(k => (k === 'challenge_widgets:edit' ? permissions.turnstile : k))
+    (report?.missingKeys || []).map(k => (k === 'turnstile:edit' ? permissions.turnstile : k))
   )
   return features.filter(key => {
     const cap = report?.capabilities?.[key]

@@ -266,25 +266,33 @@ test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列'
   assert.match(component('NotificationChannelFields'), /channel\.type === 'webhook' && key === 'body'/)
 })
 
-test('内嵌向导仅保留用户级外链，三栏清单对 Turnstile 与 Edge WAF 标出核对提示并支持减弱动效', async () => {
+test('内嵌向导仅保留用户级外链，6 项模板键含 challenge_widgets:edit 与 zone_waf:edit 且无误导性补勾徽标', async () => {
+  const extractPerms = markup => {
+    const rawHref = markup.match(/href="([^"]+)"/)?.[1]?.replace(/&amp;/g, '&') || ''
+    return JSON.parse(new URL(rawHref).searchParams.get('permissionGroupKeys'))
+  }
   const html = await render('TokenWizard', { target: 'turnstile', report: { missingKeys: ['dns:edit'] } })
   assert.equal(html.match(/<a /g).length, 1)
   assert.match(html, /href="https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=.*&amp;accountId=%2A&amp;zoneId=all&amp;name=CFSMX"/)
+  const targetedPerms = extractPerms(html)
+  assert.ok(targetedPerms.some(p => p.key === 'challenge_widgets' && p.type === 'edit'))
+  assert.equal(targetedPerms.some(p => p.key === 'turnstile'), false)
   assert.doesNotMatch(html, /role="radiogroup"/)
   assert.doesNotMatch(html, /to=\/:account\/api-tokens/)
   assert.equal(html.match(/<td /g).length, 9)
-  assert.match(html, /Account<\/td>.*Turnstile.*Turnstile Sites.*<\/td>.*Edit.*data-manual-verify-badge/s)
-  assert.equal((html.match(/data-manual-verify-badge/g) || []).length, 1)
-  assert.match(html, /data-manual-verify-tip/)
+  assert.match(html, /Account<\/td>.*Turnstile Sites \(Turnstile\)<\/td>.*Edit<\/td>/s)
+  assert.doesNotMatch(html, /data-manual-verify-badge|data-manual-verify-tip/)
   assert.match(html, /aria-expanded="true"/)
   assert.match(html, /cf-collapse-grid.*cf-collapse-inner/s)
-  assert.equal(settingsZh.manualVerifyBadge, '请在 CF 页面核对/补勾')
 
-  // Default all-6-features render marks exactly Turnstile & Edge WAF for manual verification
+  // Default all-6-features render prefills all 6 keys (including challenge_widgets:edit & zone_waf:edit) without manual-verify badges
   const fullHtml = await render('TokenWizard', { target: '' })
+  const fullPerms = extractPerms(fullHtml)
+  assert.ok(fullPerms.some(p => p.key === 'challenge_widgets' && p.type === 'edit'))
+  assert.ok(fullPerms.some(p => p.key === 'zone_waf' && p.type === 'edit'))
+  assert.equal(fullPerms.some(p => p.key === 'turnstile'), false)
   assert.equal(fullHtml.match(/<td /g).length, 18)
-  assert.equal((fullHtml.match(/data-manual-verify-badge/g) || []).length, 2)
-  assert.match(fullHtml, /Zone WAF<\/span>.*<\/td>.*Edit.*data-manual-verify-badge/s)
+  assert.doesNotMatch(fullHtml, /data-manual-verify-badge|data-manual-verify-tip/)
 
   const css = read('styles/main.css')
   assert.match(css, /grid-template-rows 240ms cubic-bezier\(0.23, 1, 0.32, 1\)/)

@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { Icon } from '@iconify/vue'
 import { buildCloudflareTokenTemplateUrl } from '../../utils/adminApi.js'
 import {
-  USER_TOKEN_MANUAL_VERIFY_FEATURES,
   consoleGroups,
   features,
   permissions,
@@ -16,7 +15,6 @@ const props = defineProps({ report: Object, target: { type: String, default: nul
 defineEmits(['open', 'close'])
 const open = computed(() => props.target !== null)
 const selected = ref([...features])
-const needsManualVerify = key => USER_TOKEN_MANUAL_VERIFY_FEATURES.includes(key)
 
 watch(() => props.target, target => {
   selected.value = target ? upgradeFeatures(props.report, target) : [...features]
@@ -26,19 +24,15 @@ const rows = computed(() => {
   const keys = templateKeys({ features: selected.value })
   return features.filter(key => keys.includes(permissions[key]))
 })
-const hasManualVerifyRows = computed(() => rows.value.some(needsManualVerify))
 const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.value }))
 </script>
 
 <template>
   <div data-setting-id="cf_wizard" class="rounded-xl border border-input" @reveal-setting="!open && $emit('open')"
     @keydown.esc.stop="$emit('close')">
-    <div class="space-y-2 p-3">
+    <div class="p-3">
       <a :href="url" class="inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950"
         target="_blank" rel="noopener noreferrer">{{ t(open ? 'goCreate' : 'createDedicated') }} ↗</a>
-      <p v-if="hasManualVerifyRows" data-manual-verify-tip class="text-xs leading-5 text-amber-900 dark:text-amber-200">
-        {{ t('manualVerifyActionTip', { count: rows.length }) }}
-      </p>
     </div>
     <button type="button" data-focus-anchor class="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-muted"
       :aria-expanded="open" aria-controls="token-options" @click="$emit(open ? 'close' : 'open')">
@@ -78,19 +72,8 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
             <tbody>
               <tr v-for="key in rows" :key="key" class="border-b border-border">
                 <td class="px-2 py-1.5">{{ consoleGroups[key][0] }}</td>
-                <td class="px-2 py-1.5">
-                  <span>{{ consoleGroups[key][1] }}</span>
-                  <span v-if="key === 'turnstile'" class="ml-1 text-muted-foreground">{{ t('turnstileGroupAlias') }}</span>
-                </td>
-                <td class="px-2 py-1.5">
-                  <span class="inline-flex flex-wrap items-center gap-1.5">
-                    <span>{{ consoleGroups[key][2] }}</span>
-                    <span v-if="needsManualVerify(key)" data-manual-verify-badge
-                      class="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-950 dark:bg-amber-950 dark:text-amber-200">
-                      {{ t('manualVerifyBadge') }}
-                    </span>
-                  </span>
-                </td>
+                <td class="px-2 py-1.5">{{ consoleGroups[key][1] }}</td>
+                <td class="px-2 py-1.5">{{ consoleGroups[key][2] }}</td>
               </tr>
             </tbody>
           </table>

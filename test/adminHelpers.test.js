@@ -178,10 +178,11 @@ test('buildCloudflareTokenTemplateUrl generates official CFSMX user token preset
     { key: 'zone', type: 'read' },
     { key: 'account_analytics', type: 'read' },
     { key: 'dns', type: 'edit' },
-    { key: 'turnstile', type: 'edit' },
+    { key: 'challenge_widgets', type: 'edit' },
     { key: 'zone_waf', type: 'edit' },
     { key: 'workers_routes', type: 'edit' }
   ])
+  assert.equal(perms.some(p => p.key === 'turnstile'), false)
 
   const scopedUrl = buildCloudflareTokenTemplateUrl({ accountId: 'a1b2'.repeat(8) })
   assert.match(scopedUrl, /^https:\/\/dash\.cloudflare\.com\/profile\/api-tokens\?permissionGroupKeys=.*&accountId=%2A&zoneId=all&name=CFSMX$/)

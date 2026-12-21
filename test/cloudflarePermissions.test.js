@@ -28,7 +28,11 @@ test('按功能创建用户级模板固定 Zone Read，叠加权限去重并限�
   assert.deepEqual(template({ features: ['workers_routes', 'dns'], permissions: ['dns:edit'], accountId: options.accountId }),
     ['zone:read', 'dns:edit', 'workers_routes:edit'])
   assert.deepEqual(template({ permissions: [{ key: 'zone_waf', type: 'edit' }] }), ['zone:read', 'zone_waf:edit'])
-  assert.deepEqual(template({ permissions: ['challenge_widgets:edit'] }), ['zone:read', 'turnstile:edit'])
+  assert.deepEqual(template({ permissions: ['turnstile:edit'] }), ['zone:read', 'challenge_widgets:edit'])
+  assert.deepEqual(template({ permissions: ['challenge_widgets:edit'] }), ['zone:read', 'challenge_widgets:edit'])
+  assert.ok(template().includes('challenge_widgets:edit'))
+  assert.ok(template().includes('zone_waf:edit'))
+  assert.equal(template().includes('turnstile:edit'), false)
 })
 
 test('每项权限单独控制折叠头，未检测默认锁门，已有密钥仅允许手动配置', () => {
@@ -86,7 +90,7 @@ test('被动诊断 cfat_ 账号级 Token 不支持 Turnstile 并透出 HTTP 400 
     status: 'error',
     ok: false,
     httpStatus: 400,
-    requiredKey: 'turnstile:edit',
+    requiredKey: 'challenge_widgets:edit',
     message: 'Cloudflare Turnstile 检测失败（HTTP 400：Invalid pagination）'
   }
   const { gates: badReqGates, matrix: badReqMatrix } = permissionMatrix(badReqReport, options, key => key)

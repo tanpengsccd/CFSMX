@@ -109,7 +109,7 @@
     "turnstile": {
       "status": "denied",
       "ok": false,
-      "requiredKey": "turnstile:edit",
+      "requiredKey": "challenge_widgets:edit",
       "message": "缺少 Account Turnstile 权限（Account → Turnstile → Edit）"
     },
     "waf": {
@@ -128,7 +128,7 @@
     }
   },
   "missingKeys": [
-    "turnstile:edit",
+    "challenge_widgets:edit",
     "zone_waf:edit",
     "workers_routes:edit"
   ]
@@ -152,15 +152,15 @@
 
 #### `missingKeys` 与 Cloudflare 官方 `permissionGroupKeys` 映射
 
-`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端向导仅生成**用户级 API Token** 模板链接（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=%2A&zoneId=all&name=CFSMX`；因 Cloudflare 账号级 Token `cfat_` 官方不支持 Turnstile），按 `:` 拆分为 `{ key, type }`。由于 `turnstile` 与 `zone_waf` 不在 Cloudflare 官方 User Token URL 短键参考表内，可能被控制台静默跳过预填，前端三栏权限对照表对这两项显式标注「请在 CF 页面核对/补勾」：
+`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端向导仅生成**用户级 API Token** 模板链接（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=%2A&zoneId=all&name=CFSMX`；因 Cloudflare 账号级 Token `cfat_` 官方不支持 Turnstile），按 `:` 拆分为 `{ key, type }`。6 项权限键（含 `challenge_widgets:edit` 与 `zone_waf:edit`）均已通过真实 Cloudflare 控制台验证，可在摘要页 6/6 自动预填；前端保留默认折叠的三栏手动对照表作为备用参考：
 
 | 能力键 | `requiredKey` | `permissionGroupKeys` 项 | Cloudflare 控制台权限项 | 对应功能 |
 | --- | --- | --- | --- | --- |
 | `zones` | `zone:read` | `{"key":"zone","type":"read"}` | Zone → Zone → Read | Token 有效性、Zone 列表与目标 Zone 定位 |
 | `analytics` | `account_analytics:read` | `{"key":"account_analytics","type":"read"}` | Account → Account Analytics → Read | Cloudflare 免费额度统计（D1 / Workers / DO） |
 | `dns` | `dns:edit` | `{"key":"dns","type":"edit"}` | Zone → DNS → Edit | DDNS 自动/手动同步与隐藏上报域 DNS 建路 |
-| `turnstile` | `turnstile:edit` | `{"key":"turnstile","type":"edit"}` | Account → Turnstile（或 Turnstile Sites）→ Edit | Turnstile Widget 一键自动配置（需在 CF 页面核对/补勾；仅用户级 Token 支持） |
-| `waf` | `zone_waf:edit` | `{"key":"zone_waf","type":"edit"}` | Zone → Zone WAF → Edit | Edge WAF 自定义规则与 10s 限流同步（需在 CF 页面核对/补勾） |
+| `turnstile` | `challenge_widgets:edit` | `{"key":"challenge_widgets","type":"edit"}` | Account → Turnstile Sites (Turnstile) → Edit | Turnstile Widget 一键自动配置（仅用户级 Token 支持） |
+| `waf` | `zone_waf:edit` | `{"key":"zone_waf","type":"edit"}` | Zone → Zone WAF → Edit | Edge WAF 自定义规则与 10s 限流同步 |
 | `workers_routes` | `workers_routes:edit` | `{"key":"workers_routes","type":"edit"}` | Zone → Workers Routes → Edit | 隐藏上报域零 CT Workers Route 自动建路 |
 
 ### 预览 cf_waf_preview

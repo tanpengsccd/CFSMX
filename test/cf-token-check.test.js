@@ -354,11 +354,11 @@ test('cf_token_check probes all 6 capabilities: mixed ok/denied, WAF 404=ok vs 4
     assert.equal(res.capabilities.workers_routes.status, 'denied');
 
     assert.deepEqual(res.missingKeys, [
-      'turnstile:edit',
+      'challenge_widgets:edit',
       'zone_waf:edit',
       'workers_routes:edit'
     ]);
-    assert.equal(res.capabilities.turnstile.requiredKey, 'turnstile:edit');
+    assert.equal(res.capabilities.turnstile.requiredKey, 'challenge_widgets:edit');
     assert.match(res.capabilities.turnstile.message, /Account → Turnstile → Edit/);
     assert.ok(calls.some(c => c.pathname === '/client/v4/zones/zone_demo/dns_records' && c.search === '?per_page=1'));
     assert.ok(calls.some(c => c.pathname === `/client/v4/accounts/${VALID_ACCOUNT_ID}/challenges/widgets` && c.search === '?per_page=5'));
@@ -475,10 +475,10 @@ test('cf_token_check probes all 6 capabilities: mixed ok/denied, WAF 404=ok vs 4
     assert.equal(res.capabilities.zones.status, 'ok');
     assert.equal(res.capabilities.turnstile.status, 'denied');
     assert.equal(res.capabilities.turnstile.ok, false);
-    assert.equal(res.capabilities.turnstile.requiredKey, 'turnstile:edit');
+    assert.equal(res.capabilities.turnstile.requiredKey, 'challenge_widgets:edit');
     assert.equal(res.capabilities.turnstile.unsupportedByAccountToken, true);
     assert.match(res.capabilities.turnstile.message, /账号级 Token（cfat_）.*用户级 Token/);
-    assert.deepEqual(res.missingKeys, ['turnstile:edit']);
+    assert.deepEqual(res.missingKeys, ['challenge_widgets:edit']);
 
     // turnstileService auto-setup mirrors passive cfat_ diagnostic when invoked directly
     const setupRes = await autoSetupCloudflareTurnstile({

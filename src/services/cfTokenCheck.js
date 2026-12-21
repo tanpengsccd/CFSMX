@@ -31,7 +31,7 @@ export const CF_TOKEN_REQUIRED_KEYS = Object.freeze({
   zones: 'zone:read',
   analytics: 'account_analytics:read',
   dns: 'dns:edit',
-  turnstile: 'turnstile:edit',
+  turnstile: 'challenge_widgets:edit',
   waf: 'zone_waf:edit',
   workers_routes: 'workers_routes:edit'
 });

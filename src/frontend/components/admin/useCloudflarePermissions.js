@@ -41,9 +41,9 @@ export function useCloudflarePermissions(form, security, hasKeys, active, loadin
       const res = await adminPost(payload, apiIndex, { timeoutMs: 60000 })
       if (current !== version) return
       report.value = res.data?.success ? res.data : null
-      // 兼容旧版后端可能返回的 challenge_widgets:edit，统一归一化为 turnstile:edit。
+      // 兼容旧版后端可能返回的 turnstile:edit，统一归一化为实测生效的 challenge_widgets:edit。
       if (report.value?.missingKeys) {
-        report.value.missingKeys = report.value.missingKeys.map(key => key === 'challenge_widgets:edit' ? 'turnstile:edit' : key)
+        report.value.missingKeys = report.value.missingKeys.map(key => key === 'turnstile:edit' ? 'challenge_widgets:edit' : key)
       }
       if (!report.value) failure.value = res.data?.message || res.message || t('checkFailed')
     } catch {
