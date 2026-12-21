@@ -352,7 +352,7 @@ test('安装使用独立上报地址与多面板提示，Docker 隐藏实例，�
     assert.match(source, /t\('multiPanelInstallHint'\)/)
   }
   assert.match(modals[0], /t\('pingSource'\)[\s\S]*v-model.trim="pingSource"/)
-  assert.match(modals[0], /pingSource: pingSource.value/)
+  assert.match(modals[0], /pingSource: targetOs.value === 'docker' \? '' : pingSource.value/)
   assert.match(modals[0], /v-if="targetOs !== 'docker'"[\s\S]*v-model.trim="instance"/)
   assert.match(modals[2], /v-if="instanceHasInvalidChars && !deleteAllInstances"/)
 })

@@ -156,8 +156,8 @@ test('批量限速标注中英必填，单机 DDNS 依赖紧邻下方折叠头',
   assert.match(zh.batchThrottleRequired, /必填/)
   assert.match(en.batchThrottleRequired, /required/)
   const edit = component('EditServerModal')
-  assert.equal(edit.match(/<DdnsDependencies/g)?.length, 1)
-  assert.match(edit, /v-model="form.name"[\s\S]*?<DdnsDependencies[^>]*>\s*<div[^>]*>\s*<button[^>]*@click="ddnsOpen = !ddnsOpen"/)
+  assert.doesNotMatch(edit, /ddnsForm|ddns_save|DdnsDependencies/)
+  assert.match(edit, /<QuickDdnsModal v-if="configuringDdns && open"/)
 })
 
 test('Webhook 模板仅在各自的渠道卡片中编辑', () => {
@@ -217,4 +217,57 @@ test('主题商店使用中徽标在 320px 窄屏保持单行不折断', () => {
     assert.match(tag, /\bshrink-0\b/)
     assert.match(tag, /\bwhitespace-nowrap\b/)
   }
+})
+
+import { normalizeThemeOptions } from '../src/frontend/composables/useThemeOptions.js'
+import { applyServerPerfDefaults, usePerformanceSettings } from '../src/frontend/composables/usePerformanceSettings.js'
+
+test('访客默认值单一保存，兼容旧地图字段，本机地图与省电独立', () => {
+  const settings = component('AdminSettingsView')
+  assert.doesNotMatch(settings, /form\.display_mode|turnstileMode|wss_report_hours|long_history_points/)
+  assert.doesNotMatch(settings.split('v-model="form.default_language"')[1].split('/>')[0], /zh-TW|日本語/)
+  assert.match(settings, /mode: 'managed'/)
+  assert.match(settings, /appearance\.defaultViewMode/)
+  assert.match(settings, /v-if="hasExternalTheme".*theme_extra/)
+  assert.match(settings, /theme_options: \{ ...extensions, ...fields/)
+  assert.equal(normalizeThemeOptions({ defaultShowWorldMap: true }).showWorldMap, true)
+  assert.equal(normalizeThemeOptions({ defaultShowWorldMap: true, showWorldMap: false }).showWorldMap, false)
+  const { perf, isLightweightMode } = usePerformanceSettings()
+  applyServerPerfDefaults({ defaultShowWorldMap: true })
+  assert.equal(perf.showWorldMap, true)
+  isLightweightMode.value = true
+  assert.equal(perf.showWorldMap, true)
+  assert.equal(perf.enableAnimations, false)
+  assert.equal(perf.enableChartAnimation, false)
+  isLightweightMode.value = false
+  assert.doesNotMatch(component('AdminSidebar'), /PerformancePopover|ThemeOptionsModal/)
+  assert.doesNotMatch(component('../AppHeader'), /ThemeOptionsModal/)
+  const dashboard = component('../../views/Dashboard')
+  assert.equal(dashboard.match(/data-latency-window-select/g)?.length, 1)
+  assert.match(dashboard, /perf.showWorldMap = !perf.showWorldMap/)
+  assert.doesNotMatch(component('../NodeList'), /change-latency-window|<select/)
+})
+
+test('Docker 切换清理不受支持参数，编辑节点仅跳转 DDNS', () => {
+  const copy = component('CopyCommandModal')
+  assert.match(copy, /if \(os === 'docker'\) ghProxy.value = pingSource.value = instance.value = ''/)
+  for (const key of ['ghProxy', 'pingSource']) {
+    assert.ok(copy.includes(key + ": targetOs.value === 'docker' ? ''"))
+    assert.match(copy, new RegExp('v-if="targetOs !== .docker."[^>]*>\\s*(?:<label[^>]*>)?\\s*{{ t...?' + key))
+  }
+  assert.match(copy, /<CollapsibleSection id="install_options"/)
+  assert.doesNotMatch(component('EditServerModal'), /ddns_save|ddns_sync/)
+})
+
+test('旧口令仅提供清除，管理端移除重复入口', () => {
+  const account = component('AdminAccountView')
+  assert.match(account, /v-if="hasLegacyPassword"/)
+  assert.doesNotMatch(account, /form\.app_password/)
+  assert.match(component('AdminSettingsView'), /saveChangedSettings\(\{ app_password: '' \}/)
+  assert.doesNotMatch(component('SecurityCenter'), /agent_report_host_block_web/)
+  assert.match(component('SecurityCenter'), /<CollapsibleSection id="ua"/)
+  const api = component('AdminApiMcpView')
+  assert.doesNotMatch(api, /stdio|envKeyConfigured/)
+  assert.equal(api.match(/in addresses/g)?.length, 1)
+  assert.doesNotMatch(component('AdminDatabaseView'), /upgrade-db|upgradeDb/)
 })

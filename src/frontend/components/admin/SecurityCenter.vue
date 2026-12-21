@@ -22,7 +22,6 @@ const summary = computed(() => {
 })
 const zh = computed(() => currentLang.value === 'zh')
 const switches = computed(() => [
-  ['agent_report_host_block_web', zh.value ? '上报域拒绝网页访问' : 'Reject web traffic on the report host', zh.value ? 'Worker 对非上报请求返回空 404。Edge 同步后始终隔离静态资源。' : 'Worker returns an empty 404. Edge always isolates static files after sync.'],
   ['agent_allow_legacy_update', zh.value ? '迁移期保留 /update' : 'Keep /update during migration', zh.value ? '未配置动态路径时，默认入口始终有效。' : 'Always available when no custom path is set.'],
   ['agent_report_host_only', zh.value ? '仅允许独立域上报' : 'Accept reports on the private host only', t('hostOnlyCaution')],
   ['agent_ws_require_handshake_auth', zh.value ? '强制 WebSocket 握手认证' : 'Require WebSocket handshake authentication', zh.value ? '须先升级全部 Go 探针，确认支持 X-CFSM-Secret 或 Bearer 握手头，否则旧探针将断连。' : 'Upgrade all Go agents to send X-CFSM-Secret or Bearer headers first. Older agents will disconnect.']
@@ -56,10 +55,10 @@ const generate = () => {
           <Icon icon="tabler:dice" width="16" />{{ zh ? '一键生成 144 位高熵路径' : 'Generate 144-bit path' }}
         </button>
       </div>
-    <div>
+    <CollapsibleSection id="ua" :title="t('secCustomUa')" :badge="ua && ua !== 'cfsm' ? t('customized') : t('stateDefault')">
       <label for="agent-ua">{{ t('secCustomUa') }}</label><FieldHelpTip :text="t('helpUA')" />
-      <input id="agent-ua" data-setting-id="ua" class="setting-input" v-model.trim="ua">
-    </div>
+      <input id="agent-ua" class="setting-input" v-model.trim="ua">
+    </CollapsibleSection>
     <div v-if="reportChanged" class="notice space-y-2">
       <p>{{ t('reportChanged') }}</p>
       <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>

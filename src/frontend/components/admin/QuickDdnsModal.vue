@@ -107,19 +107,16 @@ const saveDdns = async ({ syncNow = false } = {}) => {
   errorMsg.value = ''
   busy.value = syncNow ? 'sync' : 'save'
   try {
-    const saveRes = await adminPost({
-      action: 'ddns_save',
-      server_id: props.server.id,
-      config: {
-        enabled: form.enabled,
-        domain: domains.join(','),
-        domains,
-        record_types: recordTypes,
-        proxied: form.proxied,
-        ttl: form.proxied ? 1 : (Number(form.ttl) || 1),
-        zone_id: form.zone_id.trim()
-      }
-    }, props.apiIndex)
+    const config = {
+      enabled: form.enabled,
+      domain: domains.join(','),
+      domains,
+      record_types: recordTypes,
+      proxied: form.proxied,
+      ttl: form.proxied ? 1 : (Number(form.ttl) || 1),
+      zone_id: form.zone_id.trim()
+    }
+    const saveRes = await adminPost({ action: 'ddns_save', server_id: props.server.id, config }, props.apiIndex)
 
     if (saveRes.error) {
       errorMsg.value = saveRes.error
@@ -135,7 +132,7 @@ const saveDdns = async ({ syncNow = false } = {}) => {
       if (syncRes.error || syncRes.data?.ok === false) {
         const detail = syncRes.data?.results?.[0]?.error || syncRes.error || t('ddnsError')
         errorMsg.value = detail
-        emit('updated')
+        emit('updated', config)
         return
       }
       const comment = syncRes.data?.results?.[0]?.comment || ''
@@ -144,7 +141,7 @@ const saveDdns = async ({ syncNow = false } = {}) => {
       showAdminToast(t('ddnsSavedToast'), 'success')
     }
 
-    emit('updated')
+    emit('updated', config)
     emit('close')
   } finally {
     busy.value = ''

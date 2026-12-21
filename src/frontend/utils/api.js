@@ -185,30 +185,6 @@ export const updateCachedThemeOptions = (nextThemeOptions, apiIndex = 0) => {
 }
 
 /**
- * 6. POST /api/theme_options — write theme's own runtime configuration (JWT required).
- */
-export const saveThemeOptions = async (themeOptions, apiIndex = 0) => {
-  if (!themeOptions || typeof themeOptions !== 'object' || Array.isArray(themeOptions)) {
-    throw new Error('invalidThemeOptionsFormat')
-  }
-  const result = await http.postByIndex(
-    '/api/theme_options',
-    { theme_options: themeOptions },
-    apiIndex,
-    { includeAuth: true, autoRedirect: false }
-  )
-  if (result.error) {
-    const err = new Error(result.error)
-    err.status = result.status
-    err.code = result.code
-    throw err
-  }
-  const saved = result.data?.theme_options ?? themeOptions
-  updateCachedThemeOptions(saved, apiIndex)
-  return saved
-}
-
-/**
  * 2. GET /api/servers — Shield refreshes are scoped to the affected site.
  */
 export const fetchServersAll = async (index) => {

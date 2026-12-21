@@ -5,20 +5,15 @@ import { showAdminToast } from '../../composables/useAdminSession.js'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 import {
   adminPost,
-  matchesDdnsAddress,
   adminSettingUrl,
   BILLING_CYCLES,
   CURRENCY_OPTIONS,
-  DDNS_TTL_OPTIONS,
-  ddnsFlagsToRecordTypes,
-  ddnsRecordTypesToFlags,
   normalizeBillingCycle,
   parseDdnsDomains
 } from '../../utils/adminApi.js'
 import { currentLang, t } from './i18n.js'
-import DdnsDependencies from './DdnsDependencies.vue'
+import QuickDdnsModal from './QuickDdnsModal.vue'
 import { validThrottle } from './dependencies.js'
-import DdnsDomainTagInput from './DdnsDomainTagInput.vue'
 import LockedControlGuard from './LockedControlGuard.vue'
 import SegmentedControl from './SegmentedControl.vue'
 
@@ -34,10 +29,9 @@ const props = defineProps({
 const emit = defineEmits(['close', 'saved'])
 
 const saving = ref(false)
-const ddnsBusy = ref('')
 const errorMsg = ref('')
 const assetOpen = ref(false)
-const ddnsOpen = ref(false)
+const configuringDdns = ref(false)
 const extraJsonText = ref('')
 
 const form = reactive({
@@ -92,29 +86,9 @@ const form = reactive({
   }
 })
 
-const ddnsTagRef = ref(null)
-
-const ddnsForm = reactive({
-  enabled: false,
-  domain: '',
-  recordA: true,
-  recordAAAA: true,
-  proxied: false,
-  ttl: 1,
-  zone_id: ''
-})
-
-const ddnsDomainsList = computed(() => parseDdnsDomains(ddnsForm.domain))
-const issue = computed(() => props.globalDdnsEnabled ? props.ddnsLock : 'globalDdnsOff')
-const syncReason = computed(() => {
-  if (issue.value) return t(issue.value)
-  if (!ddnsDomainsList.value.length) return t('ddnsDomainRequiredLockReason')
-  const flags = { a: ddnsForm.recordA, aaaa: ddnsForm.recordAAAA }
-  if (!flags.a && !flags.aaaa) return t('ddnsRecordTypeRequired')
-  return matchesDdnsAddress(props.server, flags) ? '' : t('ddnsFamily')
-})
-const ddnsCanSync = computed(() => !syncReason.value)
-
+const updatedDdns = ref(null)
+const ddns = computed(() => updatedDdns.value || props.server?.ddns)
+const domains = computed(() => parseDdnsDomains(ddns.value?.domain || ''))
 const isTruthy = (v) => v === true || v === 1 || v === '1' || v === 'true'
 const hasTrafficLimit = computed(() => {
   const n = Number(form.traffic_limit)
@@ -148,8 +122,9 @@ const cycleLabel = (item) => (currentLang.value === 'zh' ? item.labelZh : item.l
 const currencyLabel = (item) => `${item.symbol} ${currentLang.value === 'zh' ? item.nameZh : item.nameEn}`
 
 watch(
-  () => [props.open, props.server],
-  ([isOpen, srv]) => {
+  () => [props.open, props.server?.id],
+  ([isOpen]) => {
+    const srv = props.server
     if (!isOpen || !srv) return
     errorMsg.value = ''
     form.id = srv.id || ''
@@ -206,73 +181,9 @@ watch(
     extraJsonText.value = extraKeys.length ? JSON.stringify(form.asset_meta.extra) : ''
     assetOpen.value = Boolean(meta.provider || meta.ssh_host || meta.ssh_alias || meta.purpose || extraKeys.length)
 
-    const ddns = srv.ddns || {}
-    const flags = ddnsRecordTypesToFlags(ddns.domain ? ddns.record_types : 'both')
-    ddnsForm.enabled = Boolean(ddns.enabled)
-    ddnsForm.domain = ddns.domain || ''
-    ddnsForm.recordA = flags.a
-    ddnsForm.recordAAAA = flags.aaaa
-    ddnsForm.proxied = Boolean(ddns.proxied)
-    ddnsForm.ttl = Number(ddns.ttl) || 1
-    ddnsForm.zone_id = ddns.zone_id || ''
-    ddnsOpen.value = Boolean(ddns.domain || ddns.enabled)
   },
   { immediate: true }
 )
-
-const saveDdns = async ({ syncAfter = false } = {}) => {
-  if (!form.id || ddnsBusy.value) return
-  if (ddnsTagRef.value && !ddnsTagRef.value.commitDraft()) return
-  if (syncAfter && syncReason.value) {
-    errorMsg.value = syncReason.value
-    return
-  }
-  const domains = parseDdnsDomains(ddnsForm.domain)
-  const recordTypes = ddnsFlagsToRecordTypes({ a: ddnsForm.recordA, aaaa: ddnsForm.recordAAAA })
-  if (!recordTypes) {
-    errorMsg.value = t('ddnsRecordTypeRequired')
-    return
-  }
-  if ((ddnsForm.enabled || syncAfter) && domains.length === 0) {
-    errorMsg.value = t('ddnsDomainRequiredLockReason')
-    return
-  }
-  ddnsBusy.value = syncAfter ? 'sync' : 'save'
-  errorMsg.value = ''
-  try {
-    const saveRes = await adminPost({
-      action: 'ddns_save',
-      server_id: form.id,
-      config: {
-        enabled: ddnsForm.enabled,
-        domain: domains.join(','),
-        domains,
-        record_types: recordTypes,
-        proxied: ddnsForm.proxied,
-        ttl: ddnsForm.proxied ? 1 : (Number(ddnsForm.ttl) || 1),
-        zone_id: ddnsForm.zone_id.trim()
-      }
-    }, props.apiIndex)
-    if (saveRes.error) {
-      errorMsg.value = saveRes.error
-      return
-    }
-    if (syncAfter) {
-      const syncRes = await adminPost({ action: 'ddns_sync', server_id: form.id, force: true }, props.apiIndex)
-      const first = syncRes.data?.results?.[0]
-      if (syncRes.error || !first?.ok) {
-        errorMsg.value = first?.error || syncRes.error || 'DDNS sync failed'
-        return
-      }
-      showAdminToast(`${form.name}: ${first.comment || t('ddnsSyncSuccessToast')}`, 'success')
-    } else {
-      showAdminToast(`${form.name}: ${t('ddnsSavedToast')}`, 'success')
-    }
-    emit('saved')
-  } finally {
-    ddnsBusy.value = ''
-  }
-}
 
 const submit = async () => {
   if (saving.value || !form.name.trim() || extraJsonInvalid.value) return
@@ -347,7 +258,7 @@ const submit = async () => {
   }
 }
 
-const isVisible = computed(() => Boolean(props.open && props.server))
+const isVisible = computed(() => Boolean(props.open && props.server && !configuringDdns.value))
 useStackedModalLayer(isVisible, () => emit('close'), {
   canClose: () => !saving.value
 })
@@ -356,7 +267,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
 <template>
   <Teleport to="body">
     <div
-      v-if="open && server"
+      v-if="isVisible"
       role="dialog"
       aria-modal="true"
       class="fixed inset-0 z-[55] flex items-center justify-center bg-black/50 p-3 backdrop-blur-[3px] sm:p-4"
@@ -599,62 +510,10 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             </div>
           </div>
 
-          <DdnsDependencies :issue="issue" :server="server" :api-index="apiIndex" />
-          <div class="rounded-xl border border-border/70 bg-muted/20">
-            <button type="button" class="flex w-full items-center justify-between px-3.5 py-2.5 text-left font-semibold text-foreground" @click="ddnsOpen = !ddnsOpen">
-              <span class="flex items-center gap-1.5">
-                <Icon :icon="ddnsOpen ? 'tabler:chevron-down' : 'tabler:chevron-right'" width="15" height="15" />
-                <span>{{ t('ddnsQuickTitle') }}</span>
-              </span>
-              <span class="font-mono text-[11px] font-normal text-muted-foreground">
-                {{ ddnsDomainsList.length ? (ddnsDomainsList.length > 1 ? `${ddnsDomainsList[0]} +${ddnsDomainsList.length - 1}` : ddnsDomainsList[0]) : t('ddnsUnbound') }}
-              </span>
-            </button>
-            <div v-if="ddnsOpen" class="space-y-3 border-t border-border/60 px-3.5 py-3">
-              <div>
-                <label class="mb-1 block font-medium text-foreground">{{ t('ddnsMultiDomainLabel') }}</label>
-                <DdnsDomainTagInput ref="ddnsTagRef" v-model="ddnsForm.domain" @validation-error="msg => { errorMsg = msg }" />
-              </div>
-              <div class="flex flex-wrap items-center gap-4">
-                <label class="flex cursor-pointer items-center gap-2 font-medium text-foreground"><input v-model="ddnsForm.recordA" type="checkbox" class="size-4 accent-emerald-600"><span>{{ t('ddnsRecordA') }}</span></label>
-                <label class="flex cursor-pointer items-center gap-2 font-medium text-foreground"><input v-model="ddnsForm.recordAAAA" type="checkbox" class="size-4 accent-emerald-600"><span>{{ t('ddnsRecordAAAA') }}</span></label>
-              </div>
-              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label class="mb-1 block text-muted-foreground">{{ t('ddnsTtlLabel') }}</label>
-                  <LockedControlGuard :locked="ddnsForm.proxied" :reason="t('ddnsProxiedTtlLockReason')" :block="false">
-                    <SegmentedControl
-                      :model-value="ddnsForm.proxied ? 1 : ddnsForm.ttl"
-                      :options="DDNS_TTL_OPTIONS"
-                      :disabled="ddnsForm.proxied"
-                      size="sm"
-                      @update:model-value="v => { ddnsForm.ttl = Number(v) || 1 }"
-                    />
-                  </LockedControlGuard>
-                </div>
-                <div>
-                  <label class="mb-1 block text-muted-foreground">{{ t('ddnsZoneOverrideLabel') }}</label>
-                  <input v-model.trim="ddnsForm.zone_id" type="text" :placeholder="t('ddnsZoneOverridePlaceholder')" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
-                </div>
-              </div>
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div class="flex flex-wrap items-center gap-4">
-                  <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="ddnsForm.enabled" type="checkbox" class="accent-emerald-600"><span>{{ t('ddnsEnabledLabel') }}</span></label>
-                  <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="ddnsForm.proxied" type="checkbox" class="accent-emerald-600"><span>{{ t('ddnsProxyLabel') }}</span></label>
-                </div>
-                <div class="flex items-center gap-2">
-                  <button type="button" :disabled="Boolean(ddnsBusy)" class="h-7 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50" @click="saveDdns({ syncAfter: false })">
-                    {{ ddnsBusy === 'save' ? '...' : t('ddnsSaveOnly') }}
-                  </button>
-                  <LockedControlGuard :locked="!ddnsCanSync" :reason="syncReason" :block="false">
-                    <button type="button" :disabled="Boolean(ddnsBusy) || !ddnsCanSync" class="h-7 rounded-lg border border-emerald-500/50 bg-emerald-500/10 px-2.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300" @click="saveDdns({ syncAfter: true })">
-                      {{ ddnsBusy === 'sync' ? '...' : t('ddnsSaveAndSync') }}
-                    </button>
-                  </LockedControlGuard>
-                </div>
-              </div>
-              <p class="text-[11px] text-muted-foreground">{{ t('ddnsIndependentSaveHint') }}</p>
-            </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+            <span class="min-w-0 wrap-anywhere">DDNS · {{ ddns?.enabled ? t('stateOn') : t('stateOff') }}
+              · {{ domains[0] || t('ddnsUnbound') }} {{ domains.length > 1 ? '+' + (domains.length - 1) : '' }}</span>
+            <button type="button" :disabled="saving" class="action" @click="configuringDdns = true">{{ t('goDdns') }} ↗</button>
           </div>
 
           <p v-if="errorMsg" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">
@@ -679,4 +538,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
       </div>
     </div>
   </Teleport>
+  <QuickDdnsModal v-if="configuringDdns && open" open :server="server" :api-index="apiIndex"
+    :global-ddns-enabled="globalDdnsEnabled" :ddns-lock="ddnsLock"
+    @close="configuringDdns = false" @updated="config => { updatedDdns = config; emit('saved') }" />
 </template>

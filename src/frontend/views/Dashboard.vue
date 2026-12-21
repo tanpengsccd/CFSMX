@@ -1,4 +1,5 @@
 <script setup>
+import { LATENCY_TIMEFRAMES } from '../utils/constants.js'
 import { Icon } from '@iconify/vue'
 import ControlIcon from '../components/ui/ControlIcon.vue'
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -1072,6 +1073,11 @@ const handleOpenEditServer = async (server) => {
             {{ t('chip_' + key) }} <strong>{{ counts[key] }}</strong>
           </button>
         </div>
+        <button type="button" :aria-pressed="perf.showWorldMap" :aria-label="t('perfWorldMap')" :title="t('perfWorldMap')"
+          class="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs hover:bg-muted aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+          @click="perf.showWorldMap = !perf.showWorldMap">
+          <Icon icon="tabler:world" width="18" /><span class="hidden sm:inline">{{ t('perfWorldMap') }}</span>
+        </button>
         <button v-if="band === 's'" type="button" class="inline-flex items-center justify-center rounded-lg border border-border"
           :aria-label="t('dashboardOptions')" :aria-expanded="controlsOpen" @click="controlsOpen = !controlsOpen">
           <ControlIcon name="options" :size="18" />
@@ -1079,6 +1085,13 @@ const handleOpenEditServer = async (server) => {
       </div>
 
       <div v-show="controlsOpen || band !== 's'" class="space-y-3">
+        <label v-if="mergedSysConfig.show_three_net_details" class="cf-latency-window inline-flex items-center gap-2 text-xs">
+          {{ t('latencyWindowLabel') }}
+          <select class="cf-select rounded-lg border border-input bg-card px-2" data-latency-window-select
+            :title="t('latencyWindowTip')" :value="latencyWindow" @change="setLatencyWindow($event.target.value)">
+            <option v-for="key in LATENCY_TIMEFRAMES" :key="key" :value="key">{{ key === 'now' ? t('latencyWindowNow') : key }}</option>
+          </select>
+        </label>
       <!-- Subtle Reminder if nodes have DDNS enabled while global DDNS is OFF -->
       <div
         v-if="adminMode && !adminGlobalDdnsEnabled && hasAnyEnabledDdnsNode"
@@ -1445,7 +1458,6 @@ const handleOpenEditServer = async (server) => {
         @toggle-pin="toggleColumnPin"
         @resize-column="({ key, width }) => setColumnWidth(key, width)"
         @reset-column-width="resetColumnWidth"
-        @change-latency-window="setLatencyWindow"
         @layout-meta="meta => { tableLayoutMeta = meta }"
         @toggle-ddns="handleToggleDdns"
         @edit-ddns="handleEditDdns"
@@ -1469,7 +1481,6 @@ const handleOpenEditServer = async (server) => {
           :server="srv"
           v-model:expanded-key="expandedKey"
           :latency-window="latencyWindow"
-          @change-latency-window="setLatencyWindow"
           :is-logged-in="adminMode"
           @select-node="handleSelectNode"
           @open-ping="handleOpenPing"
@@ -1533,7 +1544,7 @@ const handleOpenEditServer = async (server) => {
         :auto-enable="quickDdnsAutoEnable"
         :api-index="quickDdnsServer?.apiIndex ?? selectedApiIndex"
         @close="quickDdnsServer = null"
-        @updated="loadAdminOverlay"
+        @updated="loadAdminOverlay()"
       />
       <AddServerModal
         :open="showAddModal"

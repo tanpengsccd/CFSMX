@@ -9,8 +9,6 @@ import { getApiBases, hasMultipleApiBases } from '../../utils/config.js'
 import { currentLang, t, toggleLanguage } from '../../utils/i18n.js'
 import { adminTabs, settingsSections } from './navigation.js'
 import ControlIcon from '../ui/ControlIcon.vue'
-import PerformancePopover from '../PerformancePopover.vue'
-import ThemeOptionsModal from '../ThemeOptionsModal.vue'
 import FieldHelpTip from './FieldHelpTip.vue'
 
 defineProps({ siteTitle: { type: String, default: 'CFSMX' } })
@@ -23,7 +21,6 @@ const {
 } = useAdminSession()
 const { themeMode, cycleThemeMode } = useTheme()
 const themeTitle = computed(() => t({ light: 'themeLight', dark: 'themeDark', auto: 'themeAuto' }[themeMode.value]))
-const showThemeOptions = ref(false)
 const icons = {
   servers: 'tabler:server-2', settings: 'tabler:settings', account: 'tabler:user-shield',
   apiMcp: 'tabler:plug-connected', database: 'tabler:database', themeStore: 'tabler:palette'
@@ -112,7 +109,6 @@ onBeforeUnmount(() => {
 })
 const utilities = computed(() => [
   ['preview', 'tabler:eye', t('visitorPreview'), toggleVisitorPreview],
-  ['options', 'tabler:adjustments', t('adminThemeOptions'), () => { closeDrawer(); showThemeOptions.value = true }],
   ['language', 'tabler:language', t('langSwitch') + ' · ' + (currentLang.value === 'zh' ? 'EN' : '中'), toggleLanguage],
   ['theme', '', themeTitle.value, cycleThemeMode],
   ['logout', 'tabler:logout', t('adminLogout'), () => emit('logout')]
@@ -171,7 +167,6 @@ const utilities = computed(() => [
           </select>
         </label>
         <FieldHelpTip block :disabled="expanded" :text="t('adminPerf')">
-          <PerformancePopover sidebar :expanded="expanded" />
         </FieldHelpTip>
         <FieldHelpTip v-for="[id, icon, label, run] in utilities" :key="id" block :disabled="expanded" :text="label">
           <button type="button" :aria-label="label" class="side-item" :class="{ logout: id === 'logout' }" @click="run">
@@ -183,7 +178,6 @@ const utilities = computed(() => [
       </div>
     </div>
   </aside>
-  <ThemeOptionsModal v-model:open="showThemeOptions" :api-index="selectedApiIndex" />
 </template>
 
 <style>

@@ -1,17 +1,6 @@
 import { readPreference } from '../utils/storage.js'
-import { computed, reactive, watch } from 'vue'
+import { ref, reactive, watch } from 'vue'
 import { STORAGE } from '../utils/constants.js'
-
-const VALID_THROTTLES = [1000, 2000, 3000]
-
-const DEFAULT_PERF = Object.freeze({
-  showWorldMap: false,
-  enableBackdropBlur: true,
-  enableAnimations: true,
-  showHomeSparklines: true,
-  enableChartAnimation: true,
-  renderThrottleMs: 1000
-})
 
 function loadStoredPerf() {
   try {
@@ -26,91 +15,39 @@ function loadStoredPerf() {
   }
 }
 
-function saveStoredPerf(state) {
-  try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.setItem(STORAGE.CLIENT_PERF_SETTINGS, JSON.stringify({
-      showWorldMap: Boolean(state.showWorldMap),
-      enableBackdropBlur: Boolean(state.enableBackdropBlur),
-      enableAnimations: Boolean(state.enableAnimations),
-      showHomeSparklines: Boolean(state.showHomeSparklines),
-      enableChartAnimation: Boolean(state.enableChartAnimation),
-      renderThrottleMs: VALID_THROTTLES.includes(state.renderThrottleMs) ? state.renderThrottleMs : 1000
-    }))
-  } catch {
-    // ignore
-  }
-}
-
 const stored = loadStoredPerf()
-const hasUserPerfOverride = Boolean(stored)
-
-const perfState = reactive({
-  showWorldMap: typeof stored?.showWorldMap === 'boolean' ? stored.showWorldMap : DEFAULT_PERF.showWorldMap,
-  enableBackdropBlur: typeof stored?.enableBackdropBlur === 'boolean' ? stored.enableBackdropBlur : DEFAULT_PERF.enableBackdropBlur,
-  enableAnimations: typeof stored?.enableAnimations === 'boolean' ? stored.enableAnimations : DEFAULT_PERF.enableAnimations,
-  showHomeSparklines: typeof stored?.showHomeSparklines === 'boolean' ? stored.showHomeSparklines : DEFAULT_PERF.showHomeSparklines,
-  enableChartAnimation: typeof stored?.enableChartAnimation === 'boolean' ? stored.enableChartAnimation : DEFAULT_PERF.enableChartAnimation,
-  renderThrottleMs: VALID_THROTTLES.includes(stored?.renderThrottleMs) ? stored.renderThrottleMs : DEFAULT_PERF.renderThrottleMs
+const mapOverride = ref(typeof stored?.showWorldMap === 'boolean' ? stored.showWorldMap : null)
+const siteMap = ref(false)
+const isLightweightMode = ref(stored?.lightweight ?? (stored?.enableBackdropBlur === false &&
+  stored.enableAnimations === false && stored.showHomeSparklines === false && stored.enableChartAnimation === false))
+const motion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+const reduced = ref(Boolean(motion?.matches))
+motion?.addEventListener?.('change', event => { reduced.value = event.matches })
+const perf = reactive({
+  get showWorldMap() { return mapOverride.value ?? siteMap.value },
+  set showWorldMap(value) { mapOverride.value = Boolean(value) },
+  get enableBackdropBlur() { return !isLightweightMode.value },
+  get enableAnimations() { return !isLightweightMode.value && !reduced.value },
+  get enableChartAnimation() { return this.enableAnimations },
+  get showHomeSparklines() { return !isLightweightMode.value },
+  get renderThrottleMs() { return isLightweightMode.value ? 2000 : 1000 }
 })
 
-const syncPerfDomClasses = () => {
+watch([mapOverride, isLightweightMode], ([showWorldMap, lightweight]) => {
+  try {
+    localStorage.setItem(STORAGE.CLIENT_PERF_SETTINGS, JSON.stringify({ showWorldMap, lightweight }))
+  } catch { /* 禁存储时仅当前页面生效 */ }
+})
+watch([isLightweightMode, reduced], () => {
   if (typeof document === 'undefined') return
-  document.documentElement.classList.toggle('perf-no-blur', !perfState.enableBackdropBlur)
-  document.documentElement.classList.toggle('perf-no-anim', !perfState.enableAnimations)
-}
+  document.documentElement.classList.toggle('perf-no-blur', !perf.enableBackdropBlur)
+  document.documentElement.classList.toggle('perf-no-anim', !perf.enableAnimations)
+}, { immediate: true })
 
-syncPerfDomClasses()
-
-watch(
-  () => ({ ...perfState }),
-  (next) => {
-    syncPerfDomClasses()
-    saveStoredPerf(next)
-  },
-  { deep: true }
-)
-
-export function applyServerPerfDefaults(themeOptions) {
-  if (hasUserPerfOverride) return
-  if (typeof themeOptions?.defaultShowWorldMap === 'boolean') {
-    perfState.showWorldMap = themeOptions.defaultShowWorldMap
-  }
+export function applyServerPerfDefaults(options) {
+  siteMap.value = (options?.showWorldMap ?? options?.defaultShowWorldMap) === true
 }
 
 export function usePerformanceSettings() {
-  const isLightweightMode = computed({
-    get() {
-      return (
-        !perfState.showWorldMap
-        && !perfState.enableBackdropBlur
-        && !perfState.enableAnimations
-        && !perfState.showHomeSparklines
-        && !perfState.enableChartAnimation
-        && perfState.renderThrottleMs >= 2000
-      )
-    },
-    set(enabled) {
-      if (enabled) {
-        perfState.showWorldMap = false
-        perfState.enableBackdropBlur = false
-        perfState.enableAnimations = false
-        perfState.showHomeSparklines = false
-        perfState.enableChartAnimation = false
-        perfState.renderThrottleMs = 2000
-      } else {
-        perfState.enableBackdropBlur = true
-        perfState.enableAnimations = true
-        perfState.showHomeSparklines = true
-        perfState.enableChartAnimation = true
-        perfState.renderThrottleMs = 1000
-      }
-    }
-  })
-
-  return {
-    perf: perfState,
-    isLightweightMode,
-    throttleOptions: VALID_THROTTLES
-  }
+  return { perf, isLightweightMode }
 }

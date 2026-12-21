@@ -25,7 +25,8 @@ const urls = computed(() => buildTokenUrls(baseOrigin.value))
 const addresses = computed(() => [
   [t('apiRootLabel'), urls.value.root],
   ['REST API v1', urls.value.rest],
-  ['MCP', urls.value.mcp]
+  ['MCP Streamable HTTP / OAuth 2.1', urls.value.mcp],
+  ['OpenAPI 3.1', baseOrigin.value + '/api/openapi.json']
 ])
 const nameInput = ref(null)
 const passwordInput = ref(null)
@@ -33,7 +34,6 @@ const loading = ref(false)
 const busy = ref(false)
 const tokens = ref([])
 const auditLogs = ref([])
-const envKeyConfigured = ref(false)
 
 // Issue Static Token Form
 const newName = ref('')
@@ -47,8 +47,6 @@ const revokingId = ref('')
 const revokePassword = ref('')
 
 const baseOrigin = computed(() => getApiBaseByIndex(props.apiIndex) || (typeof window !== 'undefined' ? window.location.origin : ''))
-const mcpEndpoint = computed(() => `${baseOrigin.value}/mcp`)
-const openApiEndpoint = computed(() => `${baseOrigin.value}/api/openapi.json`)
 
 const loadAll = async () => {
   loading.value = true
@@ -59,7 +57,6 @@ const loadAll = async () => {
     ])
     if (!tokRes.error && tokRes.data) {
       tokens.value = Array.isArray(tokRes.data.tokens) ? tokRes.data.tokens : []
-      envKeyConfigured.value = Boolean(tokRes.data.env_key_configured)
     }
     if (!logRes.error && logRes.data) {
       auditLogs.value = Array.isArray(logRes.data.logs) ? logRes.data.logs : []
@@ -77,22 +74,12 @@ const copyVal = async (val) => {
   }
 }
 
-const copySnippet = async (kind) => {
-  const snippet = kind === 'http'
-    ? JSON.stringify({
+const copySnippet = async () => {
+  const snippet = JSON.stringify({
         mcpServers: {
           'cfsmx': {
-            url: mcpEndpoint.value,
+            url: urls.value.mcp,
             headers: { Authorization: 'Bearer cfsmx_<YOUR_API_TOKEN>' }
-          }
-        }
-      }, null, 2)
-    : JSON.stringify({
-        mcpServers: {
-          'cfsmx': {
-            command: 'node',
-            args: ['scripts/mcp-stdio-bridge.mjs'],
-            env: { CFSMX_URL: baseOrigin.value, CFSMX_TOKEN: 'cfsmx_<YOUR_API_TOKEN>' }
           }
         }
       }, null, 2)
@@ -195,38 +182,24 @@ onMounted(loadAll)
         <div>
           <h2 class="text-sm font-bold text-foreground">{{ t('apiMcpQuickTitle') }}</h2>
           <p class="mt-0.5 text-muted-foreground">{{ t('apiMcpQuickDesc') }}</p>
-          <p class="mt-1 text-muted-foreground">{{ t('bridgeCompat') }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="copySnippet('http')">
+          <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="copySnippet">
             <Icon icon="tabler:code" width="14" height="14" />
             <span>{{ t('apiMcpCopyHttpBtn') }}</span>
-          </button>
-          <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted" @click="copySnippet('stdio')">
-            <Icon icon="tabler:terminal-2" width="14" height="14" />
-            <span>{{ t('apiMcpCopyStdioBtn') }}</span>
           </button>
         </div>
       </div>
 
-      <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div class="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5">
-          <div class="mb-1 text-[11px] text-muted-foreground">MCP Streamable HTTP / OAuth 2.1</div>
-          <div class="flex items-center justify-between gap-2">
-            <code class="truncate font-mono text-xs text-foreground">{{ mcpEndpoint }}</code>
-            <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground" @click="copyVal(mcpEndpoint)">
-              <Icon icon="tabler:copy" width="13" height="13" /><span>{{ t('copyBtn') }}</span>
-            </button>
+      <div class="mb-3 divide-y divide-border rounded-lg border border-border bg-muted/40 px-3">
+        <div v-for="[label, url] in addresses" :key="url" class="flex items-center gap-2 py-1.5">
+          <div class="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+            <span class="block shrink-0 text-[11px] text-muted-foreground sm:w-40">{{ label }}</span>
+            <code class="break-all font-mono text-foreground">{{ url }}</code>
           </div>
-        </div>
-        <div class="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5">
-          <div class="mb-1 text-[11px] text-muted-foreground">OpenAPI 3.1 Spec</div>
-          <div class="flex items-center justify-between gap-2">
-            <code class="truncate font-mono text-xs text-foreground">{{ openApiEndpoint }}</code>
-            <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground" @click="copyVal(openApiEndpoint)">
-              <Icon icon="tabler:copy" width="13" height="13" /><span>{{ t('copyBtn') }}</span>
-            </button>
-          </div>
+          <button type="button" :aria-label="t('copyBtn') + ' ' + label" class="inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-foreground hover:bg-muted" @click="copyVal(url)">
+            <Icon icon="tabler:copy" width="14" height="14" />{{ t('copyBtn') }}
+          </button>
         </div>
       </div>
     </section>
@@ -242,18 +215,6 @@ onMounted(loadAll)
           <Icon icon="tabler:refresh" width="13" height="13" :class="loading ? 'animate-spin' : ''" />
           <span class="sr-only sm:not-sr-only">{{ t('refreshCacheBtn') }}</span>
         </button>
-      </div>
-
-      <div class="mb-3 divide-y divide-border rounded-lg border border-border bg-muted/40 px-3">
-        <div v-for="[label, url] in addresses" :key="url" class="flex items-center gap-2 py-1.5">
-          <div class="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
-            <span class="block shrink-0 text-[11px] text-muted-foreground sm:w-40">{{ label }}</span>
-            <code class="break-all font-mono text-foreground">{{ url }}</code>
-          </div>
-          <button type="button" :aria-label="t('copyBtn') + ' ' + label" class="inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-foreground hover:bg-muted" @click="copyVal(url)">
-            <Icon icon="tabler:copy" width="14" height="14" />{{ t('copyBtn') }}
-          </button>
-        </div>
       </div>
 
       <p v-if="!tokens.length && !loading" class="py-6 text-center text-muted-foreground">{{ t('apiMcpTokensEmpty') }}</p>

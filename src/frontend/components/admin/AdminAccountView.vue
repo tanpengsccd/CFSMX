@@ -7,7 +7,8 @@ import PasskeyManager from './PasskeyManager.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import FieldHelpTip from './FieldHelpTip.vue'
 
-const props = defineProps({ form: Object, apiIndex: Number })
+defineEmits(['clear-legacy'])
+const props = defineProps({ hasLegacyPassword: Boolean, form: Object, apiIndex: Number })
 const changePassword = defineModel('changePassword', { type: Boolean })
 function togglePassword() {
   changePassword.value = !changePassword.value
@@ -61,10 +62,9 @@ const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.a
       <FieldHelpTip :text="t('helpPublic')" />
       <p class="notice">{{ t('privateRisk') }}</p>
     </div>
-    <div>
-      <label for="app-password">{{ t('secAppPassword') }}</label><FieldHelpTip :text="t('helpAppPassword')" />
-      <p class="notice my-2">{{ t('readonlyBypass') }}</p>
-      <input id="app-password" data-setting-id="app_password" v-model.trim="form.app_password" type="password" class="setting-input" autocomplete="new-password">
+    <div v-if="hasLegacyPassword" data-setting-id="app_password" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-3 text-amber-900 dark:text-amber-200">
+      {{ t('oldPassword') }}
+      <button type="button" class="action" @click="$emit('clear-legacy')">{{ t('clearOld') }}</button>
     </div>
     <div>
       <label for="jwt-secret">{{ t('secJwtSecret') }}</label><FieldHelpTip :text="t('helpJWT')" />

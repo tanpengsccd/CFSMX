@@ -132,7 +132,7 @@ const applyConfigResults = (configs) => {
   applyDefaultLanguage(primary.default_language)
 
   applyServerThemeOptions(primary.theme_options)
-  applyServerClientDefaults(primary.theme_options, primary.display_mode, valid[0].baseUrl)
+  applyServerClientDefaults(primary.theme_options, valid[0].baseUrl)
   applyServerPerfDefaults(primary.theme_options)
 
   probeNameConfig.value = {

@@ -1,6 +1,5 @@
 <script setup>
 import { computed } from 'vue'
-import { LATENCY_TIMEFRAMES } from '../utils/constants.js'
 import { formatAgentVersion, formatBytes, formatMb, formatSpeed, hasValidDiskIo, parseGpuInfo } from '../utils/format.js'
 import { currentLang, t } from '../utils/i18n.js'
 import { PROBE_DEFS, resolveProbeLabel } from '../utils/latencyTriState.js'
@@ -11,7 +10,7 @@ import ThreeNetSparkline from './ThreeNetSparkline.vue'
 import TrafficTooltipContent from './TrafficTooltipContent.vue'
 
 const props = defineProps({ server: { type: Object, required: true }, latencyWindow: String })
-const emit = defineEmits(['open-ping', 'change-latency-window'])
+const emit = defineEmits(['open-ping'])
 const m = computed(() => props.server._metrics)
 const lines = computed(() => PROBE_DEFS.filter(d => props.server[d.pingField] !== false &&
   props.server[d.pingField] !== 'false' && (m.value.probes.some(p => p.key === d.key) ||
@@ -55,12 +54,6 @@ const system = computed(() => {
         <p>TCP {{ server.tcp_conn ?? '—' }} · UDP {{ server.udp_conn ?? '—' }} · {{ t('colProcesses') }} {{ server.processes ?? '—' }}</p>
         <p>IP · {{ getServerIpInfo(server).stackLabel || '—' }}</p>
         <template v-if="m.lines && lines.length">
-          <div class="flex flex-wrap gap-1">
-            <button v-for="w in LATENCY_TIMEFRAMES" :key="w" type="button" :aria-pressed="latencyWindow === w"
-              class="cf-window rounded-md px-2 py-1.5 aria-pressed:bg-muted" @click="emit('change-latency-window', w)">
-              {{ w === 'now' ? t('latencyWindowNow') : w }}
-            </button>
-          </div>
           <ThreeNetSparkline :server="server" :probes="lines" :latency-window="latencyWindow" expanded @open-ping="emit('open-ping', server)" />
         </template>
       </div>

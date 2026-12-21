@@ -10,6 +10,7 @@ import LockedControlGuard from './LockedControlGuard.vue'
 import { buildCustomInstallCommand } from '../../../shared/installCommand.js'
 import { hasInvalidInstanceChars } from '../../../shared/instanceCommand.js'
 import SegmentedControl from './SegmentedControl.vue'
+import CollapsibleSection from './CollapsibleSection.vue'
 
 const TARGET_OS_OPTIONS = [
   { value: 'linux', label: 'Linux / macOS' },
@@ -36,6 +37,12 @@ const ghProxy = ref('')
 const version = ref('')
 const pingSource = ref('')
 const copied = ref(false)
+
+watch(targetOs, os => {
+  if (os !== 'linux') installMode.value = 'current-user'
+  if (os === 'docker') ghProxy.value = pingSource.value = instance.value = ''
+  copied.value = false
+}, { flush: 'sync' })
 
 watch(() => props.open, (isOpen) => {
   if (!isOpen) return
@@ -68,10 +75,10 @@ const installCommand = computed(() => {
     reportUrl: buildReportUrl(getApiBaseByIndex(props.apiIndex), props.settings),
     targetOs: targetOs.value,
     installMode: installMode.value,
-    ghProxy: ghProxy.value,
+    ghProxy: targetOs.value === 'docker' ? '' : ghProxy.value,
     version: version.value,
     instance: targetOs.value === 'docker' ? '' : instance.value,
-    pingSource: pingSource.value,
+    pingSource: targetOs.value === 'docker' ? '' : pingSource.value,
     autoUpdate: Boolean(props.server.auto_update === 1 || props.server.auto_update === '1' || props.server.auto_update === true),
     serverId: props.server.id,
     secret: props.apiSecret,
@@ -119,39 +126,35 @@ useStackedModalLayer(isVisible, () => emit('close'))
         </div>
 
         <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
-          <div class="space-y-3">
-            <div class="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <label class="mb-1 block font-medium text-foreground">{{ t('targetOsLabel') }}</label>
                 <SegmentedControl v-model="targetOs" :options="TARGET_OS_OPTIONS" size="sm" />
               </div>
+              <div v-if="targetOs !== 'docker'">
+                <label class="mb-1 block font-medium text-foreground">{{ t('ghProxyLabel') }}</label>
+                <SegmentedControl v-model="ghProxy" :options="ghProxyOptions" size="sm" />
+              </div>
+          <CollapsibleSection id="install_options" :title="t('installAdvanced')"
+            :badge="version || instance || pingSource || installMode !== 'current-user' ? t('customized') : t('stateDefault')">
               <div v-if="targetOs === 'linux'">
                 <label class="mb-1 block font-medium text-foreground">{{ t('installModeLabel') }}</label>
                 <SegmentedControl v-model="installMode" :options="installModeOptions" size="sm" />
-              </div>
-            </div>
-            <div class="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <label class="mb-1 block font-medium text-foreground">{{ t('ghProxyLabel') }}</label>
-                <SegmentedControl v-model="ghProxy" :options="ghProxyOptions" size="sm" />
               </div>
               <div class="w-36">
                 <label class="mb-1 block font-medium text-foreground">{{ t('agentVersionLabel') }}</label>
                 <input v-model.trim="version" type="text" placeholder="latest" class="h-8 w-full rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none">
               </div>
-            </div>
-          </div>
-
           <div v-if="targetOs !== 'docker'" class="space-y-1">
             <label class="block">{{ t('instanceLabel') }}
               <input v-model.trim="instance" type="text" class="setting-input" :aria-invalid="instanceHasInvalidChars">
             </label>
             <p v-if="instanceHasInvalidChars" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('instanceError') }}</p>
           </div>
-          <label class="block">{{ t('pingSource') }}
+          <label v-if="targetOs !== 'docker'" class="block">{{ t('pingSource') }}
             <input v-model.trim="pingSource" type="text" class="setting-input">
           </label>
           <p v-if="targetOs !== 'docker'" class="leading-relaxed text-muted-foreground">{{ t('multiPanelInstallHint') }}</p>
+          </CollapsibleSection>
           <p v-if="settings.agent_report_host || settings.agent_report_path" class="rounded-lg bg-amber-500/10 px-3 py-2 leading-5 text-amber-800 dark:text-amber-300">{{ t('privateCommand') }}</p>
           <p v-if="settings.agent_report_host" class="rounded-lg bg-amber-100 px-3 py-2 text-amber-950 dark:bg-amber-950 dark:text-amber-100">{{ t('routeReminder') }}</p>
           <p v-if="!apiSecret.trim()" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('missingSecret') }}</p>

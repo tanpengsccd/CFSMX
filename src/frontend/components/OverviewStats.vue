@@ -116,9 +116,9 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
       </div>
     </div>
 
-    <!-- Optional lightweight ECharts 2D World Map with real country outlines (mounted ONLY when enabled in Performance Settings) -->
+    <!-- Optional lightweight ECharts 2D World Map with real country outlines (按需加载) -->
     <WorldMapPanel
-      v-if="perf.showWorldMap && (!small || expanded)"
+      v-if="perf.showWorldMap"
       :servers="servers"
       :selected-region="selectedRegion"
       @select-region="emit('select-region', $event)"

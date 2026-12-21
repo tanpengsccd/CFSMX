@@ -30,7 +30,7 @@ test('select controls use the shared chevron and WebKit appearance reset', () =>
   assert.match(css, /\.cf-select\s*\{[^}]*-webkit-appearance: none;\s*appearance: none;[^}]*padding-right: 24px;[^}]*background-image:/)
   assert.match(css, /\.cf-select\[data-latency-window-select\]\s*\{[^}]*height: 28px;[^}]*font-size: 16px;/)
   assert.match(css, /\.cf-latency-window\s*\{[^}]*min-height: 44px;/)
-  for (const source of [dashboard, component('NodeList'), component('admin/EditServerModal'), component('admin/BatchEditModal')]) {
+  for (const source of [dashboard, component('admin/EditServerModal'), component('admin/BatchEditModal')]) {
     const selects = source.match(/<select\b[^>]*>/g)
     assert.ok(selects?.length)
     for (const tag of selects) assert.match(tag, /class="[^"]*\bcf-select\b/)
@@ -53,7 +53,7 @@ test('phone sizing stays separate from coarse tablet layout and compact touch ta
   assert.match(css, /\[data-col="name"\]\s*\{[^}]*min-width: 0;[^}]*overflow: hidden;/)
   assert.match(css, /:is\(button, a\):is\(\.cf-status, \.cf-window, \.cf-chip-btn\)::after\s*\{[^}]*height: 44px;/)
   assert.match(css, /\.cf-chips::-webkit-scrollbar\s*\{\s*display: none;/)
-  assert.match(component('NodeExpansion'), /class="cf-window /)
+  assert.doesNotMatch(component('NodeExpansion'), /class="cf-window /)
 })
 
 test('安全区、短屏吸顶与 WebKit 横滑遮罩不依赖尺寸容器', () => {
@@ -93,7 +93,7 @@ test('卡片标题与延迟柱使用显式宽度，流量进度条由外层分�
 })
 
 test('icon-only controls center their local SVG without shrinking', () => {
-  assert.match(component('PerformancePopover'), /inline-flex[^"]*items-center justify-center[^"]*"[^>]*>\s*<ControlIcon name="close"/)
+  assert.match(component('PerformancePopover'), /role="switch"[\s\S]*inline-flex size-11[\s\S]*<ControlIcon name="bolt"/)
   assert.match(dashboard, /shrink-0 items-center justify-center[^>]*@click="toggleSortDir"\s*>\s*<ControlIcon/)
   assert.match(component('AppHeader'), /<ControlIcon :name="themeMode"/)
   assert.match(component('AppHeader'), /<ControlIcon name="settings"/)
@@ -103,7 +103,7 @@ test('iOS viewport cover and dynamic height retain legacy viewport fallbacks', (
   assert.match(read('index.html'), /<meta name="viewport"[^>]*viewport-fit=cover/)
   assert.match(css, /min-height: 100vh;\s*min-height: 100dvh;/)
   for (const source of [read('src/frontend/App.vue'), component('AppHeader'), component('ui/ModalDialog'),
-    component('admin/EditServerModal'), component('admin/AdminSettingsView'), component('PerformancePopover'),
+    component('admin/EditServerModal'), component('admin/AdminSettingsView'),
     component('admin/AdminSidebar')]) {
     assert.match(source, /(?:h-screen|\[[^\]]*\dvh[^\]]*\]) supports-\[height:100dvh\]:[^ "]*dvh/)
   }

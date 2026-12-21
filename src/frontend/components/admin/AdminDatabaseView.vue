@@ -80,18 +80,6 @@ const handleImportFile = async (e) => {
   }
 }
 
-const upgradeDb = async () => {
-  if (busy.value) return
-  busy.value = 'upgrade'
-  try {
-    const res = await adminDbAction('/api/v1/maintenance/upgrade-db', props.apiIndex)
-    if (res.error) showAdminToast(res.error, 'error')
-    else showAdminToast('Database upgraded ✓', 'success')
-  } finally {
-    busy.value = ''
-  }
-}
-
 const clearHistory = async () => {
   const site = props.apiIndex
   const host = new URL(getApiBaseByIndex(site) || window.location.origin, window.location.origin).hostname
@@ -136,13 +124,6 @@ const clearHistory = async () => {
     <section class="rounded-xl border border-border bg-card p-6 space-y-4">
       <h2 class="text-sm font-bold text-foreground">{{ t('dbMaintenanceTitle') }}</h2>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div class="rounded-xl border border-border/70 bg-muted/25 p-4 space-y-2.5">
-          <p class="text-muted-foreground">{{ t('dbUpgradeDesc') }}</p>
-          <button type="button" :disabled="Boolean(busy)" class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 font-medium text-foreground hover:bg-muted disabled:opacity-50" @click="upgradeDb">
-            <Icon icon="tabler:database-cog" width="15" height="15" />
-            <span>{{ busy === 'upgrade' ? '...' : t('dbUpgradeBtn') }}</span>
-          </button>
-        </div>
         <div class="rounded-xl border border-rose-500/25 bg-rose-500/5 p-4 space-y-2.5">
           <p class="text-muted-foreground">{{ t('dbClearHistoryDesc') }}</p>
           <button type="button" :disabled="Boolean(busy)" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50" @click="clearHistory">

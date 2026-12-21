@@ -4,7 +4,6 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import NodeExpansion from './NodeExpansion.vue'
 import { getFlagRegionCode } from '../utils/api.js'
 import { getBackendStaticAssetUrl } from '../utils/config.js'
-import { LATENCY_TIMEFRAMES } from '../utils/constants.js'
 import {
   formatAgentVersion,
   formatBytesCompact,
@@ -63,7 +62,6 @@ const emit = defineEmits([
   'toggle-pin',
   'resize-column',
   'reset-column-width',
-  'change-latency-window',
   'layout-meta',
   'toggle-ddns',
   'edit-ddns',
@@ -140,12 +138,6 @@ const moveRow = (index, step) => {
   emit('reorder', keys)
 }
 
-const latencyWindowOptions = computed(() => [
-  { key: 'now', label: t('latencyWindowNow') },
-  { key: '30m', label: t('latencyWindow30m') },
-  { key: '1h', label: t('latencyWindow1h') },
-  { key: '2h', label: t('latencyWindow2h') }
-])
 
 const handleCopyIp = async (rowKey, ip) => {
   if (!ip) return
@@ -434,47 +426,8 @@ const handleHeaderSort = (col) => {
               </template>
             </HoverTooltip>
 
-            <!-- Unified Timeframe Selector on 3-Net Carrier Headers (Now / 30m / 1h / 2h, zero extra API calls) -->
-            <div v-if="col.carrierKey" class="flex shrink-0 items-center gap-0.5">
-              <label class="cf-latency-window">
-                <select
-                  :value="latencyWindow"
-                  :data-latency-window-select="col.carrierKey"
-                  :title="t('latencyWindowTip')"
-                  :aria-label="`${getColumnLabel(col, sysConfig, t)} ${t('latencyWindowTip')}`"
-                  class="cf-select h-5 w-14 cursor-pointer rounded border border-border/60 bg-background/70 pl-0.5 text-[11.5px] md:w-12 font-medium text-muted-foreground transition-colors hover:border-emerald-500/50 hover:text-foreground focus:border-emerald-500 focus:outline-none"
-                  @click.stop
-                  @change="e => { if (LATENCY_TIMEFRAMES.includes(e.target.value)) emit('change-latency-window', e.target.value) }"
-                >
-                  <option
-                    v-for="opt in latencyWindowOptions"
-                    :key="opt.key"
-                    :value="opt.key"
-                    class="bg-popover text-popover-foreground"
-                  >
-                    {{ opt.label }}
-                  </option>
-                </select>
-              </label>
-              <button
-                v-if="col.pinnable"
-                type="button"
-                class="inline-flex size-4 shrink-0 items-center justify-center rounded transition-colors"
-                :class="col.isSticky
-                  ? 'text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400'
-                  : col.isPinnedPref
-                    ? 'text-amber-500/80 hover:bg-amber-500/15 dark:text-amber-400/80'
-                    : 'text-muted-foreground/45 hover:bg-muted hover:text-foreground'"
-                :title="col.isPinnedPref && !col.isSticky ? t('colPinPausedTip') : t('colPinTip')"
-                :aria-label="`${col.isPinnedPref && !col.isSticky ? t('colPinPausedTip') : t('colPinTip')} ${getColumnLabel(col, sysConfig, t)}`"
-                @click.stop="emit('toggle-pin', col.key)"
-              >
-                <Icon :icon="col.isPinnedPref ? 'tabler:pin-filled' : 'tabler:pin'" width="11" height="11" />
-              </button>
-            </div>
-
             <button
-              v-else-if="col.pinnable"
+              v-if="col.pinnable"
               type="button"
               class="inline-flex size-5 shrink-0 items-center justify-center rounded transition-colors"
               :class="col.isSticky
@@ -1040,7 +993,7 @@ const handleHeaderSort = (col) => {
             </template>
           </div>
           <NodeExpansion :server="vm.server" :latency-window="latencyWindow"
-            @open-ping="emit('open-ping', vm.server)" @change-latency-window="emit('change-latency-window', $event)" />
+            @open-ping="emit('open-ping', vm.server)" />
           <AdminRowActions :global-ddns-enabled="globalDdnsEnabled" :ddns-lock="ddnsLock" v-if="adminMode && vm.server._adminHydrated" :server="vm.server" :busy="ddnsBusyMap[vm.server.id]"
             @action="name => emit(name, vm.server)" />
         </section>

@@ -109,8 +109,7 @@ export function useAdaptiveView(root, preview, embed, listConfig) {
   }
   watch(key, load, { immediate: true, flush: 'sync' })
   const viewMode = computed({
-    get: () => resolveView(band.value, preference.value, site.value.theme ?? listConfig.value[0]?.theme_options?.defaultViewMode,
-      listConfig.value[0]?.display_mode ?? site.value.display),
+    get: () => resolveView(band.value, preference.value, site.value.theme ?? listConfig.value[0]?.theme_options?.defaultViewMode),
     set(value) {
       preference.value = ['card', 'list'].includes(value) ? value : null
       viewStorage(embed.value).write(key.value, preference.value)
@@ -165,8 +164,8 @@ watch(selectedGroup, val => writeStr(STORAGE.CLIENT_GROUP, val))
 watch(latencyWindow, val => writeStr(STORAGE.CLIENT_LATENCY_WINDOW, val))
 watch(editOpenMode, val => writeStr(STORAGE.CLIENT_EDIT_OPEN_MODE, val))
 
-export function applyServerClientDefaults(themeOptions, display, alias) {
-  site.value = { theme: themeOptions?.defaultViewMode, display, alias }
+export function applyServerClientDefaults(themeOptions, alias) {
+  site.value = { theme: themeOptions?.defaultViewMode, alias }
   if (!themeOptions) return
   if (storedOfflineLast === null && typeof themeOptions.offlineNodesLast === 'boolean') {
     offlineLast.value = themeOptions.offlineNodesLast

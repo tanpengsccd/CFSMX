@@ -36,12 +36,12 @@ export function layoutBand(width) {
   return width < NARROW_VIEWPORT_BREAKPOINT_PX ? 's' : width < 1024 ? 'm' : 'l'
 }
 
-export function resolveView(band, choice, themeDefault, displayMode) {
+export function resolveView(band, choice, themeDefault) {
   if (band === 's') return 'card'
   if (choice === 'card' || choice === 'list') return choice
   if (band === 'm') return 'list'
   if (themeDefault === 'list' || themeDefault === 'card') return themeDefault
-  return ['bar', 'ring'].includes(displayMode) ? 'card' : 'list'
+  return 'list'
 }
 
 // Guard only host navigation. Leave native keyboard activation and scrolling alone.

@@ -12,7 +12,7 @@ test('layout bands are independent of coarse editing policy', () => {
   assert.equal(resolveView('s', null, 'list'), 'card')
   assert.equal(resolveView('s', 'list', 'card'), 'card')
   assert.equal(resolveView('m', null, 'card'), 'list')
-  assert.equal(resolveView('l', null, null, 'ring'), 'card')
+  assert.equal(resolveView('l', null, null, 'ring'), 'list')
   assert.equal(resolveView('l', 'bad', 'list', 'ring'), 'list')
 })
 

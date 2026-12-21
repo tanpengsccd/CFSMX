@@ -59,7 +59,7 @@ test('report paths are 144 random bits and reject reserved names and panel colli
     assert.throws(() => changedSettings({}, { agent_report_path: value }, panel))
   }
   assert.deepEqual(changedSettings({}, { agent_report_host: 'https://INGEST.example.com:443/', agent_report_path: '//' + path }, panel),
-    { agent_report_host: privateHost, agent_report_path: path })
+    { agent_report_host: privateHost, agent_report_path: path, agent_report_host_block_web: 'true' })
 })
 
 test('WAF domains, token, zones, mode and threshold boundaries match the settings contract', () => {

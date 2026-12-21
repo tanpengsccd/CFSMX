@@ -76,6 +76,10 @@ export function changedSettings(before, after, panel) {
       throw Object.assign(new Error('sameHost'), { field: 'agent_report_host' in patch ? 'agent_report_host' : 'cf_waf_panel_hosts' })
     }
   }
+  if ((patch.agent_report_host ?? before.agent_report_host) &&
+      Object.keys(patch).some(key => key.startsWith('agent_report_'))) {
+    patch.agent_report_host_block_web = 'true'
+  }
   return patch
 }
 

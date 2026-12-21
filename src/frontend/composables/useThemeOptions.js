@@ -1,10 +1,8 @@
-import { reactive, ref } from 'vue'
-import { saveThemeOptions } from '../utils/api.js'
+import { reactive } from 'vue'
 
 export const DEFAULT_THEME_OPTIONS = Object.freeze({
   defaultViewMode: 'list',
-  defaultShowWorldMap: false,
-  offlineNodesLast: true,
+  showWorldMap: false,
   alertEnabled: false,
   alertTitle: '',
   alertContent: '',
@@ -15,7 +13,6 @@ export const DEFAULT_THEME_OPTIONS = Object.freeze({
 })
 
 const themeOptions = reactive({ ...DEFAULT_THEME_OPTIONS })
-const savingThemeOptions = ref(false)
 
 export function normalizeThemeOptions(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
@@ -23,12 +20,7 @@ export function normalizeThemeOptions(raw) {
     defaultViewMode: src.defaultViewMode === 'card' || src.defaultViewMode === 'list'
       ? src.defaultViewMode
       : DEFAULT_THEME_OPTIONS.defaultViewMode,
-    defaultShowWorldMap: typeof src.defaultShowWorldMap === 'boolean'
-      ? src.defaultShowWorldMap
-      : DEFAULT_THEME_OPTIONS.defaultShowWorldMap,
-    offlineNodesLast: typeof src.offlineNodesLast === 'boolean'
-      ? src.offlineNodesLast
-      : DEFAULT_THEME_OPTIONS.offlineNodesLast,
+    showWorldMap: typeof src.showWorldMap === 'boolean' ? src.showWorldMap : src.defaultShowWorldMap === true,
     alertEnabled: Boolean(src.alertEnabled),
     alertTitle: typeof src.alertTitle === 'string' ? src.alertTitle : '',
     alertContent: typeof src.alertContent === 'string' ? src.alertContent : '',
@@ -45,23 +37,7 @@ export function applyServerThemeOptions(raw) {
 }
 
 export function useThemeOptions() {
-  const persistThemeOptions = async (draft, apiIndex = 0) => {
-    savingThemeOptions.value = true
-    try {
-      const normalized = normalizeThemeOptions(draft)
-      const saved = await saveThemeOptions(normalized, apiIndex)
-      applyServerThemeOptions(saved)
-      return saved
-    } finally {
-      savingThemeOptions.value = false
-    }
-  }
-
-  return {
-    themeOptions,
-    savingThemeOptions,
-    persistThemeOptions
-  }
+  return { themeOptions }
 }
 
 // 仅消费旧内置版受信任的预设，不拼接任意用户 CSS。

@@ -56,7 +56,7 @@ test('访客操作与后台搜索互斥，折叠侧栏和面包屑共享菜单',
   assert.match(admin, /<AdminBreadcrumb v-if="showAdminChrome"/)
   assert.match(admin, /@click="openSettingsPalette"/)
   assert.doesNotMatch(admin, /toggleVisitorPreview|PerformancePopover|toggleLanguage|cycleThemeMode|ThemeOptionsModal|logout/)
-  for (const entry of ['toggleVisitorPreview', 'PerformancePopover', 'toggleLanguage', 'cycleThemeMode', 'ThemeOptionsModal', 'logout']) {
+  for (const entry of ['toggleVisitorPreview', 'toggleLanguage', 'cycleThemeMode', 'logout']) {
     assert.ok(sidebar.includes(entry), entry)
   }
   assert.match(sidebar, /<Teleport[^>]+flyout/)
@@ -209,7 +209,8 @@ test('通知与资源告警共用折叠门禁，浏览器超时独立于 WSS 时
   assert.match(source, /<NotificationChannelsEditor v-model="form.notification_channels"/)
   assert.match(source, /id="alert_policy" v-bind="channelGate"/)
   assert.match(source, /<ResourceAlertRules[^>]+:gate="channelGate"/)
-  assert.match(source, /:locked="!form.wss_report_enabled".*form.wss_report_hours.*<\/LockedControlGuard>.*frontend_ws_timeout_minutes/s)
+  assert.doesNotMatch(source, /wss_report_hours|long_history_points/)
+  assert.match(source, /frontend_ws_timeout_minutes/)
   assert.doesNotMatch(source, /:disabled="!form.wss_report_enabled"/)
   for (const condition of ['!hasCfToken', '!hasTurnstileKeys',
     '!hasConfiguredNotificationChannel', 'hasConfiguredNotificationChannel && !expireReminderEnabled']) {

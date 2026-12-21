@@ -10,7 +10,6 @@ import { currentLang, t, toggleLanguage } from '../utils/i18n.js'
 import { sources } from '../composables/useFleetConnection.js'
 import FleetConnection from './FleetConnection.vue'
 import PerformancePopover from './PerformancePopover.vue'
-import ThemeOptionsModal from './ThemeOptionsModal.vue'
 
 const AdminBreadcrumb = defineAsyncComponent(() => import('./admin/AdminBreadcrumb.vue'))
 const props = defineProps({
@@ -33,7 +32,6 @@ const {
 } = useAdminSession()
 
 const menuOpen = ref(false)
-const showThemeOptions = ref(false)
 
 const handleMenuEscape = (e) => {
   if (menuOpen.value && e.key === 'Escape') {
@@ -178,18 +176,6 @@ const handleOpenAdmin = () => {
         <!-- Local Browser Performance Switches -->
         <PerformancePopover />
 
-        <!-- Server theme_options editor (desktop/tablet; mobile accesses via Settings -> Appearance to keep top bar uncluttered) -->
-        <button
-          v-if="isLoggedIn"
-          type="button"
-          class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
-          :title="t('themeOptionsTitle')"
-          @click="menuOpen = false; showThemeOptions = true"
-        >
-          <Icon icon="tabler:palette" width="16" height="16" />
-          <span class="hidden xl:inline">{{ t('themeOptionsTitle') }}</span>
-        </button>
-
         <!-- Language toggle -->
         <button
           type="button"
@@ -236,6 +222,5 @@ const handleOpenAdmin = () => {
       </template>
     </div>
 
-    <ThemeOptionsModal v-if="!showAdminChrome && isLoggedIn" v-model:open="showThemeOptions" />
   </header>
 </template>

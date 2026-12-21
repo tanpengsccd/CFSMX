@@ -1,4 +1,7 @@
 <script setup>
+import { applyServerThemeOptions, normalizeThemeOptions } from '../../composables/useThemeOptions.js'
+import { applyServerPerfDefaults } from '../../composables/usePerformanceSettings.js'
+import { updateCachedThemeOptions } from '../../utils/api.js'
 import { useRoute, useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, watch, reactive, ref, shallowRef } from 'vue'
@@ -48,14 +51,15 @@ const saving = ref(false)
 const confirmDialog = ref(null)
 const edge = ref(null)
 const hostDraft = ref('')
-const hours = Array.from({ length: 24 }, (_, i) => i)
+const appearance = reactive(normalizeThemeOptions({}))
+const hasExternalTheme = ref(false)
+const hasLegacyPassword = ref(false)
 useSettingFocus(loading)
 const legacy = ref(false)
 const cleanup = ref(false)
 const settingUpTurnstile = ref(false)
 const turnstileSetupStatus = ref(null) // { ok, text, needPermission }
 const turnstileDomain = ref(typeof window !== 'undefined' ? String(window.location?.hostname || '').trim() : '')
-const turnstileMode = ref('managed')
 const d1Loading = ref(false)
 const d1Usage = ref(null) // { today: {...}, yesterday: {...} }
 const changePassword = ref(false)
@@ -67,7 +71,6 @@ const secretVisible = reactive({
 
 const form = reactive({
   site_title: '',
-  display_mode: 'table',
   preferred_theme: 'auto',
   default_language: 'auto',
   admin_theme: 'follow',
@@ -88,10 +91,8 @@ const form = reactive({
   show_tf: true,
   show_three_net_details: true,
   wss_report_enabled: true,
-  wss_report_hours: [],
   resource_alert_rules: [],
   frontend_ws_timeout_minutes: 0,
-  long_history_points: 120,
   notification_timezone: 'Asia/Shanghai',
   // Notifications
   tg_notify: '0',
@@ -118,7 +119,6 @@ const form = reactive({
   turnstile_site_key: '',
   turnstile_secret_key: '',
   ua: 'cfsm',
-  app_password: '',
   // Ping Nodes
   custom_ct_name: '电信', custom_ct: '',
   custom_cu_name: '联通', custom_cu: '',
@@ -134,12 +134,6 @@ const form = reactive({
 const cfTurnstileDashboardUrl = computed(() =>
   buildCloudflareTurnstileDashboardUrl(form.cloudflare_account_id)
 )
-
-const turnstileModeHint = computed(() => {
-  if (turnstileMode.value === 'non-interactive') return t('cfTurnstileModeNonInteractiveDesc')
-  if (turnstileMode.value === 'invisible') return t('cfTurnstileModeInvisibleDesc')
-  return t('cfTurnstileModeManagedDesc')
-})
 
 // Mutually exclusive 3-state protection scope mapped cleanly onto backend booleans:
 // 'off' -> neither, 'login' -> login-only (recommended), 'global' -> full site + login
@@ -291,18 +285,19 @@ const loadSettings = async () => {
     const s = res.data.settings
     Object.assign(security, securityForm(s))
     form.site_title = s.site_title || ''
-    form.display_mode = s.display_mode || 'table'
     form.preferred_theme = s.preferred_theme || 'auto'
-    form.default_language = s.default_language || 'auto'
+    form.default_language = ['zh', 'en'].includes(s.default_language) ? s.default_language : 'auto'
     form.admin_theme = s.admin_theme || 'builtin'
     form.custom_bg = s.custom_bg || ''
     form.custom_bg_mobile = s.custom_bg_mobile || ''
     form.favicon = s.favicon || ''
     form.custom_head = s.custom_head || ''
     form.custom_script = s.custom_script || ''
-    form.theme_options = typeof s.theme_options === 'string'
-      ? s.theme_options
-      : JSON.stringify(s.theme_options || {}, null, 2)
+    hasExternalTheme.value = Boolean(s.theme_url?.trim())
+    const options = typeof s.theme_options === 'string' ? JSON.parse(s.theme_options || '{}') : s.theme_options || {}
+    Object.assign(appearance, normalizeThemeOptions(options))
+    const extra = Object.entries(options).filter(([key]) => !Object.hasOwn(appearance, key) && key !== 'defaultShowWorldMap')
+    form.theme_options = JSON.stringify(Object.fromEntries(extra), null, 2)
     form.csp_static = s.csp_static || ''
     form.csp_api = s.csp_api || ''
     form.csp_frame_ancestors = s.csp_frame_ancestors || ''
@@ -314,11 +309,9 @@ const loadSettings = async () => {
     form.show_tf = s.show_tf !== 'false' && s.show_tf !== false
     form.show_three_net_details = isTrue(s.show_three_net_details)
     form.wss_report_enabled = isTrue(s.wss_report_enabled)
-    form.wss_report_hours = Array.isArray(s.wss_report_hours) ? s.wss_report_hours : [...hours]
     form.resource_alert_rules = Array.isArray(s.resource_alert_rules) ? s.resource_alert_rules : []
     hostDraft.value = ''
     form.frontend_ws_timeout_minutes = Number(s.frontend_ws_timeout_minutes || 0)
-    form.long_history_points = Number(s.long_history_points || 120)
     form.notification_timezone = s.notification_timezone || 'Asia/Shanghai'
 
     form.tg_notify = String(s.tg_notify ?? '0')
@@ -348,7 +341,7 @@ const loadSettings = async () => {
     form.turnstile_site_key = s.turnstile_site_key || ''
     form.turnstile_secret_key = s.turnstile_secret_key || ''
     form.ua = s.ua || 'cfsm'
-    form.app_password = s.app_password || ''
+    hasLegacyPassword.value = Boolean(s.app_password)
 
     for (const k of ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']) {
       form[k] = s[k] || ''
@@ -411,7 +404,7 @@ const autoSetupTurnstile = async () => {
       action: 'turnstile_auto_setup',
       ...cfCredentials.value,
       domains: turnstileDomain.value.trim(),
-      mode: turnstileMode.value
+      mode: 'managed'
     }, props.apiIndex)
     if (disposed || report.value !== checked) return
     if (res.error || !res.data?.sitekey || !res.data?.secret) {
@@ -452,7 +445,6 @@ const serializeSettings = () => {
   const settingsPayload = {
     ...normalizedSecurity,
     site_title: form.site_title,
-    display_mode: form.display_mode,
     preferred_theme: form.preferred_theme,
     default_language: form.default_language,
     admin_theme: form.admin_theme || 'builtin',
@@ -465,18 +457,16 @@ const serializeSettings = () => {
     csp_api: form.csp_api,
     csp_frame_ancestors: form.csp_frame_ancestors,
     csp_admin_frame_ancestors: form.csp_admin_frame_ancestors,
-    theme_options: form.theme_options,
+    theme_options: { fields: { ...appearance }, extra: form.theme_options },
     is_public: form.is_public ? 'true' : 'false',
     auto_discovery: form.auto_discovery ? 'true' : 'false',
     show_price: form.show_price ? 'true' : 'false',
     show_expire: form.show_expire ? 'true' : 'false',
     show_tf: form.show_tf ? 'true' : 'false',
     show_three_net_details: form.show_three_net_details ? 'true' : 'false',
-    wss_report_hours: [...form.wss_report_hours].sort((a, b) => a - b),
     resource_alert_rules: JSON.parse(JSON.stringify(form.resource_alert_rules)),
     wss_report_enabled: form.wss_report_enabled ? 'true' : 'false',
     frontend_ws_timeout_minutes: String(Math.max(0, Number(form.frontend_ws_timeout_minutes) || 0)),
-    long_history_points: String(Number(form.long_history_points) || 120),
     notification_timezone: form.notification_timezone.trim() || 'Asia/Shanghai',
     tg_notify: String(form.tg_notify || '0'),
     notification_channels: form.notification_channels.map(ch => ({ ...ch, config: { ...ch.config } })),
@@ -497,7 +487,6 @@ const serializeSettings = () => {
     turnstile_site_key: form.turnstile_site_key.trim(),
     turnstile_secret_key: form.turnstile_secret_key.trim(),
     ua: form.ua.trim() || 'cfsm',
-    app_password: form.app_password.trim(),
     custom_ct_name: form.custom_ct_name, custom_ct: form.custom_ct,
     custom_cu_name: form.custom_cu_name, custom_cu: form.custom_cu,
     custom_cm_name: form.custom_cm_name, custom_cm: form.custom_cm,
@@ -524,6 +513,20 @@ const errors = {
   invalidZone: ['请检查 Zone ID 格式', 'Check the Zone ID format'],
   invalidToken: ['令牌须为 1–256 个可见 ASCII 字符且不含空格', 'Use up to 256 visible ASCII characters without spaces']
 }
+async function clearLegacyPassword() {
+  if (!hasLegacyPassword.value || saving.value || loading.value) return
+  if (!await confirmDialog.value.confirm(t('clearOld'), panel, t('oldWarning')) || disposed) return
+  saving.value = true
+  try {
+    const res = await saveChangedSettings({ app_password: '' }, props.apiIndex)
+    if (disposed) return
+    if (res.error || !res.data?.success) return showAdminToast(res.error || t('loadError'), 'error')
+    hasLegacyPassword.value = false
+    showAdminToast(t('settingsSavedToast'), 'success')
+  } finally {
+    saving.value = false
+  }
+}
 const saveAllSettings = async () => {
   if (saving.value || loading.value || !baseline.value) return
   if (hostDraft.value.trim()) {
@@ -538,9 +541,6 @@ const saveAllSettings = async () => {
   if (!form.password_configured && !(changePassword.value && form.password)) return accountError('passwordNeeded', 'password')
   if (changePassword.value && form.password !== form.confirm_password) return accountError('passwordMismatch', 'password')
   if (!form.username.trim() && baseline.value.username) return accountError('helpUsername', 'username')
-  if (form.app_password !== baseline.value.app_password && form.app_password && !/^[!-~]{16,32}$/.test(form.app_password)) {
-    return accountError('helpAppPassword', 'app_password')
-  }
   saving.value = true
   try {
     const settings = changedSettings(baseline.value, serializeSettings(), panel)
@@ -576,9 +576,10 @@ const saveAllSettings = async () => {
       return
     }
     if ('theme_options' in settings) {
-      settings.appearance_options = { theme_options: JSON.parse(settings.theme_options.trim() || '{}') }
-      if (!settings.appearance_options.theme_options || typeof settings.appearance_options.theme_options !== 'object' ||
-        Array.isArray(settings.appearance_options.theme_options)) throw new SyntaxError()
+      const { fields, extra } = settings.theme_options
+      const extensions = JSON.parse(extra.trim() || '{}')
+      if (!extensions || typeof extensions !== 'object' || Array.isArray(extensions)) throw new SyntaxError()
+      settings.appearance_options = { theme_options: { ...extensions, ...fields, defaultShowWorldMap: fields.showWorldMap } }
       delete settings.theme_options
     }
     if (!Object.keys(settings).length) {
@@ -609,8 +610,16 @@ const saveAllSettings = async () => {
     adminGlobalDdnsEnabled.value = Boolean(hasCfToken.value && form.cf_dns_enabled)
     showAdminToast(t('settingsSavedToast'), 'success')
     await loadSettings()
+    if (settings.appearance_options && !disposed) {
+      const options = settings.appearance_options.theme_options
+      updateCachedThemeOptions(options, props.apiIndex)
+      if (props.apiIndex === 0) {
+        applyServerThemeOptions(options)
+        applyServerPerfDefaults(options)
+      }
+    }
   } catch (err) {
-    if (err instanceof SyntaxError) jumpToSetting('theme_options', 'display')
+    if (err instanceof SyntaxError) jumpToSetting('theme_extra', 'display')
     if (err.field) jumpToSetting(err.field, err.field.startsWith('cf_') ? 'cloudflare' : 'security')
     const message = errors[err.message]?.[currentLang.value === 'zh' ? 0 : 1]
     showAdminToast(err instanceof SyntaxError ? 'Invalid theme_options JSON' : message || err.message, 'error')
@@ -641,13 +650,13 @@ onMounted(() => {
 
       <div v-else-if="!baseline" class="py-16 text-center text-sm">{{ t('loadError') }}</div>
       <template v-else>
-        <AdminAccountView v-if="activeAdminTab === 'account'" v-model:change-password="changePassword" :form="form" :api-index="apiIndex" />
+        <AdminAccountView v-if="activeAdminTab === 'account'" v-model:change-password="changePassword" :has-legacy-password="hasLegacyPassword" @clear-legacy="clearLegacyPassword" :form="form" :api-index="apiIndex" />
         <template v-else-if="activeSettingsSection === 'display'">
           <div>
             <h1 class="text-xl font-bold tracking-tight text-foreground">{{ t('navSettingsDisplay') }}</h1>
             <p class="mt-1 text-xs text-muted-foreground">{{ t('settingsTimezoneTip') }}</p>
           </div>
-          <CollapsibleSection id="display_basic" default-open icon="tabler:palette" :title="t('displayBasic')" :subtitle="t('displayBasicSub')" :badge="form.display_mode">
+          <CollapsibleSection id="display_basic" default-open icon="tabler:palette" :title="t('displayBasic')" :subtitle="t('displayBasicSub')">
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label class="mb-1.5 block font-medium text-foreground">{{ t('settingsSiteTitle') }}</label>
@@ -665,17 +674,6 @@ onMounted(() => {
               class="space-y-4 border-t border-border/60 pt-4"
               :class="highlightRing('display_modes')"
             >
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <label class="font-medium text-foreground">{{ t('settingsDisplayMode') }}</label>
-                <SegmentedControl
-                  v-model="form.display_mode"
-                  :options="[
-                    { value: 'table', label: 'Table' },
-                    { value: 'card', label: 'Card' }
-                  ]"
-                />
-              </div>
-
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <label class="font-medium text-foreground">{{ t('settingsDefaultTheme') }}</label>
                 <SegmentedControl
@@ -695,9 +693,7 @@ onMounted(() => {
                   :options="[
                     { value: 'auto', label: 'Auto' },
                     { value: 'zh', label: '简体中文' },
-                    { value: 'zh-TW', label: '繁體中文' },
                     { value: 'en', label: 'English' },
-                    { value: 'ja', label: '日本語' }
                   ]"
                 />
               </div>
@@ -730,24 +726,32 @@ onMounted(() => {
               </label>
             </div>
           </CollapsibleSection>
+          <CollapsibleSection id="theme_options" default-open :title="t('visitorDefaults')" :badge="t(appearance.defaultViewMode === 'card' ? 'viewCard' : 'viewList')">
+            <div>
+              <p class="mb-2">{{ t('defaultViewModeLabel') }}</p>
+              <SegmentedControl v-model="appearance.defaultViewMode" :aria-label="t('defaultViewModeLabel')"
+                :options="[{ value: 'list', label: t('viewList') }, { value: 'card', label: t('viewCard') }]" />
+            </div>
+            <label class="flex items-center gap-2"><input v-model="appearance.showWorldMap" type="checkbox">{{ t('defaultWorldMapLabel') }}</label>
+            <label class="flex items-center gap-2"><input v-model="appearance.alertEnabled" type="checkbox">{{ t('alertEnabledLabel') }}</label>
+            <template v-if="appearance.alertEnabled">
+              <label class="block">{{ t('alertTitleLabel') }}<input v-model="appearance.alertTitle" class="setting-input"></label>
+              <label class="block">{{ t('alertContentLabel') }}<textarea v-model="appearance.alertContent" class="setting-input" rows="3" /></label>
+            </template>
+            <label v-for="field in ['icpNumber', 'policeNumber']" :key="field" class="block">
+              {{ t(field + 'Label') }}<input v-model.trim="appearance[field]" class="setting-input">
+            </label>
+            <label v-if="appearance.policeNumber" class="block">{{ t('policeNumberLabel') }} URL
+              <input v-model.trim="appearance.policeUrl" class="setting-input" type="url">
+            </label>
+          </CollapsibleSection>
           <CollapsibleSection id="display_wss" icon="tabler:bolt" :title="t('displayAdvanced')" :subtitle="t('displayAdvancedSub')"
-            :tone="form.wss_report_enabled ? 'on' : 'neutral'" :badge="form.wss_report_enabled ? 'WSS · ' + form.wss_report_hours.length + '/24 h' : t('stateOff')">
+            :tone="form.wss_report_enabled ? 'on' : 'neutral'" :badge="form.wss_report_enabled ? 'WSS' : t('stateOff')">
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-semibold text-foreground">{{ t('settingsWssEnabled') }}</span>
                 <input v-model="form.wss_report_enabled" type="checkbox" class="size-4 accent-emerald-600">
               </label>
 
-            <div>
-              {{ t('wssHours') }} <FieldHelpTip :text="t('helpHours')" />
-              <LockedControlGuard :locked="!form.wss_report_enabled" :reason="t('displayLockNeedWss')">
-                <div class="grid grid-cols-4 gap-2 sm:grid-cols-8 md:grid-cols-12">
-                  <label v-for="hour in hours" :key="hour" class="flex min-h-9 cursor-pointer items-center justify-center gap-1 rounded-lg border border-border bg-background tabular-nums has-checked:bg-accent">
-                    <input type="checkbox" v-model="form.wss_report_hours" :value="hour">{{ String(hour).padStart(2,'0') }}
-                  </label>
-                </div>
-              </LockedControlGuard>
-              <p v-if="form.wss_report_enabled && !form.wss_report_hours.length" class="notice mt-2">{{ t('noHours') }}</p>
-            </div>
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label class="mb-1.5 flex items-center gap-1.5 font-medium text-foreground">
@@ -762,13 +766,6 @@ onMounted(() => {
                       class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground"
                     >
                   </div>
-                <div>
-                  <label class="mb-1.5 block font-medium text-foreground">{{ t('settingsHistoryPoints') }} <FieldHelpTip :text="t('helpHistory')" /></label>
-                  <SegmentedControl
-                    v-model="form.long_history_points"
-                    :options="[60, 120, 180, 240].map(n => ({ value: n, label: String(n) }))"
-                  />
-                </div>
               </div>
           </CollapsibleSection>
           <CollapsibleSection id="display_assets" icon="tabler:photo" :title="t('displayAssets')" :subtitle="t('displayAssetsSub')"
@@ -822,7 +819,7 @@ onMounted(() => {
                 <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ t('settingsCspAdminFrameAncestorsHint') }}</p>
               </div>
             </div>
-            <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsThemeOptionsJson') }}</label><textarea data-setting-id="theme_options" v-model="form.theme_options" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
+            <div v-if="hasExternalTheme"><label class="mb-1 block font-medium text-foreground">{{ t('extraOptions') }}</label><textarea data-setting-id="theme_extra" v-model="form.theme_options" rows="3" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsCustomHead') }}</label><textarea v-model="form.custom_head" rows="2" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
               <div><label class="mb-1 block font-medium text-foreground">{{ t('settingsCustomScript') }}</label><textarea v-model="form.custom_script" rows="2" class="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-foreground" /></div>
@@ -1087,8 +1084,7 @@ onMounted(() => {
                     <Icon :icon="settingUpTurnstile ? 'tabler:loader-2' : 'tabler:wand'" width="14" height="14" :class="settingUpTurnstile ? 'animate-spin' : ''" />
                     <span>{{ settingUpTurnstile ? t('cfTurnstileSettingUpBtn') : t('cfTurnstileAutoSetupBtn') }}</span>
                   </button>
-            <!-- Auto-Setup Target Domain & Widget Mode -->
-            <div class="grid grid-cols-1 gap-4 rounded-xl border border-border/70 bg-muted/20 p-4 sm:grid-cols-2">
+            <div>
               <div>
                 <label class="mb-1.5 block font-medium text-foreground">{{ t('cfTurnstileDomainLabel') }}</label>
                 <input
@@ -1098,21 +1094,6 @@ onMounted(() => {
                   :placeholder="t('cfTurnstileDomainPlaceholder')"
                   class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground focus:border-emerald-500 focus:outline-none"
                 >
-              </div>
-              <div>
-                <div class="mb-1.5 flex items-center gap-1.5">
-                  <label class="font-medium text-foreground">{{ t('cfTurnstileModeLabel') }}</label>
-                  <FieldHelpTip :text="t('helpModes')" />
-                </div>
-                <SegmentedControl
-                  v-model="turnstileMode"
-                  :options="[
-                    { value: 'managed', label: t('cfTurnstileModeManaged') },
-                    { value: 'non-interactive', label: t('cfTurnstileModeNonInteractive') },
-                    { value: 'invisible', label: t('cfTurnstileModeInvisible') }
-                  ]"
-                />
-                <p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">{{ turnstileModeHint }}</p>
               </div>
             </div>
 

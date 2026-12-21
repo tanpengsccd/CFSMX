@@ -11,7 +11,7 @@ const props = defineProps({
   latencyWindow: String
 })
 const expandedKey = defineModel('expandedKey', { type: String, default: '' })
-const emit = defineEmits(['select-node', 'edit-server', 'open-ping', 'change-latency-window'])
+const emit = defineEmits(['select-node', 'edit-server', 'open-ping'])
 const activation = hostActivation()
 const expanded = computed(() => expandedKey.value === props.server._key)
 const m = computed(() => props.server._metrics)
@@ -40,6 +40,6 @@ const m = computed(() => props.server._metrics)
       </button>
     </div>
     <NodeExpansion v-if="expanded" :id="'more-' + server._key" :server="server" :latency-window="latencyWindow"
-      @change-latency-window="emit('change-latency-window', $event)" @open-ping="emit('open-ping', server)" />
+      @open-ping="emit('open-ping', server)" />
   </article>
 </template>
