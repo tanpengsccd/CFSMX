@@ -327,7 +327,12 @@ test('防护三档采用后端范围，标准档沿用五项原始默认值，�
   const edge = component('EdgeProtection')
   assert.match(edge, /value: '30'.*value: '60'.*value: '120'/)
   assert.match(edge, /id="waf_manual"/)
-  assert.doesNotMatch(component('SurgeShield'), /\[15, 30, 60\]/)
+  const surge = component('SurgeShield')
+  assert.doesNotMatch(surge, /\[15, 30, 60\]/)
+  assert.match(surge, /<div class="grid grid-cols-2 [^"]*">\s*<button[^>]*override\(30\)/)
+  const settings = component('AdminSettingsView')
+  assert.match(settings, /data-setting-id="notif_rules"[\s\S]*?items-end/)
+  assert.match(settings, /hasExternalTheme && form\.theme_options !== '\{\}'/)
 })
 
 test('默认用户令牌、低频高级项和单层管理入口', async () => {

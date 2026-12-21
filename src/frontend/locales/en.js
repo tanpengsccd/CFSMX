@@ -1,7 +1,6 @@
 export default {
   theme: 'Theme',
   navAccount: 'Account & sign-in security',
-  adminPerf: 'Performance & display',
   confirmWord: 'Type {word} to confirm',
   resetShort: 'Reset D{day}',
   noSample: 'No sample',

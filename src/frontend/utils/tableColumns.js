@@ -178,9 +178,8 @@ export const TABLE_COLUMNS = Object.freeze([
     group: 'extended',
     labelKey: 'colJoinTime',
     widthPx: 98,
-    sortable: true,
     hideable: true,
-    purposeZh: '该节点首次加入监控平台的创建日期，也是“按加入时间”排序的依据。',
+    purposeZh: '该节点首次加入监控平台的创建日期。',
     purposeEn: 'Date when the node was first added to CFSMX.'
   },
   {

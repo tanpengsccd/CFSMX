@@ -294,7 +294,17 @@ const loadSettings = async () => {
     form.custom_head = s.custom_head || ''
     form.custom_script = s.custom_script || ''
     hasExternalTheme.value = Boolean(s.theme_url?.trim())
-    const options = typeof s.theme_options === 'string' ? JSON.parse(s.theme_options || '{}') : s.theme_options || {}
+    let options = {}
+    if (typeof s.theme_options === 'string') {
+      try {
+        const parsed = JSON.parse(s.theme_options || '{}')
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) options = parsed
+      } catch {
+        options = {}
+      }
+    } else if (s.theme_options && typeof s.theme_options === 'object' && !Array.isArray(s.theme_options)) {
+      options = s.theme_options
+    }
     Object.assign(appearance, normalizeThemeOptions(options))
     const extra = Object.entries(options).filter(([key]) => !Object.hasOwn(appearance, key) && key !== 'defaultShowWorldMap')
     form.theme_options = JSON.stringify(Object.fromEntries(extra), null, 2)
@@ -797,7 +807,7 @@ onMounted(() => {
               </div>
           </CollapsibleSection>
           <CollapsibleSection id="display_assets" icon="tabler:photo" :title="t('displayAssets')" :subtitle="t('displayAssetsSub')"
-            :badge="form.custom_bg || form.custom_bg_mobile || form.custom_script || form.custom_head || form.csp_static || form.csp_api || form.csp_frame_ancestors || form.theme_options !== '{}' ? t('customized') : t('stateDefault')">
+            :badge="form.custom_bg || form.custom_bg_mobile || form.custom_script || form.custom_head || form.csp_static || form.csp_api || form.csp_frame_ancestors || (hasExternalTheme && form.theme_options !== '{}') ? t('customized') : t('stateDefault')">
             <div class="space-y-3">
               <div v-for="item in [
                 { field: 'custom_bg', label: t('settingsBgDesktop'), type: 'bg' },
@@ -865,25 +875,25 @@ onMounted(() => {
                   <!-- Numeric Alert Thresholds -->
                   <div
                     data-setting-id="notif_rules"
-                    class="grid grid-cols-1 gap-4 sm:grid-cols-3"
+                    class="grid grid-cols-1 items-end gap-4 sm:grid-cols-3"
                     :class="highlightRing('notif_rules')"
                   >
                     <div>
-                      <label class="mb-1.5 flex items-center justify-between font-medium text-foreground">
+                      <label class="mb-1.5 flex min-h-8 items-center justify-between font-medium text-foreground">
                         <span>{{ t('settingsOfflineNotify') }}</span>
                         <Icon v-if="!hasConfiguredNotificationChannel" icon="tabler:lock" width="12" height="12" class="text-muted-foreground" />
                       </label>
                       <input v-model="form.tg_notify" type="number" min="0" max="30" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground">
                     </div>
                     <div>
-                      <label class="mb-1.5 flex items-center justify-between font-medium text-foreground">
+                      <label class="mb-1.5 flex min-h-8 items-center justify-between font-medium text-foreground">
                         <span>{{ t('settingsExpireReminder') }}</span>
                         <Icon v-if="!hasConfiguredNotificationChannel" icon="tabler:lock" width="12" height="12" class="text-muted-foreground" />
                       </label>
                       <input v-model="form.expire_reminder" type="number" min="0" max="365" class="h-9 w-full rounded-lg border border-input bg-background px-3 font-mono text-foreground">
                     </div>
                     <div>
-                      <label class="mb-1.5 flex items-center justify-between font-medium text-foreground">
+                      <label class="mb-1.5 flex min-h-8 items-center justify-between font-medium text-foreground">
                         <span>{{ t('settingsTrafficThreshold') }} <FieldHelpTip :text="t('helpTraffic')" /></span>
                         <Icon v-if="!hasConfiguredNotificationChannel" icon="tabler:lock" width="12" height="12" class="text-muted-foreground" />
                       </label>

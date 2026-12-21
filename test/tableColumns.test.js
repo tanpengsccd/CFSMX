@@ -261,4 +261,5 @@ test('默认收起五个扩展列，勾选后可恢复，旧偏好不影响固�
     assert.ok(all.columns.some(col => col.key === key && !col.isSticky), key)
   }
   assert.deepEqual(all.columns.filter(col => col.isSticky || col.isStickyRight).map(col => col.key), ['name', 'actions'])
+  assert.equal(Boolean(all.columns.find(col => col.key === 'joinTime')?.sortable), false)
 })

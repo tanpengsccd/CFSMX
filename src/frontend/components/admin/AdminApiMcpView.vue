@@ -191,7 +191,7 @@ onMounted(loadAll)
         </div>
       </div>
 
-      <div class="mb-3 divide-y divide-border rounded-lg border border-border bg-muted/40 px-3">
+      <div class="mt-3 divide-y divide-border rounded-lg border border-border bg-muted/40 px-3">
         <div v-for="[label, url] in addresses" :key="url" class="flex items-center gap-2 py-1.5">
           <div class="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
             <span class="block shrink-0 text-[11px] text-muted-foreground sm:w-40">{{ label }}</span>

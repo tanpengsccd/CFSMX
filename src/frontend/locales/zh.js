@@ -1,7 +1,6 @@
 export default {
   theme: '主题',
   navAccount: '账号与登录安全',
-  adminPerf: '性能与显示偏好',
   confirmWord: '输入 {word} 确认该操作',
   resetShort: '{day} 日重置',
   noSample: '暂无样本',

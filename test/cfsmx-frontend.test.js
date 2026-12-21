@@ -245,7 +245,8 @@ test('访客默认值单一保存，兼容旧地图字段，本机地图与省�
   assert.equal(perf.enableAnimations, false)
   assert.equal(perf.enableChartAnimation, false)
   isLightweightMode.value = false
-  assert.doesNotMatch(component('AdminSidebar'), /PerformancePopover|ThemeOptionsModal/)
+  assert.doesNotMatch(component('AdminSidebar'), /PerformancePopover|ThemeOptionsModal|adminPerf/)
+  assert.doesNotMatch(component('AdminSidebar'), /<FieldHelpTip[^>]*>\s*<\/FieldHelpTip>/)
   assert.doesNotMatch(component('../AppHeader'), /ThemeOptionsModal/)
   const dashboard = component('../../views/Dashboard')
   assert.equal(dashboard.match(/data-latency-window-select/g)?.length, 1)

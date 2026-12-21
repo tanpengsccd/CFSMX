@@ -166,8 +166,6 @@ const utilities = computed(() => [
             <option v-for="(base, idx) in getApiBases()" :key="idx" :value="idx">[{{ idx }}] {{ base }}</option>
           </select>
         </label>
-        <FieldHelpTip block :disabled="expanded" :text="t('adminPerf')">
-        </FieldHelpTip>
         <FieldHelpTip v-for="[id, icon, label, run] in utilities" :key="id" block :disabled="expanded" :text="label">
           <button type="button" :aria-label="label" class="side-item" :class="{ logout: id === 'logout' }" @click="run">
             <Icon v-if="icon" :icon="icon" width="18" class="shrink-0" />

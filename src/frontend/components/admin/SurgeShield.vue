@@ -130,7 +130,7 @@ onBeforeUnmount(() => {
       </dl>
       <p class="hint">{{ zh ? '可见时每 10 秒更新。临时操作立即生效，不改变保存的模式。' : 'Refreshes every 10s while visible. Overrides take effect immediately and preserve saved mode.' }}</p>
       <LockedControlGuard :locked="permanent" :reason="t('staticOnly')">
-      <div class="grid grid-cols-3 items-center gap-2 border-t border-border pt-3 sm:flex sm:flex-wrap">
+      <div class="grid grid-cols-2 items-center gap-2 border-t border-border pt-3 sm:flex sm:flex-wrap">
         <button type="button" class="action" :disabled="overriding" @click="override(30)">{{ t('temporaryStatic') }}</button>
         <button type="button" class="action" :disabled="overriding" @click="override(0)">{{ zh ? '立即解除' : 'Release now' }}</button>
       </div>
