@@ -6,6 +6,7 @@ on:
       - main
     paths-ignore:
       - '**.md'
+      - 'docs/**'
       - '.gitignore'
       - 'LICENSE'
   workflow_dispatch:

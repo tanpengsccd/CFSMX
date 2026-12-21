@@ -6,7 +6,7 @@
 
 ---
 
-## 1. 整体架构图
+## 1. Cloudflare 托管架构
 
 ```mermaid
 flowchart LR
@@ -47,24 +47,24 @@ flowchart LR
 
 ### ① 这个项目部署在哪里？
 
-- **控制端 100% 托管在你自己的 Cloudflare 账号里**：不需要额外购买中控 VPS、不需要配 Nginx 或维护 SSL 证书。
+- **云端方案**将控制端托管在你的 Cloudflare 账号里：不需要额外购买中控 VPS、不需要配 Nginx 或维护 SSL 证书。
   - **Cloudflare Workers**：运行服务端逻辑（监控接口、管理后台、REST API v1、MCP、OAuth 2.1、定时巡检 Cron）。
   - **Workers Assets**：托管编译后的前端静态资源与多面板引导脚本（`/install-agent.sh`、`/install-agent.ps1`）。
   - **Cloudflare D1**：保存服务器列表、系统配置、审计日志、私有 CMDB 台账和按月自动轮换的监控历史。
   - **Durable Objects（`MetricsBroadcaster`）**：仅在有人打开页面看实时曲线时接管 WebSocket 广播，平时自动休眠。
+- **Docker 自托管**在 VPS 或 NAS 上用 Miniflare 启动 workerd，运行同一份 Worker 和静态资源。D1 与 Durable Objects 的 SQLite 数据保存在宿主机数据卷，容器负责定时巡检。具体见 [Compose、反代与备份](DEPLOY.md)。
 - **被监控小鸡上只跑一个极轻的 Go 探针**：单二进制文件、常驻内存约 **~12 MB**、无数据库、无 Web 服务。
 
 ### ② 用户访问时经过的是谁的服务器？
 
-- **全程零作者中转、零第三方代收**：无论访客打开首页、管理员登录后台，还是小鸡上报监控指标，链路永远只有：
-  **你的设备 / 小鸡 → Cloudflare 边缘节点 → 你自己部署的 Worker**。
+- **不经项目作者中转**。托管版由 Cloudflare 边缘将请求交给你的 Worker。Docker 版由你配置的域名和反向代理将请求送到容器。
 - **什么时候会访问外部？**
   - 仅在首次安装探针或你主动更新版本时，从官方仓库 [huilang-me/cfsm-agent](https://github.com/huilang-me/cfsm-agent) 的 GitHub Release 拉取官方 Go 二进制，并在本地做 **SHA-256 校验**后安装（国内小鸡可选经 `--install-ghproxy` 加速）。
-  - 如开启了通知渠道（Telegram / Webhook / SMTP）或 Cloudflare DDNS，则由你自己的 Worker 直接请求对应官方接口。
+  - 开启 DDNS 或 Turnstile 后，实例会访问 Cloudflare。告警可并发投递到 11 种渠道中已启用的目标，按需选择，避免把私有资产信息发送给无关接收方。
 
 ### ③ 探针脚本是怎么发送数据的？
 
-- **纯单向主动外发，小鸡不用开任何入站端口**：探针像普通浏览器访问网页一样，定期向 `https://panel.example.com/update` 发起出站 HTTPS POST 请求；即使小鸡在 NAT 内网、家庭宽带、防火墙全封入站也能直接监控。
+- **纯单向主动外发，小鸡不用开任何入站端口**：探针像普通浏览器访问网页一样，定期向 [默认上报入口](https://panel.example.com/update) 发起出站 HTTPS POST 请求；即使小鸡在 NAT 内网、家庭宽带、防火墙全封入站也能直接监控。
 - **平时节能 + 看页秒推，保住免费额度**：
   - **无人浏览时**：默认每 `30–60 秒` 发一次轻量 HTTPS POST，Durable Objects 保持休眠，几乎不消耗额度。
   - **有人打开监控页时**：系统按需下发指令让探针临时切到 **WSS 实时推送（默认 2 秒/次）**，网页关掉或超时后自动降回 HTTP 节能模式。
@@ -79,6 +79,20 @@ CFSMX 按「最小暴露、最小权限、读写分权」设计了四层隔离�
 | **2. 系统最小权限** | 支持专用非 `root` 用户（`cfsm`）运行 | Linux `systemd` 环境下后台一键命令内置 `cfsm` 用户模式，隔离系统级权限 |
 | **3. 访客与私有台账隔离** | 独立侧挂表 `server_asset_meta` | 真实公网 IP、SSH 别名/端口/用户、厂商面板、续费链接与备注仅对管理员和受权令牌可见，公开首页接口零泄露 |
 | **4. 令牌与高危操作隔离** | API/MCP 令牌禁止改密与签发新令牌 + Tier 2 复核 | `read` 令牌只读；即使 `full` 令牌也永久禁止修改管理员密码或签发/吊销 Token；高危动作仅限 Web 端二次密码复核并全量写入审计日志 |
+
+### 三个独立域名如何隔离流量？
+
+![游客域、隐藏上报域与 Surge Shield 实时状态（演示数据，双栏排版）](screenshots/feature-domain-shield-split.png)
+
+三条入口可以指向同一 Worker，隔离发生在域名、路由与访问策略层，无需三台服务器。
+
+| 入口 | 放行范围 |
+| --- | --- |
+| [管理域](https://panel.example.com/admin#/admin) | 管理员登录、REST v1、MCP 和 OAuth。AI 与桌面客户端使用独立令牌。 |
+| [游客专用域](https://status.example.com) | 仅放行公开看板、静态资源及必要的只读数据和实时订阅。后台、管理 API、MCP 和上报入口返回 404。 |
+| [隐藏上报域](https://ingest.example.com) | 使用独立域名和随机生成的 144 位路径，保留探针鉴权。启用独占并关闭旧入口后，只接受指定域与路径的上报。 |
+
+**Edge WAF** 在 Cloudflare 边缘按域名和路径过滤请求，可预览并合并规则，对单个 IP 使用 10 秒限流窗口。**Surge Shield** 在实例内观察游客请求、WebSocket 新连接和并发数。自动模式下，超过阈值就暂停游客实时推送，改用静态快照，冷却且流量回落后恢复。管理员仍可实时排查。两层防护可分别使用。
 
 ---
 

@@ -1,109 +1,94 @@
 <div align="center">
+<h1>CFSMX</h1>
+<strong>面向 Cloudflare 免费额度的自托管 VPS 监控面板</strong><br>
+自托管 CF 边缘防护盾 · 零手填 DDNS / Turnstile · AI MCP（22 工具）· uTools 桌面快捷插件
 
-# CFSMX
+<p>感谢上游 <a href="https://github.com/huilang-me/CF-Server-Monitor">huilang-me/CF-Server-Monitor</a>。CFSMX 在此基础上重构了内置前端与边缘防护，接入 AI 和桌面工具。</p>
 
-**基于 [CF-Server-Monitor (CFSM)](https://github.com/huilang-me/CF-Server-Monitor) 扩展修改的云原生 VPS 监控与运维底座 · Web × AI MCP × uTools**
+<a href="docs/DEPLOY.md"><img alt="CF Workers / Docker" src="https://img.shields.io/badge/CF_Workers-Docker-059669?style=flat-square"></a>
+<img alt="内置 Emerald Light" src="https://img.shields.io/badge/Built_in-Emerald_Light-047857?style=flat-square">
+<a href="docs/ARCHITECTURE.md"><img alt="自托管 CF 盾与三域隔离" src="https://img.shields.io/badge/CF_Shield-3_Hosts-0F766E?style=flat-square"></a>
+<a href="docs/AI-MCP.md"><img alt="MCP 22 Tools + OAuth 2.1" src="https://img.shields.io/badge/MCP_22_Tools-OAuth_2.1-0E7490?style=flat-square"></a>
+<a href="API.md"><img alt="REST API v1 · 29 Endpoints" src="https://img.shields.io/badge/REST_v1-29_Endpoints-0369A1?style=flat-square"></a>
+<a href="https://github.com/tanpengsccd/cfsm-utools-plugin"><img alt="uTools 插件" src="https://img.shields.io/badge/uTools-Plugin-047857?style=flat-square"></a>
 
-<p><a href="README.md">简体中文</a> · <a href="README-en.md">English</a></p>
+<p><a href="README-en.md">English</a> · <a href="docs/DEPLOY.md">部署指南</a> · <a href="docs/ARCHITECTURE.md">架构图解</a> · <a href="docs/AI-MCP.md">AI / MCP</a> · <a href="https://github.com/tanpengsccd/cfsm-utools-plugin">uTools 插件</a></p>
 
-<p>
-  <a href="https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFSMX"><img src="https://deploy.workers.cloudflare.com/button" alt="Deploy to Cloudflare"></a>
-</p>
-
-<p>
-  <a href="version.json"><img src="https://img.shields.io/badge/Workers-2.8.8%20Beta3-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Cloudflare Workers"></a>
-  <img src="https://img.shields.io/badge/Stack-D1%20%2B%20DO-059669?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="D1 + Durable Objects">
-  <a href="docs/DEPLOY.md#方式二推荐--自托管-vpsnas1paneldocker-compose-一条命令部署"><img src="https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Multi-Arch"></a>
-  <a href="API.md"><img src="https://img.shields.io/badge/REST%20API%20v1-28%20Endpoints-0284C7?style=flat-square" alt="REST API v1"></a>
-  <a href="docs/AI-MCP.md"><img src="https://img.shields.io/badge/MCP%20%2B%20OAuth%202.1-22%20Tools-7C3AED?style=flat-square" alt="MCP + OAuth 2.1"></a>
-  <a href="https://github.com/tanpengsccd/cfsm-utools-plugin"><img src="https://img.shields.io/badge/Desktop-uTools%20Suite-0F766E?style=flat-square" alt="uTools Suite"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License"></a>
-</p>
-
-<p><a href="#核心能力">核心能力</a> · <a href="docs/ARCHITECTURE.md">架构原理</a> · <a href="#30-秒极速上手">快速开始</a> · <a href="docs/DEPLOY.md">部署指南</a> · <a href="docs/AI-MCP.md">AI &amp; MCP 接入</a> · <a href="API.md">API 手册</a></p>
-
+<img width="100%" src="docs/screenshots/hero-split-monitor.png" alt="10 台全球节点的资源、计费流量与三网延迟">
+<sub>全新内置 Emerald Light · 左暗右亮 · 100% 脱敏演示数据 · 设置页为便于对照采用双栏排版</sub>
 </div>
 
-<div align="center">
-  <img src="docs/screenshots/hero-split-monitor.png" alt="CFSMX 监控首页左暗黑右浅色斜线对比预览" width="100%">
-  <p><sub>原生双主题监控首页（左暗黑 / 右浅色）· 实时 WSS 推送、四视图切换与三网 20 点延迟丢包矩阵</sub></p>
-</div>
+> [!NOTE]
+> 独立 Emerald Light 已并入本仓，旧主题地址自动回落内置版。默认配置完整兼容旧版 `cfsm` 协议和在线探针。第三方皮肤可能需要自行 [Fork 适配](theme-develop.md)。
 
-致谢上游 [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor) 与 Go 探针 [huilang-me/cfsm-agent](https://github.com/huilang-me/cfsm-agent)。原仓坚持极简轻监控定位，**CFSMX** 在兼容 Cloudflare Free Plan 前提下，向「全功能运维台 + REST API + AI 原生直连 + 桌面套件」演进。
+## 核心功能
 
-> [!WARNING]
-> **第三方皮肤兼容性说明**：因扩展了大量管理端与接口能力，无法逐一验证上游及社区皮肤，**可能不兼容原版 CFSM 第三方皮肤**。原外置 **Emerald Light** 主题现已并入内置版（若升级前仍配置旧外置地址，系统将自动无缝回落内置版，零 GitHub 外网回源）；如需使用其他原版皮肤，请自行 Fork 原皮肤仓库适配。
+- **自托管 CF 盾与三域隔离**。管理、游客、上报分域。游客域对后台与管理 API 返回 404，隐藏上报域支持高熵路径。Edge WAF 可预览、合并规则，按 IP 每 10 秒限流。流量突增时 Surge Shield 自动切换游客静态快照。
+- **一个用户级 Token 接通 Cloudflare**。向导预填 6 项权限，自动发现 Account ID 和 Zone，D1 缓存校验结果。无凭据时锁定依赖项。顶栏开关控制 DDNS 自动同步和 Turnstile，可同步纳入游客域，支持 11 种渠道并发告警。
+- **AI 直连与自动化**。Streamable HTTP MCP 提供 22 个 `cfsmx_*` 工具，支持 OAuth 2.1。REST API v1 提供 29 个端点及 OpenAPI 3.1 规范。令牌分只读与读写，密钥默认首尾脱敏，探针命令按需生成。
+- **官方 [uTools 插件](https://github.com/tanpengsccd/cfsm-utools-plugin)**。macOS、Windows、Linux 上的 uTools v7/v8 主框输入 `vps` 或 `sm` 即搜，支持预填只读或读写授权、一键 SSH、单机 DDNS 同步和 10 秒撤回删除。
 
-## 核心能力
+<table>
+<tr>
+<td width="50%" align="center"><img width="100%" src="docs/screenshots/feature-cf-shield-ddns-split.png" alt="主令牌校验与 Cloudflare 集成能力"><br><sub>自托管 CF 盾 · 零手填 DDNS / Turnstile · 首尾真脱敏</sub></td>
+<td width="50%" align="center"><img width="100%" src="docs/screenshots/feature-mcp-utools-split.png" alt="API 端点与两种授权令牌"><br><sub>MCP 22 工具 · OAuth 2.1 · uTools 快捷令牌对接 · <a href="https://panel.example.com/api/v1/openapi.json">OpenAPI 正确地址</a></sub></td>
+</tr>
+</table>
 
-| 维度 | 核心亮点 |
-| :--- | :--- |
-| **增强运维台** | 内置 Cloudflare DDNS 自动同步与 IP 漂移告警、独立私有 CMDB 台账、批量编辑/拖拽排序与 Gen-2 双态主题商店 |
-| **AI 原生 MCP + OAuth 2.1** | 无状态 Streamable HTTP `/mcp`（22 工具），完整 OAuth 2.1 支持 **Claude Web / Gemini Web** 零密钥直连与本地 `stdio` 桥接 |
-| **完整 REST API v1** | `/api/v1/*` 共 **28 端点** + OpenAPI 3.1 规范，支持 `full` / `read` 细粒度令牌、弱 ETag 条件缓存与全量写审计日志 |
-| **uTools 套件 & 免费额度护航** | 配套桌面插件 `sm` / `vps` 秒搜与一键 SSH；按需 WSS 时段调度、120s Isolate 缓存与按月分表稳守 CF Free Plan |
-
-<div align="center">
-  <img src="docs/screenshots/admin-api-mcp-split.png" alt="CFSMX 管理台左暗黑节点管理与右浅色 API/MCP 控制台斜线对比预览" width="100%">
-  <p><sub>增强管理后台（左：暗黑节点批量运维与标签管理 / 右：浅色 API &amp; MCP 控制台、OAuth 2.1 端点与令牌审计）</sub></p>
-</div>
-
-## 工作原理（15 秒看懂）
+## 15 秒看懂工作原理
 
 ```mermaid
 flowchart LR
-  User["浏览器 / AI MCP / uTools"] -- "HTTPS / 按需 WSS" --> CF["你的 Cloudflare Worker / Docker 容器"]
-  VPS["被监控小鸡 (~12MB Go 探针)"] -- "单向外发 HTTPS POST（免开入站口）" --> CF
+  A[VPS 探针] -->|主动上报| I[隐藏上报域] --> W[Worker]
+  V[游客] --> P[游客域 · Edge WAF] --> S[Surge Shield] --> W
+  M[管理员 · AI · uTools] --> H["管理域 · MCP / REST v1"] --> W
+  W --> D[("D1 / DO")]
 ```
 
-- **部署在哪里**：控制端可零服务器托管在**你的 Cloudflare Workers + D1 + Durable Objects**，或用 **Docker（`workerd` 原生引擎 + `/data` SQLite 卷）**自托管在任意 VPS/NAS；小鸡只跑 ~12 MB Go 探针。
-- **流量经过谁**：访客与探针只连**你自己的控制端实例**，零作者/第三方中转；仅安装更新时从 GitHub Release 拉包并做 SHA-256 校验。
-- **怎么发数据**：探针**纯单向外发**，无需开放入站端口；平时 30–60s 节能上报，有人看页时按需切 WSS 秒推，关页自动降频。
-- **安全与共存**：无 WebSSH 远控、支持 `cfsm` 非 root 运行、私有 CMDB 旁表对访客零泄露、API 令牌禁改密；内置多面板引导脚本支持单机共存多个面板。[完整架构与多面板共存说明 →](docs/ARCHITECTURE.md)
+- **部署在哪？** 用自己的 Cloudflare 账号即可，也可在 VPS / NAS 上用 Docker 运行同一份 Worker。
+- **数据去哪？** 直接到你的实例，存入 D1 或本地数据卷，无作者中转。
+- **怎样省额度？** 探针主动发 HTTPS，无需开放入站端口。看板按需启用 WSS，空闲时降频。
+- **谁能操作？** 游客只能看公开数据，探针无远控通道，运维令牌不能改管理员密码。[查看完整架构与安全模型 →](docs/ARCHITECTURE.md)
 
 ## 30 秒极速上手
 
-- **免费云一键部署（推荐）**：[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFSMX) 点击按钮自动建 D1 / DO 并上线，填入 `API_SECRET` 即可使用；前往新建 GitHub 仓库的 **Actions** 启用一次 `Upstream Sync` 即可每日自动追新（[详细步骤 →](docs/DEPLOY.md)）
-- **Docker 一条命令自托管**：`cp .env.example .env` 填入 `API_SECRET` 后执行 `docker compose up -d`（默认映射 `:8787`，数据持久化在 `./data`）；如需每日自动升级镜像，改用 `docker compose --profile auto-update up -d`（[反代与备份指南 →](docs/DEPLOY.md)）
-- **AI Web 直连**：在 Claude Web / Gemini Web 填入 `https://panel.example.com/mcp`，自动走 OAuth 2.1 授权（[完整 AI / MCP 指南 →](docs/AI-MCP.md)）
-- **uTools 套件**：安装 [cfsm-utools-plugin](https://github.com/tanpengsccd/cfsm-utools-plugin)，填面板地址一键跳签 Token，主框敲 `sm` / `vps` 秒搜、一键 SSH 与 10 秒防误删
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/tanpengsccd/CFSMX) 在 Worker 中设置强随机密钥 `API_SECRET`。<br>
+**Docker** 在 [Compose](docker-compose.yml) 同目录按 [示例](.env.example) 创建 .env，填入 `API_SECRET` 后执行 `docker compose up -d`。<br>
+打开 [管理页](https://panel.example.com/admin#/admin)（示例域名请替换），用 `admin` 和初始密钥登录，改密后添加节点并复制探针命令。
 
 <details>
-<summary>🤖 IDE / CLI 快速接入 MCP（JSON 片段）</summary>
+<summary>关键环境变量</summary>
 
-```json
-{ "mcpServers": { "cfsmx": {
-  "url": "https://panel.example.com/mcp",
-  "headers": { "Authorization": "Bearer cfsmx_demo_token_placeholder" }
-}}}
+| 变量 | 用途 |
+| --- | --- |
+| `API_SECRET` | 必填，探针密钥与后台初始密码 |
+| `MCP_API_KEY` | 可选，读写兜底密钥，优先签发可吊销令牌 |
+| `CORS_ALLOWED_ORIGINS` | 可选，跨域来源白名单，逗号分隔 |
+
+[全部变量与升级说明](docs/DEPLOY.md)
+</details>
+
+<details>
+<summary>AI 客户端与 uTools 三步直连</summary>
+
+1. 在 ChatGPT、Claude、Cursor、Codex 或 Antigravity 的远程 MCP 配置中填入 [https://panel.example.com/mcp](https://panel.example.com/mcp)。
+2. 支持 OAuth 2.1 的客户端按提示授权，其余使用只读 Bearer Token。[OpenAPI 规范](https://panel.example.com/api/v1/openapi.json) 的地址须包含 v1。
+3. 在 [uTools 插件](https://github.com/tanpengsccd/cfsm-utools-plugin) 填管理域，用 [快捷授权（action=create_token）](https://panel.example.com/admin#/admin?tab=api_tokens&action=create_token) 预填令牌，核对权限后签发。
+
+</details>
+
+<details>
+<summary>本地构建与测试</summary>
+
+```sh
+npm ci && npm run build
+npm run test:all
+npx wrangler deploy --dry-run
 ```
 
-在管理台 **API/MCP 服务** 签发 Token 即可接入 Claude Desktop / Claude Code / Cursor / Gemini CLI；仅支持 `stdio` 或多面板聚合时运行 `node scripts/mcp-stdio-bridge.mjs`，详见 [docs/AI-MCP.md](docs/AI-MCP.md)。
-
 </details>
 
-<details>
-<summary>⚙️ 核心环境变量速查</summary>
+| [部署与备份](docs/DEPLOY.md) | [安全架构](docs/ARCHITECTURE.md) | [AI / MCP](docs/AI-MCP.md) | [API 手册](API.md) | [主题开发](theme-develop.md) | [uTools](https://github.com/tanpengsccd/cfsm-utools-plugin) |
+| --- | --- | --- | --- | --- | --- |
 
-| 变量名 | 必填 | 说明 |
-| :--- | :---: | :--- |
-| `API_SECRET` | **是** | 探针上报密钥及后台首次登录初始密码（默认账号 `admin`） |
-| `MCP_API_KEY` | 否 | `/mcp` 与 `/api/v1/*` 兜底密钥（≥16 位，推荐后台签发可吊销 Token） |
-| `CORS_ALLOWED_ORIGINS` | 否 | 独立前台或多站点跨域白名单（英文逗号分隔） |
-
-进阶 Fork 导入、Wrangler CLI、GitHub Actions、静态前台、完整变量与安全加固见 [docs/DEPLOY.md](docs/DEPLOY.md)。
-
-</details>
-
-## 子文档与生态导航
-
-| 资源 | 说明 |
-| :--- | :--- |
-| [架构原理与多面板共存](docs/ARCHITECTURE.md) | 零基础看懂 Workers/D1/DO 与探针单向上报、四层安全隔离及单机多面板共存指南 |
-| [部署与环境指南](docs/DEPLOY.md) | Cloudflare 一键部署+自动追新、Docker Compose 自托管、反代/备份与进阶 CLI 部署 |
-| [AI & MCP 接入指南](docs/AI-MCP.md) | Claude Web / Gemini Web OAuth 2.1 零密钥直连、IDE 配置、多站点 `stdio` 桥接与 OpenAPI 3.1 |
-| [完整 API 手册](API.md) | 28 个 REST API v1 端点、22 个 MCP 工具、WebSocket、探针上报与完整数据结构 |
-| [cfsm-utools-plugin](https://github.com/tanpengsccd/cfsm-utools-plugin) | uTools 桌面速查插件套件（兼容 `cfsmx_` / `cfsm_` 令牌与双轨响应头） |
-| [theme-develop.md](theme-develop.md) · [huilang-me/cfsm-agent](https://github.com/huilang-me/cfsm-agent) | 第三方主题开发规范（[AI 提示词](theme-ai-prompt.md)）& 多系统 Go 探针安装手册 |
-
-致谢 [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor)、[cfsm-agent](https://github.com/huilang-me/cfsm-agent) 及 Cloudflare / Vue / Vite / Chart.js / Leaflet 开源社区 · 基于 [MIT License](LICENSE) 开源。
+感谢 [cfsm-agent](https://github.com/huilang-me/cfsm-agent)、Vue 3、Vite、Tailwind CSS、ECharts、vue-echarts 与 Cloudflare Workers 社区。采用 [MIT 许可](LICENSE)。

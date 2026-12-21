@@ -13,9 +13,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 ### 接入步骤
 
 1. 在客户端的自定义 Remote MCP 连接器中直接填入你的面板地址：
-   ```text
-   https://panel.example.com/mcp
-   ```
+   [https://panel.example.com/mcp](https://panel.example.com/mcp)（替换为管理域）。
 2. 客户端会自动通过以下标准端点完成发现与动态注册（完整遵循 RFC 9728 / RFC 8414 / RFC 7591 + PKCE `S256`）：
    - `/.well-known/oauth-protected-resource`
    - `/.well-known/oauth-authorization-server`
@@ -23,7 +21,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 3. 浏览器自动跳转至本站 `/oauth/authorize` 授权页：输入管理员账号密码，按需勾选权限范围：
    - `mcp:read`：只读巡检（节点概览、账单成本、监控历史、DDNS/配置脱敏查看、审计日志）
    - `mcp:full`：完整运维（新增/编辑/批量运维/排序/删除节点、读写私有 CMDB、同步 DDNS、生成探针安装命令、修改配置）
-4. 授权完成后即刻连通，**全程无需手动拷贝或粘贴静态密钥**；支持 Refresh Token 续期，并可随时在管理台 **API/MCP 服务** 中一键吊销（`/oauth/revoke`）。
+4. 授权完成后即刻连通，**全程无需手动拷贝或粘贴静态密钥**；支持 Refresh Token 续期，并可随时在管理台 **API 与 MCP 接入** 中一键吊销（`/oauth/revoke`）。
 
 ### 自然语言操控示例
 
@@ -40,7 +38,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 
 适用于 **Claude Desktop**、**Claude Code**、**Cursor**、**Gemini CLI** 等支持 Streamable HTTP 的桌面或命令行客户端。
 
-1. 登录管理台 `/admin#/admin` → **API/MCP 服务**，签发具备 `read` 或 `full` 权限的静态 Token（或作为兜底在 Worker 环境变量中配置 ≥ 16 位的 `MCP_API_KEY`）。
+1. 登录管理台 `/admin#/admin` → **API 与 MCP 接入**，签发具备 `read` 或 `full` 权限的静态 Token（或作为兜底在 Worker 环境变量中配置 ≥ 16 位的 `MCP_API_KEY`）。
 2. 将以下片段加入客户端的 MCP 配置文件：
 
 ```json
@@ -57,6 +55,10 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 ```
 
 > 鉴权同时支持 `Authorization: Bearer <token>` 与 `X-API-Key: <token>`（同时兼容 `cfsmx_*` 与历史 `cfsm_*` 令牌），响应头双轨返回 `X-CFSMX-Token-Scope` 与 `X-CFSM-Token-Scope` 标明当前令牌权限。
+
+### uTools 快捷授权
+
+在 [官方插件](https://github.com/tanpengsccd/cfsm-utools-plugin) 填写管理域，打开 [授权示例](https://panel.example.com/admin#/admin?tab=api_tokens&action=create_token&name=uTools%20CFSMX&scope=read)。参数 `action=create_token` 仅预填名称和权限，默认只读。核对后用管理员密码确认签发，将仅显示一次的令牌粘贴到插件。查询用 `read`，需要单机 DDNS 同步等写操作时再选择 `full`。请勿把令牌放进链接。
 
 ---
 
@@ -117,18 +119,19 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 
 如需在自定义 GPTs Action、Dify、n8n、Terraform 或自动化脚本中调用 CFSMX，可直接导入实时生成的 OpenAPI 3.1 规范：
 
-```text
-https://panel.example.com/api/v1/openapi.json
-```
+[https://panel.example.com/api/v1/openapi.json](https://panel.example.com/api/v1/openapi.json)
 
-- `/api/v1/*` 共提供 **28 个端点**（27 个业务操作 + 1 个 OpenAPI 规范端点），响应统一为 `{ "ok": true, "data": ... }`。
-- 支持弱 ETag 条件请求减少重复拉取，完整接口参数、响应结构与 22 个 MCP 工具清单详见 [API.md](../API.md)。
+如管理页显示的规范地址缺少 v1，请使用上方地址并替换管理域。
+
+- `/api/v1/*` 共提供 **29 个端点**（28 个业务操作 + 1 个 OpenAPI 3.1 规范端点）。规范端点直接返回规范，其余操作的成功响应为 `{ "ok": true, "data": ... }`。
+- `POST /api/v1/cloudflare/token-check` 需要 `full` 权限。发送空对象 `{}` 可检查已保存的主令牌，返回账户、区域、六项能力与缺失权限。此接口仅探测，不写入配置。要持久化结果，请在管理页校验。
+- 部分接口支持弱 ETag 条件请求。基础用法见 [API 手册](../API.md)，当前端点以实时规范为准。连接后调用 `tools/list` 可查看授权范围内的工具（读写 22 个，只读 9 个）。
 
 ---
 
 ## 5. 安全隔离与权限护栏
 
 - **凭据硬隔离**：任何 API Token 与 OAuth Token（含 `full` 及 `MCP_API_KEY`）**均不可访问** `/admin/api` 的管理员凭据、Passkey、Token 签发接口，也不可修改 `username`、`password`、`jwt_secret`（强制返回 `403 credential_modification_forbidden`）。
-- **敏感配置默认脱敏**：读取设置默认将 Bot Token、Cloudflare Token、Turnstile Secret、`app_password`、`api_secret` 脱敏为 `"***configured***"`；管理员密码哈希与 `jwt_secret` 永不对外返回。
+- **默认全链路脱敏**。管理页、REST 与 MCP 读取设置时，长密钥只显示首尾（如 `cfut••••demo`），短密钥全遮盖。回传掩码可保留原值，兼容旧版 `***configured***`。管理员密码哈希与 `jwt_secret` 不返回。仅在确有需要时用 `full` 显式请求 `include_secrets=true`，避免将明文或探针命令写入聊天和日志。
 - **高危写操作显式确认**：删除服务器、批量删除与清空历史表均要求显式传入 `confirm=true`。
 - **全量操作审计**：所有 API / MCP 写操作自动写入审计表（保留最近 500 条），可在管理台或 `GET /api/v1/audit-logs` 随时追溯。

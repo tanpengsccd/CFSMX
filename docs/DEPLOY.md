@@ -142,7 +142,7 @@ npm run deploy
 
 如需将监控展示页单独托管在 GitHub Pages 或其他静态空间（并可聚合多个 Worker 后端）：
 
-- **本地构建**：设置 `API_BASE=https://panel.example.com`（多站点用英文逗号分隔）后执行 `npm run build:github-page`，将生成的 `./dist` 上传至静态托管。
+- **本地构建**：将 `API_BASE` 设为 [管理域](https://panel.example.com)（多站点用英文逗号分隔）后执行 `npm run build:github-page`，将生成的 `./dist` 上传至静态托管。
 - **GitHub Pages 自动部署**：使用仓库内置 [.github/workflows/deploy-github-page.yml](../.github/workflows/deploy-github-page.yml)，在 Actions Secrets 中配置 `API_BASE`（可选 `TITLE`、`BACKGROUND_IMAGE`、`CSP_STATIC`、`CSP_API`），同时确保各后端已在 `CORS_ALLOWED_ORIGINS` 中放行静态站点来源。
 
 </details>
@@ -166,8 +166,8 @@ npm run deploy
 
 ## 3. 首次登录与安全加固
 
-1. **首次登录**：部署完成后访问 `https://panel.example.com/admin#/admin`，默认用户名 `admin`（或 `API_USER_NAME`），初始密码为 `API_SECRET`。
-2. **立即改密**：登录后第一时间前往 **安全设置** 修改独立管理员账号与密码；系统会自动生成并持久化 32 字节随机 JWT Secret，所有后续配置（Passkey、Turnstile、通知渠道、Cloudflare DDNS、主题外观）均安全存入数据库，无需写入仓库代码。
+1. **首次登录**：部署完成后访问 [管理页](https://panel.example.com/admin#/admin)（请替换示例域名），默认用户名 `admin`（或 `API_USER_NAME`），初始密码为 `API_SECRET`。
+2. **立即改密**：登录后第一时间前往 **账号与安全** 修改独立管理员账号与密码；系统会自动生成并持久化 32 字节随机 JWT Secret，所有后续配置（Passkey、Turnstile、通知渠道、Cloudflare DDNS、主题外观）均安全存入数据库，无需写入仓库代码。
 3. **推荐安全组合**：
    - 绑定 **Passkey（FIDO2）** 免密硬件/生物登录；
    - 开启 **Cloudflare Turnstile** 人机校验与自定义 **User-Agent 防扫规则**；
@@ -175,11 +175,23 @@ npm run deploy
    - 高危操作（签发/吊销 Token、清空历史等）内置 **Tier 2 管理员密码复核** 与全量 **操作审计日志**。
 4. **私有 CMDB 数据隔离**：厂商、实例 ID、SSH 别名/端口/用户、续费与控制面板链接存储在独立侧挂表 `server_asset_meta`，公开首页 API 零泄露，仅管理后台与受权 API/MCP 可见。
 
+### 三步启用自托管 CF 盾、DDNS 和 Turnstile
+
+以下以 Workers 部署为例。Docker 直连实例的外部路由由反向代理配置。
+
+![Cloudflare 主令牌与集成开关（演示数据，双栏排版）](screenshots/feature-cf-shield-ddns-split.png)
+
+1. **校验主令牌**。在管理域打开「系统设置 → Cloudflare API 与防护」，用向导预填用户级 Token 的 6 项权限。只授权目标账户与区域，粘贴一次并校验。系统自动发现 Account ID 与 Zone，多账户时选定目标。D1 保存校验结果，无需每次进页重测。未校验时依赖项锁定。6/6 表示探测通过，写权限仍需在实际同步时验证。
+2. **分域并建路**。保留 [管理域](https://panel.example.com)，开启公开访问，在「域名与本地防护」添加 [游客域](https://status.example.com)，填写 [上报域](https://ingest.example.com) 并生成高熵路径。保存后用「边缘一键建路」配置代理 DNS 与 Workers Route，预览并合并 Edge WAF 和每 IP 10 秒限流规则。迁移期间保留旧上报入口，逐台更新命令并确认在线，再启用独占、关闭旧入口并重新同步规则。[查看三域与护盾状态图](ARCHITECTURE.md)
+3. **开启集成**。打开 DDNS 主开关，在节点绑定目标域名。打开 Turnstile 前勾选「同步纳入游客专用域」，按需选择保护范围，由系统创建或复用 Widget 并保存密钥。「域名与本地防护」中可启用 Surge Shield 自动熔断，先用标准灵敏度观察实时指标。
+
+**告警与通知**支持 Telegram、飞书、钉钉、企业微信、Bark、SMTP、Server酱、WxPusher、Gotify、OneBot 和 Webhook 共 11 种渠道。先测试并保存启用的渠道，再打开 DNS 变更通知。告警并发投递。
+
 ---
 
 ## 4. Cloudflare Free Plan 额度防护要点
 
-CFSMX 针对 Cloudflare 免费额度做了多项内建护航，建议按需在管理台核查 **用量看板**：
+CFSMX 针对 Cloudflare 免费额度做了多项内建护航，建议按需在管理台核查 **Cloudflare API 与防护 → Cloudflare 免费额度监控**：
 
 - **按需 WSS 时段调度**：仅在配置的高峰时段或有前台活跃订阅时启用 Agent WSS 上报，其余时段自动降频回落 HTTP POST，避免空耗 Durable Objects 时长；并支持设置 `frontend_ws_timeout_minutes` 限制单条前端长连接寿命。
 - **Isolate 120s 鉴权缓存 & Token 写库节流**：高频 API/MCP 请求命中 Isolate 内存缓存，`last_used_at` 写库做 60 分钟节流，大幅压低 D1 写入行数。
