@@ -949,9 +949,10 @@ test('Module 4: get_settings removes plaintext api_secret & masks all secrets; s
   // 3. Passing explicit "" clears a secret cleanly
   const clearAppPwd = await postAdmin({
     action: 'save_settings',
-    settings: { app_password: '' }
+    settings: { app_password: '', static_visitor_put_token: '' }
   });
   assert.equal(clearAppPwd.status, 200);
+  assert.equal((await loadSiteSettings(db, { forceRefresh: true })).static_visitor_put_token, '');
   assert.equal((await loadSiteSettings(db, { forceRefresh: true })).app_password, '');
 
   // 4. get_agent_install_command: default reveal:false masks API_SECRET; reveal:true returns full command with hidden ingest URL & custom UA

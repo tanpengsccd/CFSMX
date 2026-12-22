@@ -4,7 +4,7 @@ export default {
   svStatic: "Static publishing (recommended for attack protection)",
   svTraffic: "Once detached from Worker routes, the CDN serves snapshots. Visitor requests and HTTP floods use 0 Workers / 0 DO / 0 D1. Publishing is metered separately.",
   svWorkerHint: "Worker routes require no external storage. Suitable for personal and moderate-traffic sites.",
-  svProvider: "Storage provider",
+  svProvider: "Publish target",
   svR2: "Cloudflare R2 on one domain (recommended)",
   svPut: "HTTP PUT to your own host (no card)",
   svPayment: "Activate R2 in Cloudflare with a credit card or PayPal. Activation is free.",

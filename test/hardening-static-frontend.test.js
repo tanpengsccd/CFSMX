@@ -172,3 +172,11 @@ test('分批同步固定 force 和构建，游标停滞或构建漂移立即停�
     /build_changed/
   )
 })
+
+test('发布目标保留可见标题、双语名称与等高触屏选项', () => {
+  const panel = source('components/admin/StaticVisitorPanel.vue')
+  assert.match(panel, /<p[^>]*>{{ t\('svProvider'\) }}<\/p>\s*<SegmentedControl/)
+  assert.deepEqual([zh.svProvider, en.svProvider], ['发布目标', 'Publish target'])
+  assert.match(panel, /align-items: stretch/)
+  assert.doesNotMatch(panel, /FieldHelpTip/)
+})

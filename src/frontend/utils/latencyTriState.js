@@ -163,7 +163,7 @@ const WINDOW_DURATION_MS = Object.freeze({
 })
 
 // Join by bucket timestamp, never by array position. Live values stay independent.
-export function computeCarrierWindowSummary(server, key, windowKey = 'now', now = Date.now()) {
+export function computeCarrierWindowSummary(server, key, windowKey = 'now', now = Date.now(), barCount = 14) {
   const live = probeAt(server, key)
   const buckets = new Map()
   const cutoff = now - (WINDOW_DURATION_MS[windowKey] || WINDOW_DURATION_MS['2h'])
@@ -184,7 +184,7 @@ export function computeCarrierWindowSummary(server, key, windowKey = 'now', now 
   const timeoutCount = samples.length - rtts.length
   const mean = values => values.length ? valid(values.reduce((sum, n) => sum + n, 0) / values.length) : empty()
   const history = windowKey !== 'now'
-  const bars = samples.length ? points.slice(-14).map(({ ts, ping }) => ({
+  const bars = samples.length ? points.slice(-barCount).map(({ ts, ping }) => ({
     key: ts, norm: ping, heightPct: ping.state === 'timeout' ? 100 : Math.max(18, Math.min(100, ping.value / 2.6))
   })) : []
   return {

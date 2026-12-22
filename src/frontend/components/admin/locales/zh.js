@@ -4,7 +4,7 @@ export default {
   svStatic: "零额度静态发布（推荐防攻击）",
   svTraffic: "游客域脱离 Worker 路由后，由 CDN 分发快照。访客和 CC 流量消耗 0 Workers / 0 DO / 0 D1，后台推流另计。",
   svWorkerHint: "直接使用 Worker 路由，无需外部存储，适合个人和中小流量站点。",
-  svProvider: "目标存储",
+  svProvider: "发布目标",
   svR2: "Cloudflare R2 单域合一（推荐）",
   svPut: "通用 HTTP PUT（自有静态源，免绑卡）",
   svPayment: "开通 R2 需在 Cloudflare 绑定信用卡或 PayPal 激活订阅，开通本身 0 费用。",

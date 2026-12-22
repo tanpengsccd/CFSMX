@@ -152,3 +152,14 @@ test('computeCarrierWindowSummary filters 30m / 1h / 2h sub-windows client-side 
   assert.equal(cmLiveOnly.headline.value, 69)
   assert.equal(cmLiveOnly.bars.length, 0)
 })
+
+test('静态站三网保留末尾 20 点，动态站维持 14 点', () => {
+  const now = Date.now()
+  const ping = Array.from({ length: 21 }, (_, i) => ({ ts: now - i * 10000, ct: 10, cu: 20, cm: 30 }))
+  for (const key of ['ct', 'cu', 'cm']) {
+    const bars = computeCarrierWindowSummary({ ping }, key, 'now', now, 20).bars
+    assert.equal(bars.length, 20)
+    assert.equal(bars[0].key, ping[19].ts)
+    assert.equal(computeCarrierWindowSummary({ ping }, key, 'now', now).bars.length, 14)
+  }
+})

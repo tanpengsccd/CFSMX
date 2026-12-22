@@ -1,4 +1,5 @@
 <script setup>
+import { staticMode } from '../utils/staticMode.js'
 import { computed } from 'vue'
 import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
 import { t } from '../utils/i18n.js'
@@ -16,7 +17,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['open-ping'])
 const summary = computed(() =>
-  computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick))
+  computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick, staticMode ? 20 : undefined))
 const livePing = computed(() => pingLabel(summary.value.livePing, t('timeout')))
 const liveLoss = computed(() => lossLabel(summary.value.liveLoss))
 const tablePing = computed(() => pingLabel(summary.value.livePing.state === 'timeout'

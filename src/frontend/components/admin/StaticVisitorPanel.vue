@@ -184,6 +184,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       />
       <p class="hint">{{ t(open ? 'svTraffic' : 'svWorkerHint') }}</p>
       <template v-if="open">
+        <p class="pt-2 font-semibold">{{ t('svProvider') }}</p>
         <SegmentedControl
           :model-value="c.static_visitor_provider"
           :aria-label="t('svProvider')"
@@ -433,12 +434,13 @@ server {
 <style scoped>
 section :deep([role='radiogroup']) {
   display: grid;
+  align-items: stretch;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 section :deep([role='radio']),
 section :deep(.action) {
   white-space: normal;
-  min-height: 2.5rem;
+  min-height: 2.75rem;
   height: auto;
 }
 section :deep([role='radio'][aria-checked='true']) {
