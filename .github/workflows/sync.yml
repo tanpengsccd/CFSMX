@@ -44,25 +44,37 @@ jobs:
             exit 0
           fi
 
+          report() {
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              printf '%s\n' "$@" | tee -a "${GITHUB_STEP_SUMMARY}"
+            else
+              printf '%s\n' "$@"
+            fi
+          }
+
           if ! git merge --ff-only FETCH_HEAD; then
-            echo "::warning::检测到本地分支包含未合并的自定义改动，已跳过自动同步以避免覆盖你的修改。"
-            echo "如需更新，请在本地或 GitHub 页面手动合并上游 ${UPSTREAM_REPO} 的 ${UPSTREAM_BRANCH} 分支。"
+            echo "::warning::无法快进合并，已跳过自动同步以避免覆盖你的修改。"
+            report "无法快进合并，请检查分支是否已分叉，并手动合并上游 ${UPSTREAM_REPO} 的 ${UPSTREAM_BRANCH} 分支。"
             exit 0
           fi
 
           PUSH_LOG="$(mktemp)"
+          trap 'rm -f "${PUSH_LOG}"' EXIT
           if ! git push origin "HEAD:${TARGET_BRANCH}" 2>&1 | tee "${PUSH_LOG}"; then
-            if grep -qiE "workflow|refusing to allow.*create or update workflow" "${PUSH_LOG}"; then
-              echo "::error::上游本次包含 .github/workflows/ 文件变更，GitHub 默认 GITHUB_TOKEN 无 workflows 写入权限，推送被拒绝。"
-              echo "恢复方法（二选一）："
-              echo "1. 前往当前仓库页面手动同步一次上游提交（Fork 仓点击 Sync fork，独立克隆仓本地 pull && push 一次），之后每日自动同步会自动恢复；"
-              echo "2. 或在仓库 Settings -> Secrets 中配置具备 workflow 权限的 PAT 供本工作流使用。"
-            else
-              echo "::error::推送同步提交至 ${TARGET_BRANCH} 失败，请检查上方 git 输出与仓库分支保护设置。"
+            WORKFLOWS="$(git diff --name-only "${LOCAL_SHA}..${UPSTREAM_SHA}" -- .github/workflows/)"
+            if grep -qiE 'refusing to allow.*workflow|without .*workflows? .*permission|without .*workflow.*scope' "${PUSH_LOG}" ||
+               { [ -n "${WORKFLOWS}" ] && grep -qi 'refusing to allow' "${PUSH_LOG}"; }; then
+              reason="上游包含 .github/workflows/ 变更，默认 GITHUB_TOKEN 无 workflows 写入权限。已跳过本次推送，避免每日定时失败邮件。"
+              echo "::warning::${reason}"
+              report "### 已跳过自动同步" "${reason}" "" '涉及文件' \
+                '~~~' "${WORKFLOWS:-无净变更，请核对上游中间提交}" '~~~' "" \
+                '1. Fork 仓库点击 **Sync fork**。独立克隆仓在本地 main 分支执行 `git pull --ff-only '"${UPSTREAM_REPO} ${UPSTREAM_BRANCH}"' && git push origin main`。' \
+                '2. 或将具备仓库写入和 `workflow` 权限的 PAT 保存为仓库 Secret，并在 actions/checkout 的 with.token 中引用该 Secret。'
+              exit 0
             fi
-            rm -f "${PUSH_LOG}"
+            echo "::error::推送同步提交至 ${TARGET_BRANCH} 失败。"
+            report "推送至 ${TARGET_BRANCH} 失败，请检查 git 日志、仓库写入权限与分支保护设置。"
             exit 1
           fi
 
-          rm -f "${PUSH_LOG}"
           echo "✅ 已成功快进同步至上游最新提交 (${UPSTREAM_SHA})，Cloudflare Workers Builds 将自动构建并部署最新版本。"
