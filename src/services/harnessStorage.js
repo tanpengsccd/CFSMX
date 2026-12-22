@@ -10,6 +10,7 @@
 //   - 60-minute throttle on api_tokens.last_used_at writes (<= 24 writes/day/token).
 //   - O(1) primary-key range pruning on api_audit_logs via meta.last_row_id.
 
+const DDNS_TTL_MS = 60_000;
 export const HARNESS_CACHE_TTL_MS = 120 * 1000;
 export const API_TOKEN_TOUCH_THROTTLE_MS = 60 * 60 * 1000;
 export const API_TOKEN_MAX_COUNT = 50;
@@ -37,6 +38,7 @@ function getDbState(db) {
       assetMetaMap: null,
       assetMetaLoadedAt: 0,
       ddnsMap: null,
+      ddnsById: new Map(),
       ddnsLoadedAt: 0
     };
     dbStateMap.set(db, state);
@@ -72,6 +74,7 @@ export function invalidateDdnsCache(db) {
   if (!db) return;
   const state = dbStateMap.get(db);
   if (state) {
+    state.ddnsById = new Map();
     state.ddnsMap = null;
     state.ddnsLoadedAt = 0;
   }
@@ -924,11 +927,12 @@ export function normalizeDdnsDomain(raw) {
 
 export async function loadCachedDdnsMap(db, now = Date.now()) {
   const state = getDbState(db);
-  if (state.ddnsMap && (now - state.ddnsLoadedAt) < HARNESS_CACHE_TTL_MS) {
+  if (state.ddnsMap && (now - state.ddnsLoadedAt) < DDNS_TTL_MS) {
     return state.ddnsMap;
   }
 
   try {
+    const generation = state.ddnsById;
     const res = await db.prepare(
       `SELECT server_id, enabled, domain, record_types, proxied, ttl, zone_id,
               last_synced_ipv4, last_synced_ipv6, last_synced_at,
@@ -942,7 +946,9 @@ export async function loadCachedDdnsMap(db, now = Date.now()) {
         if (cfg.server_id) map.set(cfg.server_id, cfg);
       }
     }
+    if (generation !== state.ddnsById) return map;
     state.ddnsMap = map;
+    state.ddnsById = new Map();
     state.ddnsLoadedAt = now;
     return map;
   } catch (e) {
@@ -960,10 +966,13 @@ export async function findServerDdnsConfig(db, serverId, now = Date.now()) {
   const id = stripControlChars(serverId, 64);
   if (!id) return null;
   const state = getDbState(db);
-  if (state.ddnsMap && (now - state.ddnsLoadedAt) < HARNESS_CACHE_TTL_MS) {
+  if (state.ddnsMap && (now - state.ddnsLoadedAt) < DDNS_TTL_MS) {
     const found = state.ddnsMap.get(id);
     return found ? { ...found } : null;
   }
+  const cache = state.ddnsById;
+  const hit = cache.get(id);
+  if (hit && now - hit.at < DDNS_TTL_MS) return hit.config ? { ...hit.config } : null;
   try {
     const row = await db.prepare(
       `SELECT server_id, enabled, domain, record_types, proxied, ttl, zone_id,
@@ -973,7 +982,10 @@ export async function findServerDdnsConfig(db, serverId, now = Date.now()) {
        WHERE server_id = ?
        LIMIT 1`
     ).bind(id).first();
-    return row ? rowToDdnsConfig(row) : null;
+    const config = row ? rowToDdnsConfig(row) : null;
+    if (cache.size >= 512) cache.delete(cache.keys().next().value);
+    cache.set(id, { at: now, config });
+    return config ? { ...config } : null;
   } catch (e) {
     if (isMissingTableError(e)) {
       return null;
@@ -985,8 +997,7 @@ export async function findServerDdnsConfig(db, serverId, now = Date.now()) {
 export async function getServerDdnsConfig(db, serverId) {
   const id = stripControlChars(serverId, 64);
   if (!id) return createEmptyDdnsConfig();
-  const map = await loadCachedDdnsMap(db);
-  const found = map.get(id);
+  const found = await findServerDdnsConfig(db, id);
   return found ? { ...found } : createEmptyDdnsConfig(id);
 }
 
@@ -1117,6 +1128,8 @@ export async function updateServerDdnsSyncState(db, serverId, statePatch = {}, n
   ).run();
 
   const state = getDbState(db);
+  state.ddnsById = new Map(state.ddnsById);
+  state.ddnsById.delete(id);
   if (state.ddnsMap) {
     state.ddnsMap.set(id, next);
   }

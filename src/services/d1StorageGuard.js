@@ -1,4 +1,4 @@
-import { readState, writeState } from './latencyArchive.js';
+import { archiveStats, readState, writeState } from './latencyArchive.js';
 import { sendNotificationDetailed } from './notification.js';
 import { dayMs } from '../shared/latencyArchiveRollup.js';
 
@@ -18,12 +18,7 @@ export async function inspectD1Storage(db) {
   if (!dbBytes) dbBytes = (await db.prepare('SELECT 1').all()).meta?.size_after ?? null;
   let archive = { archiveRows: 0, archiveBytes: 0, earliestDay: null, latestDay: null };
   try {
-    archive = await db
-      .prepare(
-        `SELECT COUNT(*) archiveRows, COALESCE(SUM(LENGTH(server_id)+LENGTH(day)+LENGTH(summary_json)+40),0) archiveBytes,
-      MIN(day) earliestDay, MAX(day) latestDay FROM latency_daily_rollup`,
-      )
-      .first();
+    archive = (await readState(db, 'latency_archive_state')).stats ?? await archiveStats(db);
   } catch (e) {
     if (!/no such table: latency_daily_rollup/.test(e.message)) throw e;
   }
@@ -41,7 +36,8 @@ export async function inspectD1Storage(db) {
     limitBytes,
     pct: dbBytes == null ? null : Math.round((dbBytes * 1000) / limitBytes) / 10,
     level,
-    ...archive,
+    archiveRows: archive.archiveRows, archiveBytes: archive.archiveBytes,
+    earliestDay: archive.earliestDay, latestDay: archive.latestDay,
     warningReason,
   };
 }

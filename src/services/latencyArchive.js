@@ -31,14 +31,15 @@ export function writeState(db, key, value) {
 }
 
 const probes = ['ct', 'cu', 'cm', 'bd', 'node_1', 'node_2', 'node_3', 'node_4'];
-const columns = probes.flatMap((k) => ['ping_' + k, 'loss_' + k]).join(',');
 const valid = (k) =>
   `(ping_${k}>0 AND ping_${k}!='false' OR ping_${k} IS NULL AND loss_${k}>=100 AND loss_${k}!='false')`;
 const aggregates = probes
   .map(
-    (k) => `AVG(CASE WHEN ping_${k}>0 AND ping_${k}!='false' THEN ping_${k} END) a_${k},
+    (k) => `COUNT(CASE WHEN ping_${k}>0 AND ping_${k}!='false' THEN 1 END) n_${k},
+  SUM(CASE WHEN ping_${k}>0 AND ping_${k}!='false' THEN ping_${k} END) a_${k},
   MAX(CASE WHEN ping_${k}>0 AND ping_${k}!='false' THEN ping_${k} END) m_${k},
-  AVG(CASE WHEN ${valid(k)} AND loss_${k}>=0 AND loss_${k}!='false' THEN MIN(100,loss_${k}) END) l_${k}`,
+  COUNT(CASE WHEN ${valid(k)} AND loss_${k}>=0 AND loss_${k}!='false' THEN 1 END) c_${k},
+  SUM(CASE WHEN ${valid(k)} AND loss_${k}>=0 AND loss_${k}!='false' THEN MIN(100,loss_${k}) END) l_${k}`,
   )
   .join(',');
 
@@ -62,31 +63,34 @@ export async function rollupLatencyDay(db, day, servers, tables) {
   let count = 0;
   for (let i = 0; i < active.length; i += 50) {
     const batch = active.slice(i, i + 50);
-    const ranges = batch.map((s) => {
-      const { startId, endId } = getHistoryIdRange(s.history_partition_id, start, start + dayMs - 1);
-      return `(?,${startId},${endId})`;
-    });
-    const sources = tables.map(
-      (table) => `SELECT server_id,${columns} FROM bounds CROSS JOIN ${table}
-      WHERE id BETWEEN lo AND hi AND server_id=sid AND timestamp>=${start} AND timestamp<${start + dayMs}`,
-    );
-    const sql = `WITH bounds(sid,lo,hi) AS (VALUES ${ranges}) SELECT server_id, COUNT(*) samples,${aggregates}
-      FROM (${sources.join(' UNION ALL ')}) WHERE ${probes.map(valid).join(' OR ')} GROUP BY server_id`;
-    const { results } = await db
-      .prepare(sql)
-      .bind(...batch.map((s) => s.id))
-      .all();
-    const values = results.map((row) => {
+    const rows = batch.map(() => []);
+    for (const table of tables) {
+      const sql = `SELECT COUNT(*) samples,${aggregates} FROM ${table}
+        WHERE id >= ? AND id <= ? AND +server_id = ? AND timestamp >= ? AND timestamp < ?
+        AND (${probes.map(valid).join(' OR ')})`;
+      const results = await db.batch(batch.map((server) => {
+        const { startId, endId } = getHistoryIdRange(server.history_partition_id, start, start + dayMs - 1);
+        return db.prepare(sql).bind(startId, endId, String(server.id), start, start + dayMs);
+      }));
+      results.forEach(({ results }, index) => rows[index].push(results[0]));
+    }
+    const values = [];
+    for (const [index, parts] of rows.entries()) {
+      const sum = (field) => parts.reduce((total, row) => total + (row[field] ?? 0), 0);
+      const samples = sum('samples');
+      if (!samples) continue;
       const summary = {};
       for (const k of probes) {
-        const avg = row['a_' + k],
-          loss = row['l_' + k];
-        if (avg == null && loss == null) continue;
-        const ms = (v) => (v == null ? -1 : Math.max(1, Math.round(v)));
-        summary[k] = [ms(avg), ms(row['m_' + k]), Math.round((loss || 0) * 10)];
+        const n = sum('n_' + k), c = sum('c_' + k);
+        if (!n && !c) continue;
+        summary[k] = [
+          n ? Math.max(1, Math.round(sum('a_' + k) / n)) : -1,
+          n ? Math.max(1, Math.round(Math.max(...parts.map(row => row['m_' + k])))) : -1,
+          c ? Math.round(sum('l_' + k) * 10 / c) : 0,
+        ];
       }
-      return [row.server_id, row.samples, JSON.stringify(summary)];
-    });
+      values.push([batch[index].id, samples, JSON.stringify(summary)]);
+    }
     if (!values.length) continue;
     await db
       .prepare(
@@ -158,6 +162,15 @@ export async function pushArchive(db, publisher, rows, now, limit = 20, offset =
   }
 }
 
+export function archiveStats(db) {
+  return db
+      .prepare(
+        `SELECT COUNT(*) archiveRows, COALESCE(SUM(LENGTH(server_id)+LENGTH(day)+LENGTH(summary_json)+40),0) archiveBytes,
+      MIN(day) earliestDay, MAX(day) latestDay FROM latency_daily_rollup`,
+      )
+      .first();
+}
+
 export async function pruneArchive(db, years, dryRun = false, now = new Date()) {
   if (![1, 3, 5, 10].includes(years))
     throw Object.assign(new Error('invalid_retention'), { code: 'invalid_retention' });
@@ -175,6 +188,11 @@ export async function pruneArchive(db, years, dryRun = false, now = new Date()) 
     removed = 0;
   }
   caches.delete(db);
+  if (!dryRun) {
+    const state = await readState(db, 'latency_archive_state');
+    state.stats = { ...await archiveStats(db), updatedAt: Date.now() };
+    await writeState(db, 'latency_archive_state', state);
+  }
   return { before, removed };
 }
 
@@ -192,42 +210,34 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
     lastRunAt: now,
     lastError: '',
   };
+  const publish = sys.is_public === 'true' && sys.static_visitor_enabled === 'true' &&
+    sys.static_visitor_mode === 'static' && sys.static_visitor_history_enabled !== 'false' &&
+    (manual || state.lastArchivePushDay !== today);
+  if (!manual && state.backfilled && state.lastArchivedDay >= yesterday && !publish && state.stats) return state;
   try {
     await ensureLatencyArchiveTable(db);
-    const tables = await historyTables(db);
-    const { results: servers } = await db
+    const days = Array.from({ length: 14 }, (_, i) => utcDay(now - (14 - i) * dayMs))
+      .filter(day => day > state.lastArchivedDay);
+    const limit = manual ? 7 : 3;
+    const servers = days.length || manual || publish ? (await db
       .prepare('SELECT id,history_partition_id,is_hidden FROM servers ORDER BY id ASC')
-      .all();
-    const due = state.lastArchivedDay < yesterday;
-    let days = [];
-    if ((!state.backfilled || state.lastArchivedDay < utcDay(now - 2 * dayMs)) && tables.length) {
-      const start = Date.parse(today) - 14 * dayMs;
-      const sql = tables
-        .map(
-          (table) =>
-            `SELECT DISTINCT date(timestamp/1000,'unixepoch') day FROM ${table} WHERE timestamp>=${start} AND timestamp<${Date.parse(today)}`,
-        )
-        .join(' UNION ');
-      days = (await db.prepare(sql + ' ORDER BY day').all()).results
-        .map((r) => r.day)
-        .filter((day) => day > state.lastArchivedDay);
-    } else if (due) days = [yesterday];
-    for (const day of days.slice(0, 7)) {
-      await rollupLatencyDay(db, day, servers, tables);
-      state.lastArchivedDay = day;
+      .all()).results : [];
+    if (days.length || manual) {
+      const tables = await historyTables(db);
+      const sunday = utcDay(now - new Date(now).getUTCDay() * dayMs);
+      // 周日零点后、实际轮换前写入的样本也会随表迁入旧表。
+      const rotated = tables.includes('metrics_history_old') && await readState(db, 'history_rotation:' + sunday, null);
+      const sources = day => tables.filter(table => table === 'metrics_history' || day < sunday || (day === sunday && rotated));
+      for (const day of days.slice(0, limit)) {
+        await rollupLatencyDay(db, day, servers, sources(day));
+        state.lastArchivedDay = day;
+      }
+      if (manual) await rollupLatencyDay(db, today, servers, sources(today));
     }
-    // 满七天时留到下一整点归档今天，之后才允许轮换和发布。
-    state.backfilled = days.length < 7;
-    if (state.backfilled) state.lastArchivedDay = yesterday;
-    if (days.length < 7) await rollupLatencyDay(db, today, servers, tables);
-    if (
-      (manual || state.backfilled) &&
-      sys.is_public === 'true' &&
-      sys.static_visitor_enabled === 'true' &&
-      sys.static_visitor_mode === 'static' &&
-      sys.static_visitor_history_enabled !== 'false' &&
-      (manual || due || state.lastArchivePushDay !== today)
-    ) {
+    state.backfilled = days.length <= limit;
+    if (days.length || manual || !state.stats)
+      state.stats = { ...await archiveStats(db), updatedAt: now };
+    if ((manual || state.backfilled) && publish) {
       const visible = servers.filter((s) => String(s.is_hidden) === '0');
       try {
         const publisher = createStaticPublisher(sys);

@@ -789,10 +789,17 @@ export function isWssReportEnabled(settings = {}, now = Date.now()) {
   return getWssReportScheduleState(settings, now).active;
 }
 
-// 这些字段是在旧版「逐 key 存 settings」方案废弃之后才加入的，库里不可能存在对应的旧行，
-// 因此缺失时直接回退默认值即可。把它们排除在 hasMissingFields 之外，避免老部署每次
-// 刷新设置缓存都多做一次 SELECT * FROM settings 的兼容查询。
-const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(['ua', 'app_password', 'notification_channels', 'visitor_only_hosts', 'cf_token_check_cache', 'turnstile_managed_widget', ...STATIC_VISITOR_FIELDS, ...REPORT_FIELDS, ...SECURITY_FIELDS]);
+// 仅历史单键配置参与缺字段回退，新 JSON 字段沿用默认值。
+const legacyKeys = new Set([
+  'site_title', 'custom_bg', 'custom_head', 'custom_script',
+  'is_public', 'show_price', 'show_expire', 'show_tf', 'tg_notify', 'tg_bot_token', 'tg_chat_id',
+  'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key',
+  'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'expire_reminder',
+  'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name',
+]);
+const LEGACY_FALLBACK_EXEMPT_FIELDS = new Set(
+  [...SITE_FIELDS, ...APPEARANCE_FIELDS].filter(field => !legacyKeys.has(field))
+);
 
 function normalizeStoredReportFields(target) {
   for (const key of ['agent_report_host', 'agent_report_path']) {
@@ -830,10 +837,14 @@ function hasMissingFields(source, fields) {
   return fields.some(field => source[field] === undefined && !LEGACY_FALLBACK_EXEMPT_FIELDS.has(field));
 }
 
-async function loadLegacySettings(db, fields) {
+async function loadLegacySettings(db, fields, source) {
   const legacy = {};
   const fieldSet = new Set(fields);
-  const { results } = await db.prepare('SELECT * FROM settings').all();
+  const missing = fields.filter(field => source?.[field] === undefined && legacyKeys.has(field));
+  if (!missing.length) return legacy;
+  // 键名只来自上面的固定白名单，不拼接配置值。
+  const keys = missing.map(field => `'${field}'`).join(',');
+  const { results } = await db.prepare(`SELECT key, value FROM settings WHERE key IN (${keys})`).all();
   if (results && results.length > 0) {
     results.forEach(r => {
       if (fieldSet.has(r.key)) {
@@ -897,7 +908,7 @@ async function fetchSiteSettingsFromDb(db, { skipJwtPersist = false } = {}) {
     }
 
     if (hasMissingFields(siteOptions, SITE_FIELDS)) {
-      copyFields(result, await loadLegacySettings(db, SITE_FIELDS), SITE_FIELDS);
+      copyFields(result, await loadLegacySettings(db, SITE_FIELDS, siteOptions), SITE_FIELDS);
     }
     copyFields(result, siteOptions, SITE_FIELDS);
 
@@ -1065,7 +1076,7 @@ export async function loadAppearanceOptions(db) {
 
     const needsLegacyAppearance = hasMissingFields(appearanceOptions, APPEARANCE_FIELDS);
     if (needsLegacyAppearance) {
-      const legacy = await loadLegacySettings(db, APPEARANCE_FIELDS);
+      const legacy = await loadLegacySettings(db, APPEARANCE_FIELDS, appearanceOptions);
       copyFields(result, legacy, APPEARANCE_FIELDS);
     }
     copyFields(result, appearanceOptions, APPEARANCE_FIELDS);
@@ -1135,7 +1146,7 @@ export async function saveSiteOptions(db, updates) {
     ? tryParseJSON(siteRow.value) || {}
     : {};
   const legacySiteOptions = hasMissingFields(existingSiteOptions, SITE_FIELDS)
-    ? await loadLegacySettings(db, SITE_FIELDS)
+    ? await loadLegacySettings(db, SITE_FIELDS, existingSiteOptions)
     : {};
   
   const definedUpdates = {};

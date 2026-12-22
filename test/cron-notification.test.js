@@ -59,7 +59,7 @@ function makeDb(settings, servers = [makeServer(1)]) {
             stats.servers++;
             return { results: db.servers };
           }
-          assert.equal(sql, 'SELECT * FROM settings');
+          assert.equal(sql, "SELECT key, value FROM settings WHERE key IN ('custom_ct_name')");
           stats.legacy++;
           if (db.failLegacy) throw new Error('simulated legacy settings read failure');
           return { results: [] };

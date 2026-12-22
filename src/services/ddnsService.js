@@ -16,6 +16,7 @@ import { sendNotification } from './notification.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers } from '../utils/cache.js';
 import {
+  findServerDdnsConfig,
   getServerDdnsConfig,
   loadCachedDdnsMap,
   normalizeDdnsDomain,
@@ -540,8 +541,7 @@ async function autoSync(env, serverDetail, historyMetrics, {
     const settings = siteSettings || await loadSiteSettings(env.DB);
     if (String(settings?.cf_dns_enabled || 'false') !== 'true') return null;
 
-    const ddnsMap = await loadCachedDdnsMap(env.DB, now);
-    const config = ddnsMap.get(String(serverDetail.id));
+    const config = await findServerDdnsConfig(env.DB, serverDetail.id, now);
     if (!config || !config.enabled || !config.domain) return null;
 
     const reportedIpv4 = isValidIpv4(historyMetrics.ip_v4) ? String(historyMetrics.ip_v4).trim() : '';

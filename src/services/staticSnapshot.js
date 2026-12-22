@@ -73,6 +73,19 @@ export async function saveStaticStatus(db, state) {
     .bind(JSON.stringify({ ...state, savedAt: Date.now() }))
     .run();
 }
+const visibleCounts = new WeakMap();
+export async function staticSnapshotDue(db, sys, now) {
+  if (sys.is_public !== 'true' || sys.static_visitor_enabled !== 'true' || sys.static_visitor_mode !== 'static')
+    return false;
+  const cfg = { ...STATIC_VISITOR_DEFAULTS, ...sys };
+  const slot = Math.floor(now / 60000);
+  if (slot % Math.max(1, Math.round(+cfg.static_visitor_push_interval_sec / 60)) === 0) return true;
+  if (cfg.static_visitor_history_enabled !== 'true') return false;
+  if (!visibleCounts.has(db)) visibleCounts.set(db, (await readStaticStatus(db)).serversCount);
+  const count = visibleCounts.get(db);
+  return count > 0 && slot % estimateStaticWrites(cfg, count).intervalMin === 0;
+}
+
 export async function pushStaticSnapshot(env, settings, options = {}) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
   if (sys.is_public !== 'true') fail('visitor_host_requires_public');
@@ -84,7 +97,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
   const historyCycleMin = +sys.static_visitor_history_cycle_min;
   const historyEnabled = sys.static_visitor_history_enabled === 'true';
   const home = manual || slot % Math.max(1, Math.round(pushIntervalSec / 60)) === 0;
-  if (!home && !historyEnabled) return;
+  if (!home && (!historyEnabled || !(await staticSnapshotDue(env.DB, sys, now)))) return;
   const old = await readStaticStatus(env.DB);
   const due =
     !options.scheduled ||
@@ -97,6 +110,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
         "SELECT id, history_partition_id, timestamp FROM servers WHERE is_hidden = '0' ORDER BY id ASC",
       ).all()
     ).results;
+    visibleCounts.set(env.DB, rows.length);
     const { shardCount, intervalMin } = estimateStaticWrites(sys, rows.length);
     const cursor = options.offset ?? 0;
     if (!Number.isSafeInteger(cursor) || cursor < 0) fail('invalid_cursor');
@@ -220,13 +234,13 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
     throw e;
   }
 }
-export async function runScheduledStaticSnapshotPush(env, sys) {
+export async function runScheduledStaticSnapshotPush(env, sys, nowMs = Date.now()) {
   if (
     sys.is_public === 'true' &&
     sys.static_visitor_enabled === 'true' &&
     sys.static_visitor_mode === 'static'
   )
-    return pushStaticSnapshot(env, sys, { scheduled: true });
+    return pushStaticSnapshot(env, sys, { scheduled: true, nowMs });
 }
 export async function syncStaticVisitorAssets(
   env,

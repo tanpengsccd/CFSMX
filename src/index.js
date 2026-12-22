@@ -1,7 +1,7 @@
 import { archiveDays, utcDay } from './shared/latencyArchiveRollup.js';
 import { queryArchive, runDailyLatencyArchive, readState } from './services/latencyArchive.js';
 import { checkAndNotifyD1Storage } from './services/d1StorageGuard.js';
-import { runScheduledStaticSnapshotPush } from './services/staticSnapshot.js';
+import { runScheduledStaticSnapshotPush, staticSnapshotDue } from './services/staticSnapshot.js';
 import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
 import { authenticateHarnessRequest } from './middleware/apiToken.js';
@@ -585,9 +585,9 @@ export default {
         await checkResourceAlerts(env, { siteSettings });
         debug('[Cron] 资源负载告警检测完成');
         try {
-          if (siteSettings.static_visitor_enabled === 'true' && siteSettings.static_visitor_mode === 'static' && siteSettings.is_public === 'true') {
+          if (await staticSnapshotDue(env.DB, siteSettings, +now)) {
             const fresh = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
-            await runScheduledStaticSnapshotPush(env, fresh);
+            await runScheduledStaticSnapshotPush(env, fresh, +now);
           }
         } catch {
           console.warn('[Cron] 静态快照推送失败');

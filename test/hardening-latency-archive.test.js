@@ -75,12 +75,15 @@ test('Miniflare 回填、跨表聚合、游客域、轮换及裁剪', async (t) 
   await saveMetricsHistory(db, 'demo', 1, { ping_ct: 30, loss_ct: 2 }, '', now - 7 * dayMs + 60000);
   assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).backfilled, false);
   assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).backfilled, false);
-  assert.equal((await inspectD1Storage(db)).archiveRows, 14);
+  assert.equal((await inspectD1Storage(db)).archiveRows, 6);
+  for (const expected of [9, 12]) {
+    assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).stats.archiveRows, expected);
+  }
   assert.equal(await readState(db, 'history_rotation:' + utcDay(now), null), null);
   assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).backfilled, true);
   await writeState(db, 'latency_archive_state', { backfilled: true, lastArchivedDay: utcDay(now - 4 * dayMs) });
   await db.prepare('DELETE FROM latency_daily_rollup WHERE day=?').bind(utcDay(now - 2 * dayMs)).run();
-  await runDailyLatencyArchive(env, sys, new Date(now));
+  await runDailyLatencyArchive(env, sys, new Date(now), true);
   await pushArchive(db, { putObject(key, body) {
     const { servers } = JSON.parse(body);
     assert.equal(servers.demo.length, 15);
@@ -184,6 +187,7 @@ test('容量回退与归档独立阈值', async () => {
   let archiveRows = 299999, archiveBytes = 80 * 1048576 - 1;
   const db = {
     prepare(sql) {
+      if (sql.includes('FROM settings')) return { bind: () => ({ first: async () => null }) };
       if (sql.includes('pragma')) throw new Error('unsupported');
       return {
         all: async () => ({ meta: { size_after: 1048576 } }),
