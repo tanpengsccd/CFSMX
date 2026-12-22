@@ -1,3 +1,4 @@
+import { securityPaths, securityRead, handleSecurityAction } from '../handlers/security.js';
 import { staticPaths, staticAction } from '../services/staticActions.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
 import { loadSiteSettings } from '../utils/settings.js';
@@ -168,7 +169,7 @@ const API_PATHS = new Set([
   '/me', '/overview', '/servers', '/agent-command/auto-discovery', '/settings',
   '/notifications/test', '/usage', '/themes', '/backup/export', '/backup/import',
   '/maintenance/upgrade-db', '/maintenance/clear-history', '/ddns', '/ddns/sync',
-  ...Object.keys(staticPaths), '/ddns/test', '/cloudflare/token-check', '/audit-logs'
+  ...Object.keys(securityPaths), ...Object.keys(staticPaths), '/ddns/test', '/cloudflare/token-check', '/audit-logs'
 ]);
 
 export async function handleApiV1Request(request, env, sys = null, ctx = null) {
@@ -207,6 +208,16 @@ export async function handleApiV1Request(request, env, sys = null, ctx = null) {
 }
 
 async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPath, principal) {
+    if (Object.hasOwn(securityPaths, subPath)) {
+      const action = securityPaths[subPath];
+      const read = securityRead(action);
+      if (method !== (read ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
+      if (!principal.canMutate) return errResponse('forbidden', 'Full scope required', 403);
+      const body = read ? Object.fromEntries(url.searchParams) : await readOptionalJsonBody(request, { allowEmpty: true });
+      const response = await handleSecurityAction(request, env, null, { ...body, action }, ctx, principal);
+      const result = await response.json();
+      return result.success ? okResponse(result) : jsonResponse({ ok: false, error: { ...result, code: result.error } }, result.status || 422);
+    }
     if (Object.hasOwn(staticPaths, subPath)) {
       const action = staticPaths[subPath];
       const read = action === 'static_visitor_status';
@@ -474,6 +485,11 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     if (subPath === '/cloudflare/token-check') {
       if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
+      if (body.persist === true && principal.canMutate) {
+        const response = await handleSecurityAction(request, env, null, { ...body, action: 'cf_token_check' }, ctx, principal);
+        const result = await response.json();
+        return result.success ? okResponse(result) : errResponse(result.error, result.message, 422);
+      }
       const data = await checkCloudflareTokenForHarness(env, principal, body, request);
       return okResponse(data);
     }

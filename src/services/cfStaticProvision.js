@@ -14,6 +14,7 @@ import { readStaticStatus, saveStaticStatus } from './staticSnapshot.js';
 
 async function orchestrate(env, settings, options, rollback, fetcher) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
+  if (!rollback && sys.visitor_host_mode === 'follow_admin') fail('dedicated_visitor_required');
   const previous = await readStaticStatus(env.DB);
   const patch = {
     static_visitor_r2_bucket: rollback && previous.bucket ? previous.bucket : options.bucket ?? sys.static_visitor_r2_bucket,
@@ -24,7 +25,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   const policy = validateVisitorHostPolicy({
     visitorHostsRaw: rollback && previous.publishedHosts.length ? previous.publishedHosts : options.hosts ?? sys.visitor_only_hosts,
     currentHost: options.currentHost,
-    agentReportHost: sys.agent_report_host,
+    agentReportHost: sys.agent_report_hosts || sys.agent_report_host,
     wafPanelHostsRaw: sys.cf_waf_panel_hosts,
     isPublic: sys.is_public,
   });
@@ -124,7 +125,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
           : []
         : rules;
       if (add.length || kept.length !== before.length)
-        plans.push({ path, phase, before, rules: [...kept.map(writableRule), ...add] });
+        plans.push({ path, phase, before, rules: [...kept.map(writableRule), ...add.map(writableRule)] });
     }
   }
   const result = {

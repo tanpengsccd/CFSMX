@@ -1,4 +1,5 @@
-import { edgeHosts, generateEdgeRules, generateVisitorEdgeRules, assertStrictlyHostScoped } from './cfEdgeRules.js';
+import { backupRules, readBackup, restoreSnapshot, validateOverride, planCustom } from './wafBackup.js';
+import { visitorRule, staticRules, edgeHosts, generateEdgeRules, generateVisitorEdgeRules, assertStrictlyHostScoped } from './cfEdgeRules.js';
 import { hostname } from '../shared/securitySettings.js';
 import { isSecretMaskSentinel } from '../shared/secretMask.js';
 import { parseVisitorOnlyHosts } from '../shared/visitorHost.js';
@@ -6,7 +7,7 @@ import { parseVisitorOnlyHosts } from '../shared/visitorHost.js';
 const managed = rule => /^cfsmx_(?!static_)/.test(rule.ref || '');
 // Strip only Cloudflare Rulesets GET read-only metadata before whole-list PUT;
 // preserve id, ref, enabled, description, action_parameters, logging, ratelimit, etc.
-const writableRule = ({ version, last_updated, categories, ...rest }) => rest;
+const writableRule = ({ side, charCount, maxChars, version, last_updated, categories, ...rest }) => rest;
 const phases = { custom: 'http_request_firewall_custom', rate: 'http_ratelimit' };
 const inZone = (name, zone) => name === zone || name.endsWith('.' + zone);
 const failure = (error, message) => Object.assign(new Error(message), { error });
@@ -36,6 +37,7 @@ function client(token, fetcher) {
     } catch {
       throw failure('network_error', 'Cloudflare 请求失败，请重新预览核实状态');
     }
+    if (method === 'DELETE' && response.status === 204) return true;
     if (response.status === 404 && method === 'GET' && path.endsWith('/entrypoint')) return { rules: [] };
     const json = await response.json().catch(() => null);
     if (!response.ok || !json?.success) {
@@ -44,9 +46,11 @@ function client(token, fetcher) {
       if ([401, 403].includes(response.status) || /authentication|permission|not authorized|10000/.test(detail.toLowerCase())) {
         throw failure('permission_denied', '请检查 Token 权限和 Zone 范围');
       }
+      if (path.includes('/access/') && /not (?:enabled|activated|subscribed)|organization (?:does not exist|not found)|subscription required/i.test(detail))
+        throw failure('zero_trust_not_activated', '请开通 Zero Trust');
       if (/mitigation[_ ]timeout/i.test(detail)) throw failure('mitigation_timeout', '限流缓解时间不支持');
       if (/quota|maximum|too many|exceed|limit.*rules|rules.*limit/i.test(detail)) throw failure('slots', '规则槽位不足');
-      throw failure('cloudflare_error', 'Cloudflare 操作失败，HTTP ' + response.status + '，请检查权限、配置及套餐');
+      throw Object.assign(failure('cloudflare_error', 'Cloudflare 操作失败，HTTP ' + response.status + '，请检查权限、配置及套餐'), { status: response.status });
     }
     if (json.result_info?.total_pages > 1) throw failure('partial_response', '存在多页记录，请手工核对');
     return json.result;
@@ -311,34 +315,49 @@ function slotConflict(result, phase) {
   return failure('slots', '规则槽位不足，请压缩合并或手工调整其他规则');
 }
 
-async function synchronize(api, root, action, result, allowed) {
+async function synchronize(api, root, action, result, allowed, context) {
+  const { db, actor, restore, override } = context;
   const remove = action === 'cf_waf_remove';
-  const plan = [];
+  const plan = [], snapshot = {};
   for (const [key, phase] of Object.entries(phases)) {
     const path = root + '/rulesets/phases/' + phase + '/entrypoint';
-    const before = await readRules(api, path, phase);
+    const before = snapshot[key] = await readRules(api, path, phase);
     result.preflight[key] = true;
-    const after = remove ? [] : result.rules[key];
-    const preserved = before.filter(rule => !managed(rule) && !after.some(next => next.ref === rule.ref));
-    const skip = key === 'rate' && preserved.length && !remove;
-    result[key] = describe(before, skip ? before.filter(managed) : after);
+    const full = Boolean(restore || (key === 'custom' && override));
+    let after = restore ? restore[key] : full ? override : remove ? [] : result.rules[key];
+    // 压缩规则可能包含静态站的路径白名单。撤销常规 WAF 时恢复独立白名单。
+    if (remove && key === 'custom' && context.staticHosts?.length &&
+        before.some(r => r.ref === 'cfsmx_merged_block_guard') &&
+        !before.some(r => r.ref === 'cfsmx_static_visitor_path_allowlist'))
+      after = [visitorRule(context.staticHosts, { static_visitor_mode: 'static' })];
+    const preserved = full ? [] : before.filter(rule => !managed(rule) && !after.some(next => next.ref === rule.ref));
+    if (key === 'rate' && after.some(r => r.expression.length > 4096)) throw failure('invalid_rate', '限流规则超过 4096 字符');
+    if (key === 'custom') after = planCustom(result, preserved, after, allowed, full);
+    const skip = key === 'rate' && preserved.length && !remove && after.length;
+    result[key] = full ? { count: 0, diff: { before, after } } : describe(before, skip ? before.filter(managed) : after);
+    if (full) result.fullZoneOverride = true;
+    if (key === 'rate' && override) result[key].diff = { before, after: skip ? before : [...preserved, ...after] };
     if (skip) {
       result.rateLimitSkipped = 'occupied_by_other_rule';
       result.warnings.push('已有其他限流规则，跳过整个限流阶段');
       continue;
     }
-    if (after.length || before.some(managed)) plan.push({ key, phase, path, before, after, preserved });
+    if (after.length || before.some(managed) || (full && before.length))
+      plan.push({ key, phase, path, before, after, preserved, full });
   }
-  if (!remove && plan.some(p => p.key === 'custom' && p.preserved.length + p.after.length > 5)) throw slotConflict(result, 'custom');
-  if (action === 'cf_waf_preview') return;
+  if (action === 'cf_waf_preview' || context.dryRun) return;
+  if (!remove && result.slotStatus.overflow) throw slotConflict(result, 'custom');
+  if (!plan.length) return;
+  try { result.backup = await backupRules(db, actor, action, result, snapshot); }
+  catch { throw failure('backup_failed', 'D1 备份失败，已停止写入'); }
 
-  for (const { key, phase, path, before, after, preserved } of plan) {
+  for (const { key, phase, path, before, after, preserved, full } of plan) {
     const write = async () => {
       // Recheck immediately before each whole-list PUT, including fallback.
       if (!same(before, await readRules(api, path, phase))) throw failure('changed', '规则已变化，请重新预览');
-      for (const rule of after) assertStrictlyHostScoped(rule, allowed);
+      if (!full) for (const rule of after) assertStrictlyHostScoped(rule, allowed);
       try {
-        await api(path, 'PUT', { rules: [...preserved.map(writableRule), ...after] });
+        await api(path, 'PUT', { rules: [...preserved.map(writableRule), ...after.map(writableRule)] });
       } catch (e) {
         if (e.error === 'slots') throw slotConflict(result, key);
         throw e;
@@ -347,7 +366,7 @@ async function synchronize(api, root, action, result, allowed) {
     try {
       await write();
     } catch (e) {
-      if (key !== 'rate' || e.error !== 'mitigation_timeout' || !after.length) throw e;
+      if (full || key !== 'rate' || e.error !== 'mitigation_timeout' || !after.length) throw e;
       after[0].ratelimit.mitigation_timeout = 60;
       await write();
     }
@@ -356,7 +375,7 @@ async function synchronize(api, root, action, result, allowed) {
   }
 }
 
-async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisitors) {
+async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisitors, context) {
   if (!crossZoneVisitors.length) return [];
   const grouped = new Map();
   const unresolved = [];
@@ -410,7 +429,9 @@ async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisi
       if (action !== 'cf_waf_remove') {
         subResult.rules = generateVisitorEdgeRules(hosts, settings, zone.name);
       }
-      await synchronize(api, '/zones/' + zone.id, action, subResult, hosts);
+      await synchronize(api, '/zones/' + zone.id, action, subResult, hosts, {
+        ...context, staticHosts: settings.static_visitor_mode === 'static' ? hosts : []
+      });
       subResult.success = true;
     } catch (e) {
       subResult.error = e?.error || 'cloudflare_error';
@@ -422,7 +443,11 @@ async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisi
 }
 
 // Tier 3B 严格冻结：Workers Route 默认脚本名回退值保持 'cf-server-monitor'，与 wrangler.toml 的 Worker 名称对齐，防止破坏现网路由。
-export async function runEdgeAction(settings, panel, { action, script = 'cf-server-monitor', host = '', hosts = null }, fetcher = fetch) {
+export async function runEdgeAction(settings, panel, data, fetcher = fetch, db, actor = 'admin') {
+  const { action, script = 'cf-server-monitor', host = '', hosts = null } = data;
+  if (data.dryRun !== undefined && typeof data.dryRun !== 'boolean')
+    return { success: false, status: 422, error: 'invalid_dry_run' };
+  const context = { db, actor, dryRun: data.dryRun === true };
   const normalizedAction = action === 'cf_waf_rollback' ? 'cf_waf_remove' : action === 'cf_waf_sync' ? 'cf_waf_apply' : action;
   const route = normalizedAction === 'cf_ingest_route_provision';
   const visitorRoute = normalizedAction === 'cf_visitor_route_provision';
@@ -430,6 +455,7 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
   const api = client(token, fetcher);
 
   if (visitorRoute) {
+    if (settings.visitor_host_mode === 'follow_admin') return { success: false, error: 'dedicated_visitor_required', status: 422 };
     if (settings.static_visitor_mode === 'static') return { success: false, error: 'static_mode_active' };
     if (!token) {
       return {
@@ -446,10 +472,27 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
 
   const result = { success: false, warnings: [], written: [], preflight: { zone: false, custom: false, rate: false, write: 'unverified' } };
   try {
-    if (!['cf_waf_preview', 'cf_waf_apply', 'cf_waf_remove', 'cf_ingest_route_provision'].includes(normalizedAction)) {
+    if (action === 'cf_waf_backup_list' || action === 'cf_waf_backup_download') return await readBackup(db, data);
+    if (action === 'cf_waf_restore') context.restore = await restoreSnapshot(db, data);
+    if (data.customRulesOverride !== undefined) {
+      context.override = validateOverride(data.customRulesOverride);
+      if (normalizedAction !== 'cf_waf_preview' && (normalizedAction !== 'cf_waf_apply' || data.confirmFullOverride !== true))
+        return { ...result, error: 'confirm_full_override_required', status: 422 };
+    }
+    if (!['cf_waf_restore', 'cf_waf_preview', 'cf_waf_apply', 'cf_waf_remove', 'cf_ingest_route_provision'].includes(normalizedAction)) {
       throw failure('unknown_action', '未知动作');
     }
     const { panels, ingest, visitors, allowed } = edgeHosts(settings, panel);
+    if (context.restore) {
+      const { zoneId, zoneName } = context.restore;
+      const zone = await resolveZone(api, { cf_waf_zone_id: zoneId }, panels[0]);
+      if (zone.name !== zoneName || ![...allowed, ...visitors].some(h => inZone(h, zoneName)))
+        return { ...result, error: 'zone_mismatch', status: 422 };
+      Object.assign(result, { zoneId, zoneName, rules: { custom: context.restore.custom, rate: context.restore.rate } });
+      result.preflight.zone = true;
+      await synchronize(api, '/zones/' + zoneId, action, result, allowed, context);
+      return { ...result, success: true };
+    }
     if (route) {
       if (!ingest || typeof script !== 'string' || !/^[a-zA-Z0-9_-]{1,63}$/.test(script)) throw failure('invalid_route', '请先配置独立上报域和有效脚本名');
       result.permission = 'Zone Read';
@@ -471,6 +514,7 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
       throw e;
     }
     result.zoneName = zone.name;
+    result.zoneId = zone.id;
     result.preflight.zone = true;
     if (!allowed.every(name => inZone(name, zone.name))) throw failure('zone_mismatch', '面板或上报域不属于目标 Zone');
     const sameZoneVisitors = visitors.filter(v => inZone(v, zone.name));
@@ -481,9 +525,14 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
     } else {
       previewRules(zone.name, sameZoneVisitors);
       const primaryAllowed = sameZoneVisitors.length ? [...allowed, ...sameZoneVisitors] : allowed;
-      await synchronize(api, root, normalizedAction, result, primaryAllowed);
-      if (crossZoneVisitors.length > 0) {
-        const visitorZones = await synchronizeCrossZoneVisitors(api, settings, normalizedAction, crossZoneVisitors);
+      if (settings.static_visitor_mode === 'static' && visitors.length) {
+        context.staticHosts = sameZoneVisitors;
+        const phases = staticRules(visitors, Number(settings.static_visitor_edge_ttl_sec || 60));
+        result.staticRules = [...phases.http_request_transform, ...phases.http_request_cache_settings];
+      }
+      await synchronize(api, root, normalizedAction, result, primaryAllowed, context);
+      if (crossZoneVisitors.length > 0 && !context.override) {
+        const visitorZones = await synchronizeCrossZoneVisitors(api, settings, normalizedAction, crossZoneVisitors, { ...context, override: null });
         result.visitorZones = visitorZones;
         for (const vz of visitorZones) {
           if (!vz.success) {
@@ -494,6 +543,7 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
     }
     result.success = true;
   } catch (e) {
+    if (e.status === 422) Object.assign(result, { status: 422, details: e.details });
     result.error = e.error || 'invalid_configuration';
     result.message = (e.error || e.message?.startsWith('请')) ? e.message : '请检查域名及安全设置';
     if (route && !['missing_token', 'permission_denied'].includes(result.error)) {
@@ -506,3 +556,45 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
 }
 
 export { client, readRules, resolveZoneByHostname, writableRule, provisionSingleHost };
+
+export async function bindWorkerDomains(sys, data, panel, fetcher = fetch) {
+  const account = sys.cloudflare_account_id;
+  let saved;
+  try { saved = JSON.parse(sys.cf_token_check_cache); } catch {}
+  const service = data.script || (saved?.accountId === account && saved?.discoveredWorkerService) || 'cf-server-monitor';
+  const dashboardUrl = 'https://dash.cloudflare.com/' + (account
+    ? encodeURIComponent(account) + '/workers/services/view/' + encodeURIComponent(service) + '/production/settings'
+    : '?to=/:account/workers-and-pages');
+  const results = [];
+  const fail = error => ({ success: false, error, dashboardUrl, results,
+    missingPermissions: error === 'missing_permission' ? ['workers_scripts:edit'] : [] });
+  if (!sys.cloudflare_token) return fail('missing_token');
+  if (!account) return fail('missing_account');
+  if ((data.dryRun !== undefined && typeof data.dryRun !== 'boolean') || !['admin','agent','visitor'].includes(data.side) || !Array.isArray(data.hosts) || !data.hosts.length ||
+    !/^[a-zA-Z0-9_-]{1,63}$/.test(service)) return fail('invalid_domain_request');
+  const api = client(sys.cloudflare_token, fetcher);
+  const path = '/accounts/' + encodeURIComponent(account) + '/workers/domains';
+  try {
+    const targets = [...new Set(data.hosts.map(hostname))];
+    const { panels, visitors, ingests } = edgeHosts(sys, panel);
+    const reserved = { admin: [...panels, panel], visitor: visitors, agent: ingests };
+    if (targets.some(h => Object.entries(reserved).some(([side, list]) => data.side !== side && list.includes(h)))) return fail('domain_conflict');
+    const domains = await api(path);
+    if (!Array.isArray(domains)) return fail('invalid_response');
+    for (const host of targets) {
+      const found = domains.find(d => d.hostname === host);
+      if (found && (found.service !== service || (found.environment && found.environment !== 'production'))) {
+        results.push({ host, error: 'domain_conflict' });
+        return fail('domain_conflict');
+      }
+      if (found) { results.push({ host, status: 'existing' }); continue; }
+      const zone = await resolveZoneByHostname(api, host);
+      if (!data.dryRun) await api(path, 'PUT', { hostname: host, zone_id: zone.id, service, environment: 'production' });
+      results.push({ host, zoneId: zone.id, status: data.dryRun ? 'planned' : 'bound' });
+    }
+    return { success: true, results, service, dashboardUrl };
+  } catch (e) {
+    return fail(e.error === 'permission_denied' ? 'missing_permission' :
+      [400,409].includes(e.status) ? 'domain_conflict' : e.error || 'invalid_domain');
+  }
+}

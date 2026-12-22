@@ -1,4 +1,9 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { Miniflare } from 'miniflare';
+import { writableRule } from '../src/services/cfEdgeProtection.js';
+const backups = new Miniflare({ modules: true, script: 'export default {}', d1Databases: ['DB'] });
+const db = await backups.getD1Database('DB');
+after(() => backups.dispose());
 import assert from 'node:assert/strict';
 import { generateEdgeRules, assertStrictlyHostScoped } from '../src/services/cfEdgeRules.js';
 import { runEdgeAction } from '../src/services/cfEdgeProtection.js';
@@ -25,7 +30,7 @@ async function run(action, { custom = [], rate = [], dns = [], routes = [], chan
     if (path.endsWith('entrypoint')) return ok({ rules: path.includes('ratelimit') ? rate : custom });
     if (path.endsWith('/zones')) return ok([{ name: 'example.com', id: 'test' }]);
     return ok({ name: 'example.com' });
-  });
+  }, db);
   assert.ok(!JSON.stringify(response).includes(settings.cf_waf_token));
   return { ...response, writes };
 }
@@ -72,12 +77,12 @@ test('read-only diff, missing permissions, 404, quota, merge, skip and remove', 
   const empty = await run('cf_waf_preview', { change: path => path.endsWith('entrypoint') && new Response(null, { status: 404 }) });
   assert.equal(empty.custom.count, 0);
   const full = await run('cf_waf_apply', { custom: [other, other, other] });
-  assert.equal(full.conflict.remaining, 2);
-  assert.equal(full.writes.length, 0);
+  assert.equal(full.compressionApplied, true);
+  assert.equal(full.writes[0].rules.length, 4);
   const applied = await run('cf_waf_apply', { custom: [other, old], rate: [other] });
   assert.equal(applied.rateLimitSkipped, 'occupied_by_other_rule');
   assert.equal(applied.writes.length, 1);
-  assert.deepEqual(applied.writes[0].rules, [other, ...applied.rules.custom]);
+  assert.deepEqual(applied.writes[0].rules, [other, ...applied.rules.custom.map(writableRule)]);
   const removed = await run('cf_waf_remove', { custom: [other, old], rate: [old, other] });
   assert.deepEqual(removed.writes.map(w => w.rules), [[other], [other]]);
 });
@@ -237,6 +242,15 @@ test('workerd admin writes only to simulated Cloudflare, merges, removes and rec
   const db = await mf.getD1Database('DB');
   const logs = await db.prepare("SELECT * FROM api_audit_logs WHERE action LIKE 'cf_%'").all();
   assert.equal(logs.results.length, 4);
+  const list = await (await send('/api/v1/cloudflare/waf/backups', 'GET')).json();
+  assert.equal(list.data.backups.length, 2);
+  const backupId = list.data.backups[0].id;
+  const download = await (await send('/api/v1/cloudflare/waf/backups/download', 'POST', { backupId })).json();
+  assert.equal(download.data.backup.snapshot.custom.length, 4);
+  assert.equal((await send('/api/v1/cloudflare/waf/apply', 'POST', { customRulesOverride: [] })).status, 422);
+  assert.equal((await send('/api/v1/cloudflare/access/status', 'GET')).status, 200);
+  assert.equal((await send('/api/v1/cloudflare/access/sync', 'POST', {})).status, 422);
+  await assert.rejects(db.prepare("DELETE FROM cf_security_events").run(), /immutable/);
   for (const value of [settings.cf_waf_token, settings.agent_report_host, settings.agent_report_path]) {
     assert.ok(!JSON.stringify(logs.results).includes(value));
   }

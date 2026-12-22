@@ -1,0 +1,235 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { Miniflare } from 'miniflare';
+import { initDatabase } from '../src/database/schema.js';
+import { saveSiteOptions, loadSiteSettings } from '../src/utils/settings.js';
+import { accessAction, guardAccess, verifyAccessJwt } from '../src/services/cfAccessService.js';
+import { checkCloudflareToken } from '../src/services/cfTokenCheck.js';
+import { bindWorkerDomains, runEdgeAction } from '../src/services/cfEdgeProtection.js';
+import { generateEdgeRules } from '../src/services/cfEdgeRules.js';
+import { readBackup, validateOverride } from '../src/services/wafBackup.js';
+import { handleAdminAPI, getD1DailyUsage } from '../src/handlers/admin.js';
+import { normalizeSecuritySettings, alignRoutingPatch } from '../src/shared/securitySettings.js';
+import { matchAgentReportRoute } from '../src/shared/agentReport.js';
+import { estimateQuota, detectQuotaAnomalies } from '../src/shared/quotaEstimator.js';
+
+const mf = new Miniflare({ modules: true, script: 'export default {}', d1Databases: ['DB'], cf: false });
+after(() => mf.dispose());
+const db = await mf.getD1Database('DB');
+await initDatabase(db);
+const panel = 'panel.example.com';
+const sys = { cloudflare_token: 'demo_token_placeholder', cloudflare_account_id: 'a'.repeat(32),
+  cf_waf_zone_id: 'zone', visitor_only_hosts: 'status.example.com', cf_access_emails: 'admin@example.com' };
+const team = 'demo.cloudflareaccess.com';
+const ok = result => Response.json({ success: true, result });
+const denied = () => Response.json({ success: false }, { status: 403 });
+const inactive = () => Response.json({ success: false, errors: [{ message: 'Organization not found' }] }, { status: 400 });
+
+test('11 项权限体检只读发现服务、同 Worker 域与团队，区分缺权与未开通', async () => {
+  const probe = response => checkCloudflareToken(sys, {}, { panelHost: panel, fetchImpl: async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith('/graphql')) return Response.json({ data: { viewer: { accounts: [{}] } } });
+    assert.equal(init.method, 'GET');
+    if (path.endsWith('/domains')) return ok([{ hostname: panel, service: 'demo' }, { hostname: 'other.example.com', service: 'other' }]);
+    if (path.endsWith('/organizations')) return response();
+    if (path.endsWith('/zone')) return ok({ id: 'zone', name: 'example.com' });
+    if (path.endsWith('/entrypoint')) return ok({ rules: [] });
+    return ok([]);
+  } });
+  const result = await probe(() => ok({ auth_domain: team }));
+  assert.equal(Object.keys(result.capabilities).length, 11);
+  assert.equal(result.discoveredWorkerService, 'demo');
+  assert.deepEqual(result.attachedWorkerDomains, [panel]);
+  assert.equal(result.accessTeamDomain, team);
+  assert.equal(result.zeroTrustActivated, true);
+  assert.equal((await probe(inactive)).zeroTrustActivated, false);
+  assert.ok((await probe(denied)).missingKeys.includes('access:edit'));
+});
+
+test('多域首项、旧设置与隔离互斥', async () => {
+  const hosts = 'a.example.com,b.example.com';
+  const saved = await saveSiteOptions(db, { agent_report_hosts: hosts, visitor_only_hosts: 'status.example.com' });
+  assert.equal(saved.agent_report_host, 'a.example.com');
+  for (const host of hosts.split(',')) {
+    assert.equal(matchAgentReportRoute(new URL('https://' + host + '/update'), saved), true);
+    assert.equal(matchAgentReportRoute(new URL('https://' + host + '/admin'), saved), false);
+  }
+  assert.equal(alignRoutingPatch({ agent_report_hosts: hosts + ',' + panel }, {}, {}, panel), 'agent_host_conflict');
+  assert.equal(alignRoutingPatch({ visitor_host_mode: 'follow_admin', static_visitor_mode: 'static' }, {}, {}, panel), 'dedicated_visitor_required');
+  assert.throws(() => normalizeSecuritySettings({ cf_access_emails: 'wrong' }));
+  assert.throws(() => normalizeSecuritySettings({ cf_access_emails: Array.from({length:21}, (_,i) => i + '@example.com').join(',') }));
+});
+
+test('Worker 绑定跨 Zone、已存在、缺权与冲突', async () => {
+  const data = { side: 'admin', hosts: [panel, 'more.example.com', 'admin.example.org'], script: 'demo' };
+  const writes = [];
+  const result = await bindWorkerDomains(sys, data, panel, async (url, init) => {
+    if (init.method === 'PUT') { writes.push(JSON.parse(init.body)); return ok({}); }
+    if (url.endsWith('/domains')) return ok([{ hostname: panel, service: 'demo' }]);
+    const name = new URL(url).searchParams.get('name');
+    return ok(name.split('.').length === 2 ? [{ name, id: name.split('.')[1] }] : []);
+  });
+  assert.equal(result.results[0].status, 'existing');
+  assert.deepEqual(writes.map(w => w.zone_id), ['com', 'org']);
+  const failed = await bindWorkerDomains(sys, data, panel, denied);
+  assert.match(failed.dashboardUrl, /demo\/production/);
+  assert.deepEqual(failed.missingPermissions, ['workers_scripts:edit']);
+  assert.equal((await bindWorkerDomains(sys, data, panel, () => ok([{ hostname: panel, service: 'other' }]))).error, 'domain_conflict');
+  assert.equal((await bindWorkerDomains({}, data, panel)).error, 'missing_token');
+});
+
+test('Access 创建、更新、删除及未开通引导，整域排除心跳', async () => {
+  const sync = { action: 'cf_access_sync' };
+  const calls = [];
+  const mock = async (url, init) => {
+    if (url.endsWith('/organizations')) return ok({ auth_domain: team });
+    calls.push(init.method);
+    if (init.method === 'DELETE') return new Response(null, { status: 404 });
+    const app = JSON.parse(init.body);
+    assert.equal(app.policies[0].include[0].email.email, sys.cf_access_emails);
+    assert.equal(app.destinations[0].overrides[0].path_pattern, '/update');
+    assert.equal(app.destinations.length, 1);
+    return ok({ id: 'demo', aud: 'aud' });
+  };
+  const cfg = { ...sys, cf_access_scope: 'whole_host' };
+  assert.equal((await accessAction(db, { ...cfg, cf_access_emails: '' }, panel, sync, mock)).status, 422);
+  assert.equal((await accessAction(db, cfg, panel, sync, inactive)).error, 'zero_trust_not_activated');
+  assert.equal((await accessAction(db, cfg, panel, sync, denied)).error, 'missing_permission');
+  assert.equal((await accessAction(db, cfg, panel, sync, mock)).appId, 'demo');
+  cfg.cf_access_app_id = 'demo';
+  assert.equal((await accessAction(db, cfg, panel, sync, mock)).aud, 'aud');
+  assert.equal((await accessAction(db, cfg, panel, { action: 'cf_access_remove' }, mock)).success, true);
+  assert.equal((await loadSiteSettings(db)).cf_access_enabled, 'false');
+  assert.deepEqual(calls, ['POST','PUT','DELETE']);
+});
+
+test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async () => {
+  const alg = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+  const pair = await crypto.subtle.generateKey({ ...alg, modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]) }, true, ['sign','verify']);
+  const key = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const cfg = { ...sys, cf_access_enabled: 'true', cf_access_skip_password: 'true', cf_access_scope: 'whole_host',
+    cf_access_aud: 'aud', cf_access_team_domain: team, agent_report_hosts: 'agent.example.com' };
+  let reads = 0;
+  const certs = async () => Response.json({ keys: [{ ...key, kid: String(++reads) }] });
+  const encode = v => Buffer.from(JSON.stringify(v)).toString('base64url');
+  const sign = async (patch, kid = '1') => {
+    const body = encode({ alg: 'RS256', kid }) + '.' + encode({ aud: ['aud'], iss: 'https://' + team,
+      exp: Date.now()/1000 + 600, email: sys.cf_access_emails, ...patch });
+    return body + '.' + Buffer.from(await crypto.subtle.sign(alg, pair.privateKey, Buffer.from(body))).toString('base64url');
+  };
+  const url = 'https://' + panel + '/admin/api';
+  for (const bad of [{ aud: 'other' }, { exp: 0 }, { email: 'other@example.com' }, { nbf: Date.now()/1000 + 300 }, { iss: 'bad' }])
+    assert.equal(await verifyAccessJwt(await sign(bad), cfg, certs), false);
+  assert.equal((await guardAccess(new Request(url), cfg, certs)).status, 403);
+  for (const target of ['status.example.com/', 'agent.example.com/update', panel + '/update'])
+    assert.equal(await guardAccess(new Request('https://' + target), cfg, certs), undefined);
+  for (const action of ['verify','get_settings','api_token_create']) {
+    const request = new Request(url, { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': await sign({}) }, body: JSON.stringify({ action }) });
+    assert.equal(await guardAccess(request, cfg, certs), undefined);
+    const response = await handleAdminAPI(request, { DB: db }, cfg);
+    assert.equal(response.status, action === 'api_token_create' ? 403 : 200);
+  }
+  assert.equal(await verifyAccessJwt(await sign({}, '2'), cfg, certs), true);
+  assert.equal(reads, 2);
+});
+
+test('分侧、压缩、全量覆盖和 D1 最近十份快照与双向恢复', async () => {
+  const disabled = { ...sys, admin_waf_enabled: 'false', visitor_waf_enabled: 'false', agent_waf_enabled: 'false' };
+  assert.deepEqual(generateEdgeRules(disabled, panel, 'example.com'), { custom: [], rate: [] });
+  const onlyStatic = generateEdgeRules({ ...disabled, static_visitor_mode: 'static' }, panel, 'example.com');
+  assert.equal(onlyStatic.custom[0].side, 'static');
+  assert.equal(onlyStatic.rate.length, 0);
+  const rule = { ref: 'demo', description: 'demo', action: 'block', expression: '(http.host in {"panel.example.com"}) and (true)' };
+  const state = { custom: [], rate: [] };
+  let writes = 0;
+  const mock = async (url, init) => {
+    if (url.endsWith('/zone')) return ok({ name: 'example.com' });
+    const phase = url.includes('ratelimit') ? 'rate' : 'custom';
+    if (init.method === 'PUT') {
+      assert.ok((await readBackup(db, { action: 'cf_waf_backup_list' })).backups.length);
+      state[phase] = JSON.parse(init.body).rules;
+      writes++;
+    }
+    return ok({ rules: state[phase] });
+  };
+  const run = (action, params) => runEdgeAction(sys, panel, { action: 'cf_waf_' + action, ...params }, mock, db);
+  for (const n of [0,3,5]) {
+    state.custom = Array.from({length:n}, (_,i) => ({ ...rule, ref: 'demo' + i }));
+    const preview = await run('preview');
+    assert.equal(preview.compressionApplied, n > 0);
+    assert.equal(preview.slotStatus.overflow, n === 5);
+    if (n) assert.equal(preview.mergedRules[0].ref, 'cfsmx_merged_block_guard');
+    if (n === 5) assert.match(preview.aiMergePrompt, /4096/);
+  }
+  for (const bad of [[], Array(6).fill(rule), [null], [{ ...rule, expression: 'x\ny' }], [{ ...rule, action: 'other' }], [{ ...rule, ref: ' ' }]])
+    assert.throws(() => validateOverride(bad));
+  const override = { customRulesOverride: [rule] };
+  assert.equal((await run('apply', override)).status, 422);
+  assert.equal((await run('preview', override)).custom.diff.before.length, 5);
+  assert.equal(writes, 0);
+  const applied = await run('apply', { ...override, confirmFullOverride: true });
+  assert.equal(applied.backup.snapshot.custom.length, 5);
+  assert.deepEqual(state.custom, [rule]);
+  const backupId = applied.backup.id;
+  const backup = (await run('backup_download', { backupId })).backup;
+  assert.equal((await run('restore', { backupId, dryRun: true })).custom.diff.after.length, 5);
+  assert.deepEqual(state.custom, [rule]);
+  assert.ok((await run('restore', { backupId })).backup);
+  assert.equal(state.custom.length, 5);
+  assert.equal((await run('restore', { backupJson: 'bad' })).status, 422);
+  for (let i = 0; i < 10; i++) assert.ok((await run('restore', { backupJson: JSON.stringify(backup.snapshot) })).success);
+  assert.equal((await run('backup_list')).backups.length, 10);
+  assert.equal((await run('backup_download', { backupId })).error, 'backup_not_found');
+});
+
+test('单次 GraphQL、按真实台数与周期核算、R2 计费分类和告警', async t => {
+  await db.prepare("INSERT INTO servers(id, name, is_hidden, report_interval) VALUES('demo','demo','0',60),('other','other','1',120)").run();
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let calls = 0;
+  globalThis.fetch = async (_, init) => {
+    calls++;
+    const { query, variables } = JSON.parse(init.body);
+    assert.match(query, /scriptName: \$script/);
+    assert.match(query, /datetime_geq: \$prevstartTime/);
+    assert.match(variables.month, /-01T00/);
+    const bucketName = 'cfsmx-static-visitor';
+    const account = { workersInvocationsAdaptive: [{ sum: { requests: 100 } }], workersProject: [{ sum: { requests: 80, errors: 1, subrequests: 4 } }],
+      r2OperationsAdaptiveGroups: ['PutObject','ListObjects','GetObject','DeleteObject'].map(actionType => ({ dimensions: { bucketName, actionType }, sum: { requests: 5 } })),
+      r2StorageAdaptiveGroups: [2,1].map(datetime => ({ dimensions: { bucketName, datetime }, max: { payloadSize: datetime, metadataSize: 3, objectCount: 1 } })) };
+    return Response.json({ data: { viewer: { accounts: [account], previous: [{}] } } });
+  };
+  const result = await getD1DailyUsage('demo_token_placeholder', 'demo', db, sys);
+  assert.equal(calls, 1);
+  assert.equal(result.workers.requests, 100);
+  assert.equal(result.workersProject.requests, 80);
+  assert.equal(result.r2.classA, 10);
+  assert.equal(result.r2.classB, 5);
+  assert.equal(result.r2.bucket.storageBytes, 5);
+  assert.equal(result.actualServerCount, 2);
+  assert.equal(result.publicServerCount, 1);
+  assert.equal(result.estimated.workersRequests, 2160);
+  const estimate = estimateQuota({ visitor_host_mode: 'dedicated', static_visitor_mode: 'static' }, 0);
+  assert.equal(estimate.workersRequests, 0);
+  assert.ok(estimate.classA > 0);
+  assert.equal(detectQuotaAnomalies(estimate, { rowsRead: 150000 }).length, 0);
+  assert.equal(detectQuotaAnomalies(estimate, { rowsRead: 150001, workersRequests: 6000, classB: 8500000 }).length, 3);
+});
+
+test('Worker 入口未同步放行，已同步保护管理路径且拒绝伪造头', async () => {
+  const { default: worker } = await import('../src/index.js');
+  const env = { DB: db, API_SECRET: crypto.randomUUID() };
+  const fetchAdmin = () => worker.fetch(new Request('https://' + panel + '/admin/api', {
+    method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': 'invalid' }, body: JSON.stringify({ action: 'verify' })
+  }), env, { waitUntil() {} });
+  await saveSiteOptions(db, { cf_access_enabled: 'true', cf_access_aud: '', cf_access_team_domain: team, cf_access_emails: sys.cf_access_emails });
+  assert.notEqual((await fetchAdmin()).status, 403);
+  await saveSiteOptions(db, { cf_access_aud: 'aud' });
+  const denied = await fetchAdmin();
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).code, 'cf_access_required');
+  for (const host of ['status.example.com','b.example.com']) {
+    const response = await worker.fetch(new Request('https://' + host + '/admin'), env, { waitUntil() {} });
+    assert.equal(response.status, 404);
+  }
+});

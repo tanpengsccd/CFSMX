@@ -1,4 +1,4 @@
-import { normalizeSecuritySettings } from '../src/shared/securitySettings.js';
+import { normalizeSecuritySettings, SECURITY_DEFAULTS } from '../src/shared/securitySettings.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Miniflare } from 'miniflare';
@@ -207,7 +207,7 @@ test('REST and MCP share D1 routing policy without any KV binding while public e
   // Unrelated PATCH via REST API must also preserve saved report policy fields.
   assert.equal((await call(settings, 'PATCH', { site_title: 'API Patch', is_public: 'false' })).status, 200);
   const afterApiPatch = (await (await call(settings + '?include_secrets=true')).json()).data.settings;
-  assert.deepEqual(normalizeSecuritySettings(afterApiPatch), security);
+  assert.deepEqual(normalizeSecuritySettings(afterApiPatch), { ...SECURITY_DEFAULTS, ...security, agent_host_mode: 'dedicated', agent_report_hosts: policy.agent_report_host });
   assert.deepEqual(normalizeReportSettings(afterApiPatch), { ...REPORT_DEFAULTS, ...policy });
   assert.equal((await worker.fetch(new Request(ingest + '/'), env, {})).status, 404);
   const upgrades = [];
@@ -266,7 +266,7 @@ test('external theme partial save_settings without report fields preserves saved
   const persisted = await loadSiteSettings(env.DB);
   assert.equal(persisted.is_public, 'false');
   assert.equal(persisted.custom_ct, 'ct.example.com');
-  assert.deepEqual(normalizeSecuritySettings(persisted), security);
+  assert.deepEqual(normalizeSecuritySettings(persisted), { ...SECURITY_DEFAULTS, ...security, agent_host_mode: 'dedicated', agent_report_hosts: policy.agent_report_host });
   assert.deepEqual(normalizeReportSettings(persisted), fullPolicy);
 
   // Explicit empty value still clears a report field when intentionally sent.

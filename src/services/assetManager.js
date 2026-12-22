@@ -1,6 +1,6 @@
 import { validateStaticPatch } from '../shared/staticVisitor.js';
 import { syncShieldSettings } from '../services/surgeShield.js';
-import { normalizeSecuritySettings } from '../shared/securitySettings.js';
+import { normalizeSecuritySettings, alignRoutingPatch } from '../shared/securitySettings.js';
 import { normalizeReportSettings, buildReportUrl } from '../shared/agentReport.js';
 import { ADMIN_SECRET_FIELDS, isSecretMaskSentinel, maskSecretPreview } from '../shared/secretMask.js';
 import { validateVisitorHostPolicy } from '../shared/visitorHost.js';
@@ -1662,7 +1662,7 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
   };
 
   if (!wantSecrets) {
-    for (const key of ['agent_report_host', 'agent_report_path']) {
+    for (const key of ['agent_report_host', 'agent_report_hosts', 'agent_report_path', 'cf_access_emails']) {
       settings[key + '_configured'] = Boolean(settings[key]);
       delete settings[key];
     }
@@ -1734,6 +1734,10 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
   await initDatabase(env.DB);
   const sys = await loadSettings(env.DB);
 
+  Object.assign(patch, security);
+  const conflict = alignRoutingPatch(patch, sys, report, currentHost);
+  if (conflict) throw new ServiceError(conflict, conflict, 422);
+  security = normalizeSecuritySettings(patch);
   try { validateStaticPatch(patch, sys); } catch (e) { throw new ServiceError(e.code, e.message, 422); }
   const effectiveVisitorHostsRaw = patch.visitor_only_hosts !== undefined
     ? patch.visitor_only_hosts
@@ -1751,7 +1755,7 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
   const visitorValidation = validateVisitorHostPolicy({
     visitorHostsRaw: effectiveVisitorHostsRaw,
     currentHost,
-    agentReportHost: effectiveReportHost,
+    agentReportHost: patch.agent_report_hosts ?? sys?.agent_report_hosts ?? effectiveReportHost,
     wafPanelHostsRaw: effectiveWafPanelHosts,
     isPublic: effectiveIsPublic
   });
@@ -2072,7 +2076,7 @@ export async function getCloudflareUsageForHarness(env, principal, overrides = {
   const accountId = String(overrides.cloudflare_account_id ?? sys?.cloudflare_account_id ?? '').trim();
 
   try {
-    const usage = await getD1DailyUsage(token, accountId);
+    const usage = await getD1DailyUsage(token, accountId, env.DB, sys);
     return { usage };
   } catch (e) {
     throw new ServiceError('usage_query_failed', e?.message || 'Failed to query Cloudflare usage', 400);

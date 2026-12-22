@@ -59,7 +59,8 @@ export const SETTINGS_EXCLUDED_FIELDS = [
   'cf_token_check_cache',
   'cf_dns_token',
   'cf_waf_token',
-  'visitor_only_hosts',
+  'visitor_only_hosts', 'agent_report_hosts', 'agent_host_mode', 'visitor_host_mode',
+  ...SECURITY_FIELDS.filter(k => k.startsWith('cf_access_')),
   ...STATIC_VISITOR_FIELDS,
   'notification_channels',
   'resource_alert_rules',
@@ -950,6 +951,7 @@ async function fetchSiteSettingsFromDb(db, { skipJwtPersist = false } = {}) {
     result.visitor_only_hosts = storedVisitor.ok ? storedVisitor.value : '';
     normalizeStoredReportFields(result);
     normalizeStoredSecurityFields(result);
+    alignHosts(result, siteOptions || {});
     return { ok: true, value: result, cacheable: hasPersistedJwt || !skipJwtPersist };
   } catch (error) {
     const missingTable = isMissingSettingsTableError(error);
@@ -1137,6 +1139,13 @@ export async function loadSettings(db) {
   return { ...defaults, ...siteSettings, ...appearanceOptions };
 }
 
+function alignHosts(target, source) {
+  target.agent_report_hosts ||= target.agent_report_host || '';
+  target.agent_report_host = target.agent_report_hosts.split(',')[0];
+  target.agent_host_mode = source.agent_host_mode || (target.agent_report_host ? 'dedicated' : 'follow_admin');
+  target.visitor_host_mode = source.visitor_host_mode || (target.visitor_only_hosts ? 'dedicated' : 'follow_admin');
+}
+
 export async function saveSiteOptions(db, updates) {
   const siteRow = await db.prepare(
     "SELECT value FROM settings WHERE key = 'site_options'"
@@ -1198,6 +1207,16 @@ export async function saveSiteOptions(db, updates) {
   const normVisitor = normalizeVisitorOnlyHosts(siteOptions.visitor_only_hosts);
   siteOptions.visitor_only_hosts = normVisitor.ok ? normVisitor.value : '';
   normalizeStoredReportFields(siteOptions);
+  if ('agent_report_host' in definedUpdates && !('agent_report_hosts' in definedUpdates)) {
+    siteOptions.agent_report_hosts = siteOptions.agent_report_host;
+  }
+  if ('visitor_only_hosts' in definedUpdates && !('visitor_host_mode' in definedUpdates))
+    merged.visitor_host_mode = siteOptions.visitor_only_hosts ? 'dedicated' : 'follow_admin';
+  if (('agent_report_host' in definedUpdates || 'agent_report_hosts' in definedUpdates) && !('agent_host_mode' in definedUpdates))
+    merged.agent_host_mode = siteOptions.agent_report_hosts ? 'dedicated' : 'follow_admin';
+  if (merged.agent_host_mode === 'follow_admin') siteOptions.agent_report_hosts = siteOptions.agent_report_host = '';
+  if (merged.visitor_host_mode === 'follow_admin') siteOptions.visitor_only_hosts = '';
+  alignHosts(siteOptions, merged);
   
   await db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
@@ -1236,6 +1255,11 @@ export async function loadReportSettings(env) {
   if (!env?.DB) return { ...REPORT_DEFAULTS, visitor_only_hosts: '' };
   const settings = await loadSiteSettings(env.DB, { throwOnColdFailure: true, skipJwtPersist: true });
   return {
+    ...Object.fromEntries(SECURITY_FIELDS.filter(k => k.startsWith('cf_access_')).map(k => [k, settings[k]])),
+    cf_waf_panel_hosts: settings.cf_waf_panel_hosts,
+    visitor_host_mode: settings.visitor_host_mode,
+    agent_host_mode: settings.agent_host_mode,
+    agent_report_hosts: settings.agent_report_hosts,
     agent_report_host: settings.agent_report_host,
     agent_report_path: settings.agent_report_path,
     agent_report_host_only: settings.agent_report_host_only,

@@ -5,7 +5,31 @@ export const CF_STATIC_KEYS = Object.freeze({
   cache_rules: 'cache_settings:edit',
   transform_rules: 'zone_transform_rules:edit',
 });
-async function staticChecks(token, account, zone, opts) {
+export function inactiveAccess(errors) {
+  return errors?.some(e => /not (?:enabled|activated|subscribed)|organization (?:does not exist|not found)|no (?:access )?organization|subscription required/i.test(e.message));
+}
+
+async function accountChecks(token, account, opts, panelHost) {
+  const [domains, apps, org] = await Promise.all(['workers/domains', 'access/apps', 'access/organizations']
+    .map(path => account && token && cfGetJson('/accounts/' + account + '/' + path, token, opts)));
+  const list = Array.isArray(domains?.json?.result) ? domains.json.result : [];
+  const service = list.find(d => d.hostname === normalizeHostCandidate(panelHost))?.service || 'cf-server-monitor';
+  const inactive = [apps, org].some(r => inactiveAccess(r?.cfErrors) || r?.status === 404);
+  const capability = (requiredKey, ...responses) => {
+    const status = !token ? 'missing_token' : !account ? 'skipped' :
+      responses.some(r => [401, 403].includes(r.status)) ? 'denied' :
+      responses.every(r => r.ok) ? 'ok' : responses.some(r => inactiveAccess(r.cfErrors) || r.status === 404) ? 'not_enabled' : 'error';
+    return { requiredKey, status, optional: true, ok: status === 'ok', writeVerified: false };
+  };
+  return {
+    caps: { workersScripts: capability('workers_scripts:edit', domains), access: capability('access:edit', apps, org) },
+    discovery: { discoveredWorkerService: service, attachedWorkerDomains: list.filter(d => d.service === service).map(d => d.hostname),
+      zeroTrustActivated: inactive ? false : org?.ok ? true : null, accessTeamDomain: org?.json?.result?.auth_domain || '' }
+  };
+}
+
+async function staticChecks(token, account, zone, opts, panelHost) {
+  const checks = accountChecks(token, account, opts, panelHost);
   const paths = [
     account && '/accounts/' + account + '/r2/buckets?per_page=1',
     ...['http_request_cache_settings', 'http_request_transform'].map(
@@ -44,11 +68,13 @@ async function staticChecks(token, account, zone, opts) {
       ];
     }),
   );
-  const optional = Object.fromEntries(entries);
+  const { caps, discovery } = await checks;
+  const optional = { ...Object.fromEntries(entries), ...caps };
   const staticR2MissingKeys = entries.filter(([, v]) => !v.ok).map(([, v]) => v.requiredKey);
   return {
     optional,
     summary: {
+      ...discovery,
       staticR2Ready: !staticR2MissingKeys.length,
       staticR2MissingKeys,
       r2NotEnabled: optional.r2.status === 'not_enabled',
@@ -892,6 +918,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
       discoveredAccounts: [],
       accountSelectionRequired: false,
       allPassed: false,
+      allElevenPassed: false,
       ...extra.summary,
       targetZone: null,
       zones: [],
@@ -953,7 +980,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     probeDns(token, targetZoneId, reqOpts),
     probeWaf(token, targetZoneId, reqOpts),
     probeWorkersRoutes(token, targetZoneId, reqOpts),
-    staticChecks(token, effectiveAccountIdValid && effectiveAccountId, targetZoneId, reqOpts)
+    staticChecks(token, effectiveAccountIdValid && effectiveAccountId, targetZoneId, reqOpts, panelHost)
   ]);
 
   const capabilities = {
@@ -985,7 +1012,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     ? detectedTokenKind
     : (anyCapabilityOk ? 'user' : 'unknown');
 
-  const missingKeys = CF_TOKEN_CAPABILITY_ORDER
+  const missingKeys = [...CF_TOKEN_CAPABILITY_ORDER, "workersScripts", "access"]
     .filter(name => capabilities[name]?.status === 'denied')
     .map(name => capabilities[name].requiredKey);
 
@@ -1000,6 +1027,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     discoveredAccounts,
     accountSelectionRequired,
     allPassed,
+    allElevenPassed: Object.values(capabilities).every(cap => cap.ok === true),
     ...extra.summary,
     targetZone: zoneProbe.targetZone,
     zones: zoneProbe.zones,

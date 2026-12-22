@@ -50,14 +50,14 @@ export function generateReportPath() {
 }
 
 export function buildReportUrl(origin, settings) {
-  const host = settings.agent_report_host ? 'https://' + settings.agent_report_host : origin.replace(/\/+$/, '');
+  const host = settings.agent_host_mode !== 'follow_admin' && settings.agent_report_host ? 'https://' + settings.agent_report_host : origin.replace(/\/+$/, '');
   return host + (settings.agent_report_path || '/update');
 }
 
 // null = web route, false = isolated or retired endpoint.
 export function matchAgentReportRoute(url, settings) {
-  const host = settings.agent_report_host;
-  const dedicated = !!host && url.hostname.toLowerCase().replace(/\.$/, '') === host;
+  const host = settings.agent_host_mode !== 'follow_admin' && (settings.agent_report_hosts || settings.agent_report_host);
+  const dedicated = !!host && host.split(',').includes(url.hostname.toLowerCase().replace(/\.$/, ''));
   const path = settings.agent_report_path;
   if (url.pathname === '/update' || url.pathname === path) {
     if (host && !dedicated && settings.agent_report_host_only === 'true') return false;

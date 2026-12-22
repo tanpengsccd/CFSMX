@@ -1144,3 +1144,60 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目�
 |静态发布|公开、静态模式、开启历史|按 ID 分片，列表保持后台顺序。50 台每日五片，30 天额外 150 写。关闭发布或裁剪不删除既有对象|
 |维护接口 /api/v1/maintenance/latency-archive/|管理权限|GET status、POST run、POST prune 对应 latency_archive_status/run/prune，要求 canMutate 并审计。裁剪仅允许保留 1、3、5、10 年，支持 dryRun 预览|
 |容量告警|每日归档后|500 MB 基线，70% 或归档 80 MB 或 30 万行预警，85% 高危。同级 24 小时冷却，恢复复位|
+
+## Item 114 阶段 11 · 路由、安全和额度契约
+
+本节覆盖上文旧版六项、九项体检和固定槽位行为。管理端向 `/admin/api` POST JSON，顶层传 `action` 和下表参数。安全动作要求管理员会话或 full 身份。REST 在下表路径前加 `/api/v1`，省略 action，成功取 `{ok:true,data}` 内的 data。新安全端点业务失败取 `error.code`，管理动作取 `success:false,error`。管理端旧动作可能 HTTP 200 携带业务错误。新校验失败用 422，未登录或权限不足为 401/403。先检查 HTTP 状态，再检查业务结果。
+
+### 设置与依赖
+
+用 `get_settings` 加载，通过 `save_settings` 的 settings 或 REST PATCH `/settings` 局部保存。开关为字符串。
+
+| 键 | 默认值与依赖 |
+|---|---|
+| admin_waf_enabled、visitor_waf_enabled、agent_waf_enabled | 均 true，独立控制各侧规则。cf_waf_rate_limit_enabled 只覆盖启用的管理与 SSR 游客域 |
+| visitor_host_mode、agent_host_mode | dedicated 或 follow_admin。缺键按对应域名非空推断 dedicated，否则 follow_admin。切回跟随清空独立域，跟随游客不允许 static，错误 dedicated_visitor_required |
+| agent_report_hosts、agent_report_host | 多域逗号串与首项，默认空。双字段同时提交时以列表为准。老客户端回传相同首项保留备用域。保留原有 agent_report_path、agent_report_host_only、agent_allow_legacy_update 和 agent_report_host_block_web 迁移语义 |
+| visitor_only_hosts、cf_waf_panel_hosts | 继续使用逗号列表。游客域要求公开。当前登录域、管理、独立游客与上报域互斥 |
+| cf_access_enabled、cf_access_skip_password | 均 false。未同步取得 AUD 与团队域时不拦截。免密只对通过验签的管理 API 请求生效 |
+| cf_access_emails | 空，逗号分隔，去重小写后最多 20 个有效邮箱。同步空列表返回 access_emails_required |
+| cf_access_scope | admin_path 覆盖管理路径及其 API。whole_host 覆盖整个管理域，云端 destinations.overrides 和 Worker 都排除有效上报路径 |
+| cf_access_team_domain | 空，可手填单标签团队域，后缀为 cloudflareaccess.com。同步自动读取组织 auth_domain，已填值优先 |
+| cf_access_app_id、cf_access_aud | 空，后端托管，只能通过同步或删除更新。普通保存忽略这两键和 cf_token_check_cache |
+
+Access 保护中的管理域配置需包含当前登录域。修改管理域、上报路径、邮箱或范围后重新同步云端。仅关本地开关不会删除云端应用。独立游客域和上报域先执行隔离。验签失败返回 403 和 code=cf_access_required。验签通过且开启免密时，verify 与 get_settings 可直接调用，涉及密码、用户名、JWT、Passkey、Token 和导入恢复等高权限管理操作需在顶层传 verify_admin_password 复验。未通过返回 password_verification_required。原有本地会话与探针协议不变。
+
+### 操作与 REST 映射
+
+| Action | REST | 输入与主要返回 |
+|---|---|---|
+| cf_token_check | POST /cloudflare/token-check | 兼容原 Token、账号、Zone 草稿。persist=true 保存体检缓存。返回 capabilities、missingKeys、allPassed、allElevenPassed 和下述发现字段 |
+| cf_worker_domain_bind | POST /cloudflare/worker-domains | side 为 admin、visitor 或 agent，hosts 为非空数组，可传 script、dryRun。返回 service、dashboardUrl、results[]，每项含 host、status=existing、planned 或 bound，失败看 error 与 missingPermissions |
+| cf_access_status | GET /cloudflare/access/status | 返回 enabled、scope、appId、aud、teamDomain、emails、emailCount、skipPassword、zeroTrustActivated |
+| cf_access_sync | POST /cloudflare/access/sync | 使用已保存配置。dryRun=true 预览 destinations、emailCount、teamDomain。执行返回 appId、aud、teamDomain 并启用。zero_trust_not_activated 附 signupUrl 和免费说明 |
+| cf_access_remove | POST /cloudflare/access/remove | 可传 dryRun。执行按托管 ID 删除，404 视为已清理，清除 appId、aud 并关闭 |
+| cf_waf_preview | POST /cloudflare/waf/preview | 可传 customRulesOverride。返回 rules、custom.diff、rate.diff、slotStatus、mergedRules、compressionApplied，超限附 aiMergePrompt |
+| cf_waf_apply | POST /cloudflare/waf/apply | 同预览，全量替换必须另传 confirmFullOverride=true。返回 written、backup、visitorZones、warnings。旧管理别名 cf_waf_sync |
+| cf_waf_remove | POST /cloudflare/waf/remove | 移除项目常规规则，保留非托管规则与静态白名单。旧管理别名 cf_waf_rollback |
+| cf_waf_backup_list | GET /cloudflare/waf/backups | 可传 zoneId 查询参数。backups[] 包含 id、createdAt、zoneId、zoneName、actor、action、summary、counts.custom 和 counts.rate。每 Zone 最近 10 份，全区列表最多 100 份 |
+| cf_waf_backup_download | POST /cloudflare/waf/backups/download | 数值 backupId，返回 backup |
+| cf_waf_restore | POST /cloudflare/waf/restore | backupId 或 backupJson 二选一，后者可为 snapshot、backup 对象或对应 JSON 文本。先传 dryRun=true 核对全量 Diff，执行时去掉 dryRun，返回写前 backup |
+| d1_usage | GET 或 POST /usage | POST 可覆盖 cloudflare_token、cloudflare_account_id。返回 usage，见下文 |
+
+体检 capabilities 的键为 zones、dns、waf、workers_routes、cache_rules、transform_rules、analytics、turnstile、r2、workersScripts、access。新增后两项 requiredKey 分别为 workers_scripts:edit、access:edit。只读探测不会验证写权限。allPassed 延续基础六项，全部能力用 allElevenPassed。持久化缓存与响应同含 discoveredWorkerService、attachedWorkerDomains（域名字符串数组）、zeroTrustActivated（未知为 null）和 accessTeamDomain。绑定使用显式 script、同账号缓存服务名、cf-server-monitor 的优先级。遇 missing_permission、missing_token、domain_conflict 时按 results 逐域核对，不自动接管冲突记录。[组织端点](https://developers.cloudflare.com/api/zero-trust/organization/)单独要求组织读取能力，只有应用编辑权限时可手填团队域再同步。
+
+### 规则与备份
+
+rules.custom 与 rules.rate 为分侧草稿，包含 side、charCount、maxChars。静态模式另取 staticRules 中的 Transform 和三条 Cache，部署仍由静态站流程负责。slotStatus 返回 used、limit、preservedCount、cfsmxCount、overflow、compressed。普通模式先保留外部规则，超过 5 条时把项目 block 合并为 cfsmx_merged_block_guard，表达式顶层再限定域名。超出槽位或 4096 字符禁止执行。限流槽位被占时保留原规则。
+
+customRulesOverride 直接传 1–5 项 JSON 数组，ref 为 1–128 位英数字、下划线或连字符且唯一，description 非空且不超过 500 字符，expression 非空且最多 4096 字符，无换行及控制字符。action 允许 block、managed_challenge、js_challenge、challenge、skip、log。错误 invalid_override 附 details。fullZoneOverride=true 表示当前主 Zone 的整组 custom 被替换，必须核对 before/after 和外部域名保护，后端结构校验不能证明表达式等价。缺确认返回 confirm_full_override_required。AI 提示词可能含域名、路径及外部规则，禁止自动外发。
+
+写入前从线上读取 custom 与 rate 全量快照，持久化后逐阶段复读，版本变化返回 changed。备份失败则停止。backup 为 {id,createdAt,zoneId,zoneName,filename,snapshot}，时间为毫秒，snapshot 含 createdAt、zoneId、zoneName、custom、rate。前端应按 filename 下载 snapshot，跨 Zone 还要分别处理 visitorZones[].backup。部分写入失败也检查 backup、written 和 warnings。cf_waf_backups 独立于历史清理。cf_security_events 只追加高危动作开始和结果，禁止更新、删除。云端写入与 D1 无跨服务原子事务，失败后先重读再重试。
+
+### 用量与估算
+
+usage 保留 today、yesterday 和 routeSamples，增加 workers、workersProject（requests、subrequests、errors，项目另有 scriptName）、r2（本月 classA、classB、最新 storageBytes、objectCount、bucket、limits）、d1Storage、actualServerCount、publicServerCount、dailyReports、estimated、anomalies。按 UTC 单次 GraphQL 获取。[R2 指标](https://developers.cloudflare.com/r2/platform/metrics-analytics/)按桶取最新记录，存储合计 payloadSize 和 metadataSize。[操作分类](https://developers.cloudflare.com/r2/pricing/)排除免费删除操作。
+
+estimateQuota(settings, actualServerCount, publicServerCount) 使用真实节点数，服务端按每台 report_interval 加总日心跳，缺省 60 秒。每次按一次 Workers 请求、两次行读取（含每日归档区间分摊）、两次行写入、一次 DO 请求和 10ms × 0.125GB 估算。静态模式按公开台数和推送周期计入首页与历史分片，月按 30 天。D1 十年增量按每台每天 384 字节估算。实际负载受连接方式、访客量和其他项目影响。
+
+estimated 与 limits 使用 workersRequests、rowsRead、rowsWritten、d1Bytes、durableObjectsRequests、durableObjectsDuration、classA。detectQuotaAnomalies 返回 {key,used,expected,limit,ratio,level,reason} 数组，超过预估两倍且过噪声底线或达到限额 70% 告警，85% 为 critical。Workers 偏差优先看当前脚本，D1、DO 和 R2 操作使用账号口径，D1 容量使用当前数据库。

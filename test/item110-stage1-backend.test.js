@@ -476,7 +476,7 @@ test('Module 1: cf_visitor_route_provision & tightened Edge WAF handle same-zone
     },
     'panel.example.com',
     { action: 'cf_waf_apply' },
-    fetcher
+    fetcher, db
   );
   assert.equal(applyRes.success, true);
   assert.equal(applyRes.zoneName, 'example.com');

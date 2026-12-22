@@ -1,5 +1,21 @@
+import { securityPaths, securityRead } from '../handlers/security.js';
 import { staticPaths } from './staticActions.js';
 import { CURRENT_VERSION } from '../utils/config.js';
+
+const cloudflareInputs = {
+  cf_worker_domain_bind: { side: { enum: ['admin','visitor','agent'] }, hosts: { type: 'array', items: { type: 'string' } }, script: { type: 'string' } },
+  cf_waf_backup_download: { backupId: { type: 'integer' } },
+  cf_waf_restore: { backupId: { type: 'integer' }, backupJson: { oneOf: [{ type: 'object' }, { type: 'string' }] } },
+};
+const override = { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object',
+  required: ['ref','description','action','expression'], properties: {
+    ref: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,128}$' }, description: { type: 'string', maxLength: 500 },
+    action: { enum: ['block','managed_challenge','js_challenge','challenge','skip','log'] },
+    expression: { type: 'string', minLength: 1, maxLength: 4096 }
+  }
+} };
+cloudflareInputs.cf_waf_preview = { customRulesOverride: override };
+cloudflareInputs.cf_waf_apply = { customRulesOverride: override, confirmFullOverride: { type: 'boolean' } };
 
 export function buildOpenApiSpec(origin = 'https://localhost:8787') {
   return {
@@ -417,6 +433,15 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           responses: { '200': { description: 'Clear history result' } }
         }
       },
+      ...Object.fromEntries(Object.entries(securityPaths).map(([path, action]) => ['/api/v1' + path, {
+        [securityRead(action) ? 'get' : 'post']: {
+          operationId: action, summary: action + ' (full)',
+          ...(!securityRead(action) && { requestBody: { content: { 'application/json': { schema: {
+            type: 'object', properties: { dryRun: { type: 'boolean' }, ...cloudflareInputs[action] }
+          } } } } }),
+          responses: { '200': { description: 'Cloudflare result' }, '422': { description: 'Validation or upstream failure' } }
+        }
+      }])),
       ...Object.fromEntries(Object.entries(staticPaths).map(([path, action]) => {
         const read = action === 'static_visitor_status';
         return ['/api/v1' + path, { [(read || action === 'latency_archive_status') ? 'get' : 'post']: {
@@ -474,9 +499,9 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       '/api/v1/cloudflare/token-check': {
         post: {
           operationId: 'checkCloudflareToken',
-          summary: 'Run 6-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes)',
+          summary: 'Run 11-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes, r2, cache_rules, transform_rules, workersScripts, access)',
           requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Multi-capability permission check report' } }
+          responses: { '200': { description: 'Capabilities, discoveredWorkerService, attachedWorkerDomains, zeroTrustActivated and accessTeamDomain' } }
         }
       }
     }

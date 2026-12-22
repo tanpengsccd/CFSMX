@@ -1,3 +1,4 @@
+import { guardAccess } from './services/cfAccessService.js';
 import { archiveDays, utcDay } from './shared/latencyArchiveRollup.js';
 import { queryArchive, runDailyLatencyArchive, readState } from './services/latencyArchive.js';
 import { checkAndNotifyD1Storage } from './services/d1StorageGuard.js';
@@ -178,6 +179,8 @@ async function dispatch(request, env, ctx, url) {
     if (report === false || (report && method !== 'GET' && method !== 'POST')) {
       return new Response(null, { status: 404 });
     }
+    const denied = await guardAccess(request, policy);
+    if (denied) return denied;
     const corsAllowedOrigins = getCorsAllowedOrigins(env);
 
     // 游客专用域严格 404 隔离：仅放行公开只读白名单路径，零泄露管理后台/API/MCP/脚本/上报入口

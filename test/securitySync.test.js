@@ -37,7 +37,7 @@ for (const build of [buildCustomInstallCommand, buildAutoDiscoveryInstallCommand
 
 test('partial saves exclude unchanged, missing and masked values, retaining explicit clears', () => {
   const before = { ...securityForm({ cf_waf_token: mask, agent_report_host: privateHost, agent_report_host_only: 'true' }), ua: 'cfsm', appearance_options: { theme_options: {} } }
-  assert.equal(Object.keys(securityForm({})).length, 18)
+  assert.equal(Object.keys(securityForm({})).length, 31)
   assert.equal(before.agent_report_host_only, true)
   assert.equal(securityForm({ cf_waf_token: 'example' }).cf_waf_token, mask)
   assert.deepEqual(changedSettings(before, structuredClone(before), panel), {})

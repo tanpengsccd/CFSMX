@@ -1,7 +1,10 @@
+import { inspectD1Storage } from '../services/d1StorageGuard.js';
+import { estimateQuota, detectQuotaAnomalies, parseR2Usage } from '../shared/quotaEstimator.js';
+import { hasAccessSession } from '../services/cfAccessService.js';
 import { validateStaticPatch } from '../shared/staticVisitor.js';
 import { syncShieldSettings } from '../services/surgeShield.js';
 import { SECURITY_ACTIONS, handleSecurityAction } from './security.js';
-import { normalizeSecuritySettings } from '../shared/securitySettings.js';
+import { normalizeSecuritySettings, alignRoutingPatch } from '../shared/securitySettings.js';
 import { readBoundedJson } from '../utils/requestBody.js';
 import { reserveLogin } from '../utils/loginLimit.js';
 import { REPORT_DEFAULTS, buildReportUrl, normalizeReportSettings } from '../shared/agentReport.js';
@@ -337,6 +340,7 @@ function getUtcYesterdayRange() {
 
 async function cloudflareGraphql(query, variables, token) {
   const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+    redirect: 'error', signal: AbortSignal.timeout(15000),
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${token}`,
@@ -352,11 +356,7 @@ async function cloudflareGraphql(query, variables, token) {
   return data.data;
 }
 
-async function fetchCloudflareUsage(token, accountId, range) {
-  const query = `query CloudflareUsage($accountTag: string!, $start: Date, $end: Date, $startTime: Time!, $endTime: Time!) {
-    viewer {
-      accounts(filter: { accountTag: $accountTag }) {
-        d1AnalyticsAdaptiveGroups(
+const dailyFields = `        d1AnalyticsAdaptiveGroups(
           limit: 10000
           filter: { date_geq: $start, date_leq: $end }
         ) {
@@ -367,8 +367,11 @@ async function fetchCloudflareUsage(token, accountId, range) {
           limit: 10000
           filter: { datetime_geq: $startTime, datetime_leq: $endTime }
         ) {
-          sum { requests }
+          sum { requests subrequests errors }
         }
+        workersProject: workersInvocationsAdaptive(limit: 1, filter: {
+          datetime_geq: $startTime, datetime_leq: $endTime, scriptName: $script
+        }) { sum { requests subrequests errors } }
         durableObjectsInvocationsAdaptiveGroups(
           limit: 10000
           filter: { date_geq: $start, date_leq: $end }
@@ -382,17 +385,12 @@ async function fetchCloudflareUsage(token, accountId, range) {
         ) {
           sum { duration inboundWebsocketMsgCount outboundWebsocketMsgCount }
         }
-      }
-    }
-  }`;
-  const data = await cloudflareGraphql(query, {
-    accountTag: accountId,
-    start: range.start,
-    end: range.end,
-    startTime: range.startTime,
-    endTime: range.endTime
-  }, token);
-  const account = data?.viewer?.accounts?.[0] || {};
+`;
+
+function parseDailyUsage(account, scriptName) {
+  const workers = groups => Array.isArray(groups) ? Object.fromEntries(['requests','subrequests','errors'].map(k =>
+    [k, groups.reduce((sum, g) => sum + Number(g.sum?.[k] || 0), 0)])) : null;
+  const project = workers(account.workersProject);
   // Empty analytics groups mean zero. Missing groups cannot establish usage.
   const d1 = Array.isArray(account.d1AnalyticsAdaptiveGroups);
   const invocations = Array.isArray(account.durableObjectsInvocationsAdaptiveGroups);
@@ -414,6 +412,8 @@ async function fetchCloudflareUsage(token, accountId, range) {
     return total + Number(group.sum?.duration || 0);
   }, 0);
   return {
+    workers: workers(account.workersInvocationsAdaptive),
+    workersProject: project && { ...project, scriptName },
     rowsRead: usage.rowsRead,
     rowsWritten: usage.rowsWritten,
     workersRequests,
@@ -435,7 +435,7 @@ async function fetchCloudflareUsage(token, accountId, range) {
           invocations, periodic
         }
       },
-      project: { workersRequests: null, durableObjectsRequests: null, durableObjectsDuration: null, rowsRead: null, rowsWritten: null }
+      project: { workersRequests: project?.requests ?? null, durableObjectsRequests: null, durableObjectsDuration: null, rowsRead: null, rowsWritten: null }
     },
     raw: { ...usage, workersRequests, durableObjectsDuration, durableObjects: durableObjectsUsage.raw },
     estimated: { durableObjectsRequests: durableObjectsUsage.estimated },
@@ -443,19 +443,50 @@ async function fetchCloudflareUsage(token, accountId, range) {
   };
 }
 
-export async function getD1DailyUsage(token, accountId) {
+export async function getD1DailyUsage(token, accountId, db, sys = {}) {
   if (!token) throw new Error('cloudflareTokenRequired');
   if (!accountId) throw new Error('cloudflareAccountIdRequired');
 
   const todayRange = getUtcTodayRange();
   const yesterdayRange = getUtcYesterdayRange();
 
-  const [todayUsage, yesterdayUsage] = await Promise.all([
-    fetchCloudflareUsage(token, accountId, todayRange),
-    fetchCloudflareUsage(token, accountId, yesterdayRange)
-  ]);
-
-  return { today: todayUsage, yesterday: yesterdayUsage, routeSamples: routeSampleSnapshot() };
+  const script = (await resolveValidCfTokenCheckCache(sys))?.discoveredWorkerService || 'cf-server-monitor';
+  const yesterdayFields = dailyFields.replace(/\$(start|end)/g, '$$prev$1');
+  const query = `query CloudflareUsage($accountTag: string!, $script: string!, $month: Time!,
+    $start: Date, $end: Date, $startTime: Time!, $endTime: Time!,
+    $prevstart: Date, $prevend: Date, $prevstartTime: Time!, $prevendTime: Time!) {
+    viewer {
+      accounts(filter: { accountTag: $accountTag }) {
+        ${dailyFields}
+        r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $month, datetime_leq: $endTime }) {
+          sum { requests } dimensions { actionType bucketName }
+        }
+        r2StorageAdaptiveGroups(limit: 10000, filter: { datetime_geq: $prevstartTime, datetime_leq: $endTime },
+          orderBy: [datetime_DESC]) {
+          max { payloadSize metadataSize objectCount } dimensions { bucketName datetime }
+        }
+      }
+      previous: accounts(filter: { accountTag: $accountTag }) { ${yesterdayFields} }
+    }
+  }`;
+  const data = await cloudflareGraphql(query, {
+    accountTag: accountId, script, month: todayRange.start.slice(0, 7) + '-01T00:00:00Z',
+    ...todayRange, ...Object.fromEntries(Object.entries(yesterdayRange).map(([k,v]) => ['prev' + k, v]))
+  }, token);
+  const account = data?.viewer?.accounts?.[0] || {};
+  const today = parseDailyUsage(account, script);
+  const yesterday = parseDailyUsage(data?.viewer?.previous?.[0] || account, script);
+  const bucket = [sys.static_visitor_r2_jurisdiction, sys.static_visitor_r2_bucket || 'cfsmx-static-visitor'].filter(Boolean).join('_');
+  const r2 = parseR2Usage(account, bucket);
+  const result = { today, yesterday, r2, workers: today.workers, workersProject: today.workersProject, routeSamples: routeSampleSnapshot() };
+  if (!db) return result;
+  const [d1Storage, counts] = await Promise.all([inspectD1Storage(db), db.prepare(`
+    SELECT COUNT(*) AS actualServerCount, COUNT(CASE WHEN is_hidden = '0' THEN 1 END) AS publicServerCount,
+      COALESCE(SUM(86400.0 / CASE WHEN report_interval > 0 THEN report_interval ELSE 60 END),0) AS dailyReports FROM servers`).first()]);
+  const estimated = estimateQuota({ ...sys, ...counts, dbBytes: d1Storage.dbBytes });
+  const anomalies = detectQuotaAnomalies(estimated, { ...today, workersRequests: today.workersProject?.requests ?? today.workersRequests,
+    d1Bytes: d1Storage.dbBytes, classA: r2.classA, classB: r2.classB, r2Bytes: r2.storageBytes });
+  return { ...result, ...counts, d1Storage, estimated, anomalies };
 }
 
 async function handleLoginAction({ request, env, sys, data }) {
@@ -785,7 +816,7 @@ async function handleListAction({ env, sys, data }) {
   });
 }
 
-async function handleD1UsageAction({ data, sys }) {
+async function handleD1UsageAction({ data, sys, env }) {
   const hasCloudflareToken = Object.prototype.hasOwnProperty.call(data, 'cloudflare_token');
   const hasCloudflareAccountId = Object.prototype.hasOwnProperty.call(data, 'cloudflare_account_id');
   const rawToken = hasCloudflareToken ? data.cloudflare_token : (sys?.cloudflare_token || '');
@@ -793,7 +824,7 @@ async function handleD1UsageAction({ data, sys }) {
   const cloudflareAccountId = hasCloudflareAccountId ? data.cloudflare_account_id : (sys?.cloudflare_account_id || '');
 
   try {
-    const usage = await getD1DailyUsage(String(cloudflareToken || '').trim(), String(cloudflareAccountId || '').trim());
+    const usage = await getD1DailyUsage(String(cloudflareToken || '').trim(), String(cloudflareAccountId || '').trim(), env.DB, sys);
     return createSuccessResponse({
       success: true,
       usage,
@@ -1504,6 +1535,11 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       return simpleAuthResponse();
     }
 
+    if (data.action === 'verify') return Response.json({ success: true, authenticated: true });
+    if (hasAccessSession(request) && (/^(passkey_|api_token_|import|restore|delete_admin|rotate_|change_password)/.test(data.action) ||
+        Object.keys(data.settings || {}).some(k => ['password', 'username', 'jwt_secret'].includes(k))) &&
+        !(await validateCredentials(sys.username || env.API_USER_NAME || 'admin', data.verify_admin_password || '', env, sys)).valid)
+      return Response.json({ success: false, error: 'password_verification_required' }, { status: 403 });
     const authenticatedActionHandler = AUTHENTICATED_ADMIN_ACTION_HANDLERS[data.action];
     if (authenticatedActionHandler) {
       return authenticatedActionHandler({ request, env, sys, data, loadFullSettings, ctx });
@@ -1518,7 +1554,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         }
       }
 
-      try { validateStaticPatch(settings, sys); } catch (e) { return createBadRequestResponse(e.message); }
+
       const currentHost = new URL(request.url).hostname;
       let report;
       try {
@@ -1528,6 +1564,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         return createBadRequestResponse(e.message);
       }
 
+      const conflict = alignRoutingPatch(settings, sys, report, currentHost);
+      if (conflict) return Response.json({ success: false, error: conflict, code: conflict }, { status: 422 });
+      try { validateStaticPatch(settings, sys); } catch (e) { return createBadRequestResponse(e.message); }
       // 游客专用域防自锁死、三域互斥与公开访问前置校验（返回结构化 HTTP 422）
       const effectiveVisitorHostsRaw = settings.visitor_only_hosts !== undefined
         ? settings.visitor_only_hosts
@@ -1545,7 +1584,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       const visitorValidation = validateVisitorHostPolicy({
         visitorHostsRaw: effectiveVisitorHostsRaw,
         currentHost,
-        agentReportHost: effectiveReportHost,
+        agentReportHost: settings.agent_report_hosts ?? sys?.agent_report_hosts ?? effectiveReportHost,
         wafPanelHostsRaw: effectiveWafPanelHosts,
         isPublic: effectiveIsPublic
       });

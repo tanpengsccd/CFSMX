@@ -1,3 +1,4 @@
+import { hasAccessSession } from '../services/cfAccessService.js';
 const ALGORITHM = { name: 'HMAC', hash: 'SHA-256' };
 import { verifyPasswordHash } from '../utils/common.js';
 import { isValidJwtSecret } from '../utils/settings.js';
@@ -140,7 +141,7 @@ export async function getAuthenticatedToken(request, env, sys) {
 }
 
 export async function checkAuth(request, env, sys) {
-  return Boolean(await getAuthenticatedToken(request, env, sys));
+  return hasAccessSession(request) || Boolean(await getAuthenticatedToken(request, env, sys));
 }
 
 export async function checkWebSocketAuth(request, env, sys) {

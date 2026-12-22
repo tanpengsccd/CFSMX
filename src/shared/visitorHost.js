@@ -174,7 +174,7 @@ export function validateVisitorHostPolicy({
     };
   }
 
-  const normalizedReport = normalizeFqdnHost(String(agentReportHost || ''));
+  const normalizedReport = parseHostListLoose(agentReportHost).find(h => hosts.includes(h));
   if (normalizedReport && hosts.includes(normalizedReport)) {
     return {
       ok: false,
@@ -213,7 +213,7 @@ export function validateVisitorHostPolicy({
  */
 export function isVisitorOnlyHost(reqHostname, policy) {
   const host = String(reqHostname || '').trim().toLowerCase().replace(/\.$/, '');
-  if (!host) return false;
+  if (!host || policy?.visitor_host_mode === 'follow_admin') return false;
   const list = Array.isArray(policy)
     ? policy
     : parseVisitorOnlyHosts(policy?.visitor_only_hosts ?? policy);

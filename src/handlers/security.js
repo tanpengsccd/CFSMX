@@ -1,13 +1,28 @@
+import { accessAction, hasAccessSession } from '../services/cfAccessService.js';
 import { staticActions, staticAction } from '../services/staticActions.js';
 import { loadSiteSettings, saveSiteOptions } from '../utils/settings.js';
 import { shieldAction } from '../services/surgeShield.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
 import { recordAuditLog } from '../services/harnessStorage.js';
-import { runEdgeAction } from '../services/cfEdgeProtection.js';
+import { runEdgeAction, bindWorkerDomains } from '../services/cfEdgeProtection.js';
 import { checkCloudflareToken, resolveEffectiveCheckToken } from '../services/cfTokenCheck.js';
 import { computeSecretFingerprint, isSecretMaskSentinel, maskSecretPreview } from '../shared/secretMask.js';
 
+export const securityPaths = Object.freeze({
+  '/cloudflare/worker-domains': 'cf_worker_domain_bind',
+  '/cloudflare/access/status': 'cf_access_status',
+  '/cloudflare/access/sync': 'cf_access_sync',
+  '/cloudflare/access/remove': 'cf_access_remove',
+  '/cloudflare/waf/preview': 'cf_waf_preview',
+  '/cloudflare/waf/apply': 'cf_waf_apply',
+  '/cloudflare/waf/remove': 'cf_waf_remove',
+  '/cloudflare/waf/backups': 'cf_waf_backup_list',
+  '/cloudflare/waf/backups/download': 'cf_waf_backup_download',
+  '/cloudflare/waf/restore': 'cf_waf_restore'
+});
+export const securityRead = action => ['cf_access_status','cf_waf_backup_list'].includes(action);
 export const SECURITY_ACTIONS = new Set([
+  ...Object.values(securityPaths),
   'surge_shield_status',
   'surge_shield_override',
   'cf_waf_preview',
@@ -22,12 +37,17 @@ export const SECURITY_ACTIONS = new Set([
 
 const hasOwn = (obj, key) => Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
 
-export async function handleSecurityAction(request, env, sys, data, ctx) {
-  const principal = await authenticateHarnessRequest(request, env, sys, ctx);
+export async function handleSecurityAction(request, env, sys, data, ctx, authenticated) {
+  const principal = authenticated || (hasAccessSession(request)
+    ? { authenticated: true, canMutate: true, kind: 'access', id: 'admin', name: 'Access' }
+    : await authenticateHarnessRequest(request, env, sys, ctx));
   if (!principal.authenticated || !principal.canMutate) {
     return Response.json({ error: 'full_scope_required' }, { status: principal.authenticated ? 403 : 401 });
   }
-  if (staticActions.includes(data.action)) return Response.json(await staticAction(env, principal, data.action, data, new URL(request.url).hostname));
+  if (staticActions.includes(data.action)) {
+    const result = await staticAction(env, principal, data.action, data, new URL(request.url).hostname);
+    return Response.json(result, { status: result.error === 'dedicated_visitor_required' ? 422 : 200 });
+  }
   if (data.action === 'cf_token_check') {
     let saved = sys || {};
     if (env?.DB) {
@@ -87,10 +107,15 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
       discoveredAccounts: result.discoveredAccounts || [],
       zones: (result.zones || []).slice(0, 50),
       capabilities: result.capabilities,
+      discoveredWorkerService: result.discoveredWorkerService,
+      attachedWorkerDomains: result.attachedWorkerDomains,
+      zeroTrustActivated: result.zeroTrustActivated,
+      accessTeamDomain: result.accessTeamDomain,
       staticR2Ready: result.staticR2Ready,
       staticR2MissingKeys: result.staticR2MissingKeys,
       r2NotEnabled: result.r2NotEnabled,
       missingKeys: result.missingKeys || [],
+      allElevenPassed: result.allElevenPassed,
       allPassed: Boolean(result.allPassed)
     };
     updates.cf_token_check_cache = JSON.stringify(cacheObj);
@@ -127,6 +152,12 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
       }
     });
   }
+  const audit = !data.dryRun && ['cf_access_sync','cf_access_remove','cf_worker_domain_bind',
+    'cf_waf_apply','cf_waf_sync','cf_waf_remove','cf_waf_rollback','cf_waf_restore'].includes(data.action);
+  if (audit) {
+    try { await appendSecurityEvent(env.DB, principal, data.action, 'started'); }
+    catch { return Response.json({ success: false, error: 'audit_unavailable' }, { status: 503 }); }
+  }
   let result;
   if (data.action.startsWith('surge_shield_')) {
     result = await shieldAction(env, sys, data);
@@ -135,10 +166,17 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
     // Never make an external write based on a stale settings fallback.
     try {
       const fresh = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
-      result = await runEdgeAction(fresh, new URL(request.url).hostname, data);
+      const panel = new URL(request.url).hostname;
+      if (data.action.startsWith('cf_access_')) result = await accessAction(env.DB, fresh, panel, data);
+      else if (data.action === 'cf_worker_domain_bind') result = await bindWorkerDomains(fresh, data, panel);
+      else result = await runEdgeAction(fresh, panel, data, fetch, env.DB, principal.id || principal.kind);
     } catch {
       result = { success: false, error: 'settings_unavailable', message: '无法确认最新配置，未执行边缘操作' };
     }
+  }
+  if (audit) {
+    try { await appendSecurityEvent(env.DB, principal, data.action, result.success ? 'ok' : result.error || 'failed'); }
+    catch { result.auditWarning = 'audit_incomplete'; }
   }
   if (data.action === 'surge_shield_status') return Response.json(result);
   await recordAuditLog(env.DB, {
@@ -147,5 +185,16 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
     summary: [result.success ? 'ok' : result.error, ...(result.written || []),
       data.action === 'surge_shield_override' && result.success && data.command, result.rateLimitSkipped, result.dns, result.route].filter(Boolean).join(' ')
   });
-  return Response.json(result);
+  return Response.json(result, { status: result.status || 200 });
+}
+
+// 高危动作额外保留不可改写的执行记录，不包含域名、规则、邮箱或凭据。
+async function appendSecurityEvent(db, principal, action, outcome) {
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS cf_security_events (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, outcome TEXT NOT NULL)'),
+    db.prepare("CREATE TRIGGER IF NOT EXISTS cf_security_no_update BEFORE UPDATE ON cf_security_events BEGIN SELECT RAISE(ABORT,'immutable'); END"),
+    db.prepare("CREATE TRIGGER IF NOT EXISTS cf_security_no_delete BEFORE DELETE ON cf_security_events BEGIN SELECT RAISE(ABORT,'immutable'); END"),
+    db.prepare('INSERT INTO cf_security_events(created_at,actor,action,outcome) VALUES(?,?,?,?)')
+      .bind(Date.now(), String(principal.id || principal.kind), action, outcome)
+  ]);
 }
