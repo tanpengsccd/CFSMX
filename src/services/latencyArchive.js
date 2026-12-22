@@ -17,9 +17,9 @@ export async function ensureLatencyArchiveTable(db) {
   ready.add(db);
 }
 
-export async function readState(db, key) {
+export async function readState(db, key, fallback = {}) {
   const row = await db.prepare('SELECT value FROM settings WHERE key=?').bind(key).first();
-  return row ? JSON.parse(row.value) : {};
+  return row ? JSON.parse(row.value) : fallback;
 }
 export function writeState(db, key, value) {
   return db
@@ -133,23 +133,27 @@ export async function pushArchive(db, publisher, rows, now, limit = 20, offset =
   for (let shard = offset; shard < Math.min(shardCount, offset + limit); shard++) {
     const servers = Object.create(null);
     const ids = rows.slice(shard * 10, shard * 10 + 10).map((s) => s.id);
-    for (const id of ids) servers[id] = [];
+    for (const id of ids) servers[id] = '[]';
     try {
       const { results } = await db
         .prepare(
-          `SELECT server_id,day,samples,summary_json FROM latency_daily_rollup
-        WHERE server_id IN (SELECT value FROM json_each(?)) AND day>=? ORDER BY server_id,day`,
+          `SELECT server_id,json_group_array(json_array(day,samples,json(summary_json))) AS entries
+        FROM (SELECT server_id,day,samples,summary_json FROM latency_daily_rollup
+        WHERE server_id IN (SELECT value FROM json_each(?)) AND day>=? ORDER BY server_id,day) GROUP BY server_id`,
         )
         .bind(JSON.stringify(ids), archiveStart(3650, now))
         .all();
       for (const row of results)
-        servers[row.server_id].push([row.day, row.samples, JSON.parse(row.summary_json)]);
+        servers[row.server_id] = row.entries;
     } catch (e) {
       if (!/no such table: latency_daily_rollup/.test(e.message)) throw e;
     }
+    // 每台一行，直接拼接 SQLite 生成的 JSON，避免逐日解析后再序列化。
+    const header = JSON.stringify({ shard, shardCount, shardSize: 10, generatedAt: new Date(now).toISOString() });
+    const body = ids.map((id) => JSON.stringify(id) + ':' + servers[id]).join(',');
     await publisher.putObject(
       'snapshot/archive/s' + shard + '.json',
-      JSON.stringify({ shard, shardCount, shardSize: 10, generatedAt: new Date(now).toISOString(), servers }),
+      header.slice(0, -1) + ',"servers":{' + body + '}}',
     );
   }
 }
@@ -196,7 +200,7 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
       .all();
     const due = state.lastArchivedDay < yesterday;
     let days = [];
-    if (!state.backfilled && tables.length) {
+    if ((!state.backfilled || state.lastArchivedDay < utcDay(now - 2 * dayMs)) && tables.length) {
       const start = Date.parse(today) - 14 * dayMs;
       const sql = tables
         .map(
@@ -212,7 +216,8 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
       await rollupLatencyDay(db, day, servers, tables);
       state.lastArchivedDay = day;
     }
-    state.backfilled = days.length <= 7;
+    // 满七天时留到下一整点归档今天，之后才允许轮换和发布。
+    state.backfilled = days.length < 7;
     if (state.backfilled) state.lastArchivedDay = yesterday;
     if (days.length < 7) await rollupLatencyDay(db, today, servers, tables);
     if (

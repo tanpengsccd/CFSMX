@@ -247,7 +247,9 @@ export async function syncStaticVisitorAssets(
     limit < 1
   )
     fail('invalid_cursor');
-  const batch = diff.slice(offset, offset + Math.min(limit, 20));
+  // 末批还要写入口、清单、配置和首页，整次请求最多 20 次 PUT。
+  const maxAssets = diff.length - offset <= 20 ? 16 : 20;
+  const batch = diff.slice(offset, offset + Math.min(limit, maxAssets));
   for (const f of batch) {
     const bytes = await (await asset(env, f.path)).arrayBuffer();
     if ((await hash(bytes)) !== f.sha256) fail('asset_hash_mismatch');

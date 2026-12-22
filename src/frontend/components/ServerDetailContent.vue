@@ -443,14 +443,14 @@ const handleCopyIp = async (ip) => {
     <!-- Shared History Range Selector (single /api/history/all request feeds ALL charts below) -->
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-xs font-semibold text-muted-foreground">{{ t('historyRange') }}</span>
-      <div class="flex min-w-0 max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border/70 bg-muted/40 p-0.5">
+      <div class="grid w-full min-w-0 max-w-full grid-cols-4 gap-0.5 sm:flex sm:w-auto sm:flex-wrap rounded-lg border border-border/70 bg-muted/40 p-0.5">
         <button
           v-for="item in historyRanges"
           :key="item.hours" :data-first="item.hours === 720 || undefined"
           type="button"
           :title="item.hours > 24 && item.hours < 720 && !isLoggedIn ? t('guestLongHistoryTip') : undefined"
           :aria-label="item.hours > 24 && item.hours < 720 && !isLoggedIn ? `${item.label} - ${t('guestLongHistoryTip')}` : item.label"
-          class="min-w-11 shrink-0 data-first:ml-1 data-first:border-l data-first:border-border cursor-pointer rounded-md px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2"
+          class="min-w-11 shrink-0 sm:data-first:ml-1 sm:data-first:border-l data-first:border-border cursor-pointer rounded-md px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2"
           :class="selectedHours === item.hours
             ? 'bg-emerald-500 text-white shadow-xs'
             : item.hours > 24 && item.hours < 720 && !isLoggedIn

@@ -1,9 +1,10 @@
 <script setup>
+import { shields } from '../utils/shieldMonitor.js'
 import { staticMode } from '../utils/staticMode.js'
 import { computed } from 'vue'
 import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
 import { t } from '../utils/i18n.js'
-import { computeCarrierWindowSummary, getLatencyBarClass, lossLabel, pingLabel } from '../utils/latencyTriState.js'
+import { carrierBarCount, computeCarrierWindowSummary, getLatencyBarClass, lossLabel, pingLabel } from '../utils/latencyTriState.js'
 
 const { perf } = usePerformanceSettings()
 const props = defineProps({
@@ -17,7 +18,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['open-ping'])
 const summary = computed(() =>
-  computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick, staticMode ? 20 : undefined))
+  computeCarrierWindowSummary(props.server, props.carrierKey, props.latencyWindow, props.nowTick,
+    carrierBarCount(staticMode, shields.get(props.server.apiIndex)?.reason)))
 const livePing = computed(() => pingLabel(summary.value.livePing, t('timeout')))
 const liveLoss = computed(() => lossLabel(summary.value.liveLoss))
 const tablePing = computed(() => pingLabel(summary.value.livePing.state === 'timeout'

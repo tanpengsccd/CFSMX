@@ -1106,7 +1106,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 |---|---|---|
 |static_visitor_status|GET status|返回 enabled、mode、bucket、hosts（逗号分隔）、buildHash、fileCount、status、monthlyWrites（实际公开节点）、baseline50Writes（50 台），两项估算均含 serverCount、shardCount、intervalMin、serversWrites、historyWrites、total、pct。按 30 天连续运行估算服务器和历史写入，不计手动同步与配置变更|
 |static_visitor_provision|POST provision|可选 dryRun、bucket、hosts（数组或逗号串）、edgeTtlSec。先传 dryRun=true，仅预检并返回 hosts、bucket、createBucket、zones、changes。确认后传 false 创建或复用桶、迁移访客路由并保存模式|
-|static_visitor_sync_assets|POST sync-assets|offset 从 0 开始，limit 默认 16 上限 20。返回 done、nextOffset、total、uploaded、buildHash。下批传回 buildHash 和 nextOffset，整个过程保持相同 force，true 跳过远端比对|
+|static_visitor_sync_assets|POST sync-assets|offset 从 0 开始，limit 默认 16 上限 20，剩余不超过 20 个文件时每批最多 16 个，给末批入口、清单、配置和首页预留 4 次 PUT。返回 done、nextOffset、total、uploaded、buildHash。下批传回 buildHash 和 nextOffset，整个过程保持相同 force，true 跳过远端比对|
 |static_visitor_push_now|POST push|includeHistory 和 includeArchive 默认 true。每批至多 9 组分片，加首页和配置共至多 20 写。传 offset 续推至 nextOffset 为空。关闭历史时不推分片|
 |static_visitor_rollback|POST rollback|restoreWorkerMode 默认 false。解绑自定义域，清除静态规则并保存 worker、false。传 true 重建代理 AAAA、路由和游客 WAF。返回域名和 Zone 摘要|
 

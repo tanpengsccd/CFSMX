@@ -153,7 +153,12 @@ test('computeCarrierWindowSummary filters 30m / 1h / 2h sub-windows client-side 
   assert.equal(cmLiveOnly.bars.length, 0)
 })
 
-test('静态站三网保留末尾 20 点，动态站维持 14 点', () => {
+test('静态站和常驻保护显示 20 点，普通动态站维持 14 点', async () => {
+  const { carrierBarCount } = await import('../src/frontend/utils/latencyTriState.js')
+  assert.equal(carrierBarCount(true), 20)
+  assert.equal(carrierBarCount(false, 'always_static'), 20)
+  assert.equal(carrierBarCount(false, 'surge'), 14)
+  assert.equal(carrierBarCount(false), 14)
   const now = Date.now()
   const ping = Array.from({ length: 21 }, (_, i) => ({ ts: now - i * 10000, ct: 10, cu: 20, cm: 30 }))
   for (const key of ['ct', 'cu', 'cm']) {

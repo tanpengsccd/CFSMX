@@ -161,6 +161,18 @@ test('公开快照合并 DO，保留窗口，轮转历史，增量同步与状�
   assert.doesNotMatch(writes.get('index.html'), /apiBase|admin-entry|panel.example/);
   for (const file of ['asset-manifest', 'config', 'servers'])
     assert.ok(writes.has('snapshot/' + file + '.json'));
+  manifest.files = Array.from({ length: 20 }, (_, i) => ({
+    ...manifest.files[0], path: 'static/' + i + '.js',
+  }));
+  writes.clear();
+  const capped = await syncStaticVisitorAssets(env, sys, { publisher, limit: 20, force: true });
+  assert.equal(capped.nextOffset, 16);
+  assert.equal(capped.done, false);
+  assert.equal(writes.size, 16);
+  writes.clear();
+  const last = await syncStaticVisitorAssets(env, sys, { publisher, limit: 20, offset: 4, force: true });
+  assert.equal(last.done, true);
+  assert.equal(writes.size, 20);
 });
 
 function mockCloud({ dns = false, route = false, disabled = false, bound = false, restore = false } = {}) {

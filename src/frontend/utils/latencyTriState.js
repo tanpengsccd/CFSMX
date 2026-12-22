@@ -12,6 +12,8 @@ export const PROBE_DEFS = Object.freeze([
   { key: 'node_4', pingField: 'ping_node_4', lossField: 'loss_node_4', configNameKey: 'node_4_name', fallback: 'Node 4', color: '#f97316' }
 ])
 
+export const carrierBarCount = (isStatic, reason) => isStatic || reason === 'always_static' ? 20 : 14
+
 export const THREE_NET_KEYS = Object.freeze(['ct', 'cu', 'cm', 'bd'])
 
 const empty = () => ({ state: 'disabled', value: null })

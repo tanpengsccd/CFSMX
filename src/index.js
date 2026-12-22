@@ -603,7 +603,7 @@ export default {
         if (!previous.lastRunAt || utcDay(previous.lastRunAt) !== utcDay(now))
           await checkAndNotifyD1Storage(env, sys, now);
       } catch { console.error('[Cron] 延迟归档或容量检查失败'); }
-      if (day === 0 && archived && (hour === 0 || !(await readState(env.DB, 'history_rotation:' + utcDay(now))))) {
+      if (day === 0 && archived && (hour === 0 || !(await readState(env.DB, 'history_rotation:' + utcDay(now), null)))) {
         debug('[Cron] 开始执行每周数据清理任务（表轮换）');
         await runHistoryRotation(env.DB, now);
       }

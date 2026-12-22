@@ -44,6 +44,7 @@ const pingOption = computed(() => ({
   animation: perf.enableChartAnimation,
   tooltip: {
     trigger: 'axis',
+    confine: true,
     backgroundColor: themeColors.value.tooltipBg,
     borderColor: themeColors.value.split,
     textStyle: { color: themeColors.value.text, fontSize: 11 },
@@ -103,6 +104,7 @@ const lossOption = computed(() => ({
   animation: perf.enableChartAnimation,
   tooltip: {
     trigger: 'axis',
+    confine: true,
     backgroundColor: themeColors.value.tooltipBg,
     borderColor: themeColors.value.split,
     textStyle: { color: themeColors.value.text, fontSize: 11 },
@@ -184,7 +186,11 @@ const lossOption = computed(() => ({
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
       <div class="emerald-surface rounded-xl border border-border/70 p-3">
         <div class="mb-2 text-xs font-semibold text-foreground">{{ t('chartPing') }}</div>
-        <div class="h-56 w-full">
+        <div class="relative h-56 w-full">
+          <span v-if="probeSeries.every(s => s.timeoutCount && s.avgPing == null)"
+            class="pointer-events-none absolute inset-0 z-10 grid place-items-center text-sm font-semibold text-rose-700 dark:text-rose-300">
+            {{ t('timeout') }}
+          </span>
           <VChart :option="pingOption" autoresize class="h-full w-full" />
         </div>
       </div>

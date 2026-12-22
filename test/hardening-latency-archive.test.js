@@ -6,7 +6,7 @@ import worker from '../src/index.js';
 import { initDatabase, clearHistory, saveMetricsHistory, weeklyCleanup } from '../src/database/schema.js';
 import { saveSiteOptions } from '../src/utils/settings.js';
 import { aggregateArchive, utcDay, dayMs } from '../src/shared/latencyArchiveRollup.js';
-import { queryArchive, runDailyLatencyArchive, pruneArchive } from '../src/services/latencyArchive.js';
+import { queryArchive, runDailyLatencyArchive, pruneArchive, pushArchive, readState, writeState } from '../src/services/latencyArchive.js';
 import { checkAndNotifyD1Storage, inspectD1Storage } from '../src/services/d1StorageGuard.js';
 
 test('ISO 周、半月、月及峰值', () => {
@@ -74,8 +74,20 @@ test('Miniflare 回填、跨表聚合、游客域、轮换及裁剪', async (t) 
     .run();
   await saveMetricsHistory(db, 'demo', 1, { ping_ct: 30, loss_ct: 2 }, '', now - 7 * dayMs + 60000);
   assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).backfilled, false);
+  assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).backfilled, false);
+  assert.equal((await inspectD1Storage(db)).archiveRows, 14);
+  assert.equal(await readState(db, 'history_rotation:' + utcDay(now), null), null);
   assert.equal((await runDailyLatencyArchive(env, sys, new Date(now))).backfilled, true);
+  await writeState(db, 'latency_archive_state', { backfilled: true, lastArchivedDay: utcDay(now - 4 * dayMs) });
+  await db.prepare('DELETE FROM latency_daily_rollup WHERE day=?').bind(utcDay(now - 2 * dayMs)).run();
   await runDailyLatencyArchive(env, sys, new Date(now));
+  await pushArchive(db, { putObject(key, body) {
+    const { servers } = JSON.parse(body);
+    assert.equal(servers.demo.length, 15);
+    assert.equal(servers.demo[0][0], utcDay(now - 14 * dayMs));
+    assert.deepEqual(servers.demo[7][2].ct, [25, 30, 10]);
+    assert.deepEqual(servers['empty"'], []);
+  } }, [{ id: 'demo' }, { id: 'empty"' }], now);
   const data = await queryArchive(db, 'demo', 30, now);
   assert.equal(data.totalDays, 15);
   const p = data.points[7];
@@ -155,6 +167,10 @@ test('整点先归档，详情分档与少点显点', () => {
   assert.ok(cron.indexOf('await runDailyLatencyArchive') < cron.indexOf('await runHistoryRotation'));
   const detail = source('frontend/components/ServerDetailContent.vue');
   assert.match(detail, /\[1, 6, 12, 24\]/);
+  assert.match(detail, /grid-cols-4 gap-0.5 sm:flex sm:w-auto sm:flex-wrap/);
+  const ping = source('frontend/components/PingLossChart.vue');
+  assert.match(ping, /s.timeoutCount && s.avgPing == null/);
+  assert.equal(ping.match(/confine: true/g).length, 2);
   assert.match(detail, /staticMode \? 6/);
   for (const label of ['30d', '1y', '3y', '10y']) assert.ok(detail.includes(label));
   for (const chart of ['PingLossChart', 'LoadCharts'])
@@ -162,4 +178,24 @@ test('整点先归档，详情分档与少点显点', () => {
       source('frontend/components/' + chart + '.vue'),
       /showSymbol: .*length <= 3,\s*symbolSize: 5/,
     );
+});
+
+test('容量回退与归档独立阈值', async () => {
+  let archiveRows = 299999, archiveBytes = 80 * 1048576 - 1;
+  const db = {
+    prepare(sql) {
+      if (sql.includes('pragma')) throw new Error('unsupported');
+      return {
+        all: async () => ({ meta: { size_after: 1048576 } }),
+        first: async () => ({ archiveRows, archiveBytes }),
+      };
+    },
+  };
+  assert.equal((await inspectD1Storage(db)).dbBytes, 1048576);
+  assert.equal((await inspectD1Storage(db)).level, 'normal');
+  archiveRows++;
+  assert.equal((await inspectD1Storage(db)).warningReason, 'archive_rows');
+  archiveRows--;
+  archiveBytes++;
+  assert.equal((await inspectD1Storage(db)).warningReason, 'archive_bytes');
 });
