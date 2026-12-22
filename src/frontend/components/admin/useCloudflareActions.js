@@ -51,7 +51,7 @@ export function useCloudflareActions({ form, baseline, apiIndex, saving, locked,
       needsPermission.value = false
       const res = await adminPost({
         action: 'turnstile_auto_setup', mode: 'managed', persist: true, scope: next,
-        includeVisitorHosts: visitorHosts.value.length > 0 && includeVisitorHosts.value
+        includeVisitorHosts: baseline.value?.static_visitor_mode !== 'static' && visitorHosts.value.length > 0 && includeVisitorHosts.value
       }, apiIndex, { timeoutMs: 60000 })
       if (disposed) return
       const data = res.data

@@ -1,4 +1,5 @@
 <script setup>
+import { staticMode } from './utils/staticMode.js'
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -52,7 +53,7 @@ const configLoaded = ref(false)
 const configError = ref('')
 const isPublicSite = ref(true)
 const siteConfigs = ref([])
-const visitorOnly = computed(() => siteConfigs.value.some(site => site.data?.visitor_only === true))
+const visitorOnly = computed(() => staticMode || siteConfigs.value.some(site => site.data?.visitor_only === true))
 const loginConfig = computed(() => siteConfigs.value[selectedApiIndex.value]?.data)
 const turnstileSiteKey = computed(() => String(loginConfig.value?.turnstile_site_key || '').trim())
 const turnstileLoginEnabled = computed(() =>
@@ -160,6 +161,7 @@ const applyConfigResults = (configs) => {
 // A detail route consumes just one API. The merged dashboard can require
 // several independent challenges, each with its own site key and token.
 const challengeSite = computed(() => {
+  if (staticMode) return null
   const sites = siteConfigs.value
   const required = site => shouldRequireVisitorTurnstile({
     configLoaded: configLoaded.value,
@@ -196,6 +198,7 @@ const retryConfig = () => {
 }
 
 const onAdminLoggedIn = async () => {
+  if (staticMode) return
   resetConfigCache()
   visitorPreviewMode.value = false
   if (!route.query.tab) navigateAdmin('servers')
@@ -205,6 +208,7 @@ const onAdminLoggedIn = async () => {
 }
 
 const onAdminLogout = async () => {
+  if (staticMode) return
   try {
     const { adminLogout } = await import('./utils/adminApi.js')
     await adminLogout(selectedApiIndex.value || 0)

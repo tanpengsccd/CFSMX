@@ -1,4 +1,5 @@
 <script setup>
+import { staticMode, refreshMs, refreshSnapshot } from '../utils/staticMode.js'
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,7 +10,7 @@ import ServerDetailContent from '../components/ServerDetailContent.vue'
 import { useAdminSession } from '../composables/useAdminSession.js'
 import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
 import { useVisibilityLifecycle } from '../composables/useVisibilityLifecycle.js'
-import { createLiveSocket, fetchServerDetail, isServerOnline } from '../utils/api.js'
+import { getCachedSiteConfigs, createLiveSocket, fetchServerDetail, isServerOnline } from '../utils/api.js'
 import { buildAdminEntryUrl } from '../utils/config.js'
 import { TIME } from '../utils/constants.js'
 import { currentLang, t } from '../utils/i18n.js'
@@ -55,7 +56,7 @@ const copyCmdServer = ref(null)
 const deleteServerTarget = ref(null)
 
 const embedMode = computed(() => Boolean(appState?.embedMode?.value))
-const adminMode = computed(() => Boolean(appState.isLoggedIn.value && !visitorPreviewMode.value && !embedMode.value))
+const adminMode = computed(() => !staticMode && Boolean(appState.isLoggedIn.value && !visitorPreviewMode.value && !embedMode.value))
 
 let socket = null
 let pendingSample = null
@@ -310,6 +311,7 @@ const flushSample = () => {
 }
 
 const connectDetailSocket = () => {
+  if (staticMode) return
   closeSocket()
   if (destroyed || userDeclinedTimeout.value || !serverId.value) return
 
@@ -360,9 +362,15 @@ const connectDetailSocket = () => {
   })
 }
 
+let snapshotTimer
 let loadRequest = 0
 const loadServer = async ({ initial = false } = {}) => {
   if (!serverId.value || document.hidden) return
+  if (staticMode) {
+    clearTimeout(snapshotTimer)
+    refreshSnapshot.value = () => loadServer()
+    snapshotTimer = setTimeout(() => loadServer(), refreshMs(getCachedSiteConfigs()?.[0]?.data))
+  }
   const request = ++loadRequest
   if (initial) loading.value = true
   errorMsg.value = ''
@@ -416,6 +424,7 @@ const handleTimeoutClose = () => {
 // Page visibility stop-loss for standalone detail route
 useVisibilityLifecycle({
   onHide: () => {
+    clearTimeout(snapshotTimer)
     loadRequest++
     closeSocket()
     appState.setWsStatus('paused')
@@ -470,6 +479,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   destroyed = true
+  clearTimeout(snapshotTimer)
+  if (staticMode) refreshSnapshot.value = null
   setDetailBreadcrumbName('')
   closeSocket()
 })

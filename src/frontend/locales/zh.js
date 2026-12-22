@@ -1,4 +1,10 @@
 export default {
+  snapshotLabel: "静态快照",
+  snapshotRefresh: "刷新静态快照",
+  snapshotUpdated: "更新于",
+  snapshotPending: "该节点 24 小时历史正在后台轮转同步，约 1–8 分钟后自动展示。",
+  snapshotDisabled: "当前静态站点已关闭 24h 历史曲线推流，仅展示实时指标与首页三网趋势。",
+
   theme: '主题',
   navAccount: "账号与安全",
   confirmWord: '输入 {word} 确认该操作',

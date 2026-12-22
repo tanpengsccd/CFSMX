@@ -1,4 +1,5 @@
 <script setup>
+import { staticMode, snapshotTime, refreshSnapshot } from '../utils/staticMode.js'
 import { Icon } from '@iconify/vue'
 import ControlIcon from './ui/ControlIcon.vue'
 import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -131,7 +132,11 @@ const handleOpenAdmin = () => {
             <span class="truncate text-base font-bold tracking-tight text-foreground">{{ siteTitle }}</span>
           </button>
 
-          <FleetConnection v-if="showWsBadge && sources.length" />
+          <button v-if="staticMode" type="button" class="shrink-0 text-xs text-muted-foreground hover:text-foreground"
+            :aria-label="t('snapshotRefresh')" @click="refreshSnapshot?.()">
+            {{ t('snapshotLabel') }} <span class="hidden sm:inline">· {{ t('snapshotUpdated') }}</span> {{ snapshotTime }} ↻
+          </button>
+          <FleetConnection v-else-if="showWsBadge && sources.length" />
           <span
             v-else-if="showWsBadge"
             class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:px-2"

@@ -1,4 +1,5 @@
 <script setup>
+import { staticMode, snapshotRevision } from '../utils/staticMode.js'
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
 import { showAdminToast } from '../composables/useAdminSession.js'
@@ -52,7 +53,9 @@ const RANGE_OPTIONS = [
 ]
 
 const { visitorOnly } = inject('appState')
-const historyRanges = computed(() => visitorOnly.value ? RANGE_OPTIONS.filter(item => item.hours <= 24) : RANGE_OPTIONS)
+const staticRanges = [1 / 6, 0.5, 1, 6, 12, 24].map(hours => ({ hours, label: hours < 1 ? hours * 60 + 'm' : hours + 'h' }))
+const historyNotice = ref('')
+const historyRanges = computed(() => staticMode ? staticRanges : visitorOnly.value ? RANGE_OPTIONS.filter(item => item.hours <= 24) : RANGE_OPTIONS)
 const selectedHours = ref(DEFAULT_HISTORY_HOURS)
 const historyRows = ref([])
 const historyDeferred = ref(false)
@@ -73,8 +76,9 @@ const loadHistory = async (hours = selectedHours.value) => {
   historyLoading.value = true
   historyError.value = ''
   try {
-    const { rows, degraded } = await fetchHistoryAll(props.server.id, hours, props.server.apiIndex || 0)
+    const { rows, degraded, staticHistoryPending, staticHistoryDisabled } = await fetchHistoryAll(props.server.id, hours, props.server.apiIndex || 0)
     if (seq !== requestSeq) return
+    historyNotice.value = staticHistoryPending ? 'snapshotPending' : staticHistoryDisabled ? 'snapshotDisabled' : ''
     historyDeferred.value = degraded
     historyRows.value = rows
   } catch (err) {
@@ -90,6 +94,9 @@ const loadHistory = async (hours = selectedHours.value) => {
   }
 }
 
+watch(snapshotRevision, () => {
+  if (staticMode && !document.hidden && !historyLoading.value) loadHistory()
+})
 const selectRange = (hours) => {
   if (hours > 24 && !props.isLoggedIn) {
     if (visitorOnly.value) return
@@ -480,7 +487,8 @@ const handleCopyIp = async (ip) => {
       <button type="button" class="underline" @click="loadHistory(selectedHours)">{{ t('retry') }}</button>
     </div>
 
-    <div v-else-if="historyDeferred" role="status" class="flex items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/30 bg-emerald-500/5 px-4 py-8 text-xs leading-5 text-emerald-800 dark:text-emerald-200">
+    <p v-else-if="historyNotice" role="status" class="rounded-xl bg-muted p-4 text-xs leading-5 text-muted-foreground">{{ t(historyNotice) }}</p>
+    <div v-else-if="historyDeferred"  role="status" class="flex items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/30 bg-emerald-500/5 px-4 py-8 text-xs leading-5 text-emerald-800 dark:text-emerald-200">
       <Icon icon="tabler:shield-pause" width="18" class="shrink-0" />
       {{ t(visitorOnly ? 'visitorShieldHistory' : 'shieldHistory') }}
     </div>

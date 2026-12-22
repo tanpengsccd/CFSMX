@@ -1,4 +1,7 @@
 <script setup>
+import StaticVisitorPanel from './StaticVisitorPanel.vue'
+import { activationLink, visitorSettings, staticError } from './staticVisitor.js'
+import { optionalFeatures, consoleGroups } from './cloudflare.js'
 import { applyServerThemeOptions, normalizeThemeOptions } from '../../composables/useThemeOptions.js'
 import { applyServerClientDefaults } from '../../composables/useClientPreferences.js'
 import { applyServerPerfDefaults } from '../../composables/usePerformanceSettings.js'
@@ -52,6 +55,14 @@ const emit = defineEmits(['go-servers', 'settings-loaded'])
 const { activeAdminTab, activeSettingsSection, adminGlobalDdnsEnabled, highlightedSettingId } = useAdminSession()
 
 const baseline = shallowRef(null)
+const publication = reactive(visitorSettings({}))
+const showStatic = ref(false)
+function applyPublicationMode(enabled) {
+  const patch = { static_visitor_mode: enabled ? 'static' : 'worker', static_visitor_enabled: String(enabled) }
+  Object.assign(publication, patch)
+  baseline.value = { ...baseline.value, ...patch }
+  showStatic.value = enabled
+}
 const security = reactive(securityForm({}))
 const panel = new URL(getApiBaseByIndex(props.apiIndex) || (typeof window !== 'undefined' ? window.location.origin : 'https://localhost')).hostname
 let disposed = false
@@ -152,7 +163,7 @@ const channelGate = computed(() => {
 })
 
 const expireReminderEnabled = computed(() => Number(form.expire_reminder) > 0)
-const { savedToken, report, checking, failure, wizard, openWizard, checkToken, matrix, gate, hydrate,
+const { savedToken, report, checking, failure, wizard, openWizard, openStaticWizard, checkToken, matrix, gate, hydrate,
   locked, reason, accounts, selection, manual, manualId, focusCredential } =
   useCloudflarePermissions(form, security, props.apiIndex)
 const { setDns, visitorHosts, includeVisitorHosts, scope, turnstileOn, setupError,
@@ -288,6 +299,8 @@ const loadSettings = async () => {
       return
     }
     const s = res.data.settings
+    Object.assign(publication, visitorSettings(s))
+    if (!baseline.value || publication.static_visitor_mode === 'static') showStatic.value = publication.static_visitor_mode === 'static'
     Object.assign(security, securityForm(s))
     form.site_title = s.site_title || ''
     form.preferred_theme = s.preferred_theme || 'auto'
@@ -408,6 +421,7 @@ const serializeSettings = () => {
   )
   const settingsPayload = {
     ...normalizedSecurity,
+    ...publication,
     site_title: form.site_title,
     preferred_theme: form.preferred_theme,
     default_language: form.default_language,
@@ -530,6 +544,11 @@ const saveAllSettings = async () => {
   saving.value = true
   try {
     const settings = changedSettings(baseline.value, serializeSettings(), panel)
+    if (settings.static_visitor_put_base_url !== undefined && baseline.value.static_visitor_put_token &&
+        settings.static_visitor_put_token === undefined) {
+      jumpToSetting('visitor_only_hosts', 'security')
+      return showAdminToast(t('svURLHint'), 'error')
+    }
     const invalid = settings.notification_channels?.find(ch => ch.enabled && !checkChannelDraft(ch).valid)
     if (invalid) {
       jumpToSetting('notif_channels', 'notifications')
@@ -582,7 +601,11 @@ const saveAllSettings = async () => {
     const res = await saveChangedSettings(settings, props.apiIndex)
     if (disposed) return
     if (res.error || !res.data || res.data.success === false || res.data.error) {
-      const code = res.code || res.data?.code
+      const code = res.data?.code || res.data?.error || (typeof res.code === 'string' ? res.code : res.error)
+      if (staticError(code) && !code.startsWith('visitor_host_')) {
+        jumpToSetting('visitor_only_hosts', 'security')
+        return showAdminToast(t(staticError(code)) + ' · ' + code, 'error')
+      }
       if (['invalid_visitor_only_host', 'visitor_host_self_lockout', 'visitor_host_conflict', 'visitor_host_requires_public'].includes(code)) {
         visitorServerError.value = code
         jumpToSetting('visitor_only_hosts', 'security')
@@ -928,7 +951,7 @@ onMounted(() => {
             <fieldset :disabled="checking" class="min-w-0 space-y-3">
               <label for="cf-token" class="block">Cloudflare API Token</label>
               <div class="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <SecretField id="cf-token" data-setting-id="cloudflare_token" v-model="form.cloudflare_token"
+                <SecretField write-only id="cf-token" data-setting-id="cloudflare_token" v-model="form.cloudflare_token"
                   :saved="savedToken" :maxlength="256" :placeholder="t('cfPasteToken')" />
                 <button data-setting-id="cf_token_check" type="button" class="min-h-9 rounded-lg px-4 font-semibold"
                   :class="dirty ? 'action' : 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950'"
@@ -964,7 +987,14 @@ onMounted(() => {
             <div class="space-y-2" aria-live="polite">
               <p v-if="checkedTime" class="hint tabular-nums">{{ t('lastChecked') }} {{ checkedTime }}</p>
               <DependencyChips class="!grid sm:grid-cols-2 md:grid-cols-3" :items="matrix.matrix" />
-              <p v-if="report?.capabilities?.dns?.ok" class="hint">{{ t('dnsRead') }}</p>
+              <div class="space-y-1 border-t border-border pt-3 text-xs">
+                <strong>{{ t('svOptional') }}</strong>
+                <p v-for="key in optionalFeatures" :key="key" class="hint">{{ consoleGroups[key][1] }} ·
+                  {{ t(report?.capabilities?.[key]?.status === 'ok' ? 'svOK' : report?.capabilities?.[key]?.status === 'not_enabled' ? 'svInactive' : report?.capabilities?.[key]?.status === 'missing' ? 'svMissing' : 'status_unchecked') }}
+                </p>
+                <a v-if="report?.r2NotEnabled" class="underline" :href="activationLink(form.cloudflare_account_id)" target="_blank" rel="noopener noreferrer">{{ t('svOpen') }} ↗</a>
+              </div>
+              <p v-if="report?.capabilities?.dns?.ok"  class="hint">{{ t('dnsRead') }}</p>
               <div v-if="report?.missingKeys?.length" class="notice flex flex-wrap items-center justify-between gap-2">
                 <span>{{ t('missingKeys', { n: report.missingKeys.length }) }}</span>
                 <button type="button" class="action text-foreground" @click="openWizard()">{{ t('fullToken') }} ↗</button>
@@ -1048,7 +1078,7 @@ onMounted(() => {
                       :options="[{ value: 'login', label: t('cfTurnstileScopeLogin') }, { value: 'global', label: t('cfTurnstileScopeGlobal') }]"
                       @update:model-value="changeScope" />
                   </div>
-                  <template v-if="visitorHosts.length">
+                  <template v-if="visitorHosts.length && baseline?.static_visitor_mode !== 'static'">
                     <label v-if="!turnstileOn" class="flex items-center gap-2">
                       <input v-model="includeVisitorHosts" type="checkbox">{{ t('includeVisitors') }}
                     </label>
@@ -1067,7 +1097,7 @@ onMounted(() => {
                   </p>
                   <a class="action" :href="cfTurnstileDashboardUrl" target="_blank" rel="noopener noreferrer">{{ t('cfTurnstileConsoleBtn') }} ↗</a>
                 </IntegrationSwitch>
-                <EdgeProtection ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
+                <EdgeProtection :static-mode="baseline?.static_visitor_mode === 'static'" ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
                   :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="locked" :legacy="legacy"
                   :waf="report?.capabilities?.waf" :visitors="visitorHosts" v-model:draft="hostDraft" />
               </div>
@@ -1086,10 +1116,13 @@ onMounted(() => {
               <p>{{ t(visitorError) }}</p>
               <button v-if="visitorError === 'visitor_host_requires_public'" type="button" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">{{ t('enablePublic') }} ↗</button>
             </div>
-            <div v-else-if="!locked && visitorHosts.length && baseline.visitor_only_hosts === form.visitor_only_hosts" class="flex flex-wrap gap-2">
+            <div v-else-if="!showStatic && !locked && visitorHosts.length && baseline.visitor_only_hosts === form.visitor_only_hosts" class="flex flex-wrap gap-2">
               <button type="button" class="action" @click="jumpToSetting('cf_visitor_route', 'cloudflare')">{{ t('visitorRoute') }} ↗</button>
               <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
             </div>
+            <StaticVisitorPanel v-if="baseline" v-model:open="showStatic" :config="publication" :form="form" :baseline="baseline"
+              :report="report" :dirty="dirty" :locked="locked" :api-index="apiIndex" :checking="checking" :failure="failure"
+              @wizard="openStaticWizard" @check="verify()" @mode="applyPublicationMode" />
           </CollapsibleSection>
           <SecurityCenter :form="security" :is-public="form.is_public" :baseline="baseline" :integrated="!!savedToken || legacy" v-model:ua="form.ua" :api-index="apiIndex" :panel="panel" />
           <CollapsibleSection id="auto_discovery" :title="t('discoveryTitle')" :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')" :tone="form.auto_discovery ? 'on' : 'neutral'">

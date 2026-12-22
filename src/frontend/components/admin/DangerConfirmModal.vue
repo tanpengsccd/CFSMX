@@ -33,6 +33,7 @@ defineExpose({ confirm })
       <p class="rounded-lg bg-muted p-3 font-mono text-xs whitespace-pre-line wrap-anywhere">{{ request.target }}</p>
       <p class="whitespace-pre-line wrap-anywhere">{{ request.impact }}</p>
       <p v-if="request.warning" role="alert" class="rounded-lg bg-rose-100 p-3 font-semibold whitespace-pre-line wrap-anywhere text-rose-900 dark:bg-rose-950 dark:text-rose-100">{{ request.warning }}</p>
+      <slot />
       <label v-if="request.word" class="block">
         {{ t('confirmWord', { word: request.word }) }}
         <input v-model="typed" autocomplete="off" class="mt-1 block w-full rounded-lg border border-input bg-background p-2">

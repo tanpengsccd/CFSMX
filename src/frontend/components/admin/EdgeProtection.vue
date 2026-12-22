@@ -11,7 +11,7 @@ import { jumpToSetting } from './settingFocus.js'
 import DdnsDomainTagInput from './DdnsDomainTagInput.vue'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 
-const props = defineProps({ form: Object, apiIndex: Number, panel: String, dirty: Boolean, saving: Boolean, wafGate: Object,
+const props = defineProps({ staticMode: Boolean, form: Object, apiIndex: Number, panel: String, dirty: Boolean, saving: Boolean, wafGate: Object,
   routeGate: Object, waf: Object, visitors: { type: Array, default: () => [] }, legacy: Boolean, checking: Boolean })
 const zh = computed(() => currentLang.value === 'zh')
 const result = ref(null)
@@ -116,7 +116,8 @@ defineExpose({ commitDraft: () => tags.value.commitDraft() })
         </div>
         <div data-setting-id="cf_visitor_route" class="flex flex-wrap items-center justify-between gap-2">
           <p>{{ t('visitorHosts') }} · {{ visitors.join(', ') || '—' }}</p>
-          <button v-if="visitors.length" type="button" class="action" :disabled="busy" @click="run('cf_visitor_route_provision')">{{ t('visitorRoute') }}</button>
+          <p v-if="staticMode" class="hint">{{ t('svManaged') }}</p>
+          <button v-else-if="visitors.length"  type="button" class="action" :disabled="busy" @click="run('cf_visitor_route_provision')">{{ t('visitorRoute') }}</button>
           <button v-else type="button" class="action" @click="jumpToSetting('visitor_only_hosts', 'security')">{{ t('visitorHosts') }} ↗</button>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { staticMode, snapshot } from './staticMode.js'
 import { subscriptionFrame } from '../../utils/liveSubscription.js'
 import { safeStorage } from './safeStorage.js'
 import { observeShield, shieldEpoch, shields } from './shieldMonitor.js'
@@ -110,6 +111,13 @@ const requestConfig = (baseUrl, apiIndex, extraHeaders = null) =>
   })
 
 const fetchConfig = async (baseUrl, apiIndex) => {
+  if (staticMode) {
+    const result = await snapshot('config')
+    if (result.data) Object.assign(result.data, {
+      visitor_only: true, authorization: false, is_public: true, turnstile_enabled: false, turnstile_login_enabled: false
+    })
+    return result
+  }
   // Never replay an interrupted widget exchange on page load.
   setStoredTurnstileToken('', baseUrl)
   const verified = getStoredTurnstileVerified(baseUrl)
@@ -189,7 +197,7 @@ export const updateCachedThemeOptions = (nextThemeOptions, apiIndex = 0) => {
  */
 export const fetchServersAll = async (index) => {
   const options = { includeAuth: true, autoRedirect: true }
-  const results = index === undefined
+  const results = staticMode ? [await snapshot('servers')] : index === undefined
     ? await http.getAll('/api/servers', options)
     : [await http.getByIndex('/api/servers', index, options)]
 
@@ -318,7 +326,12 @@ export const fetchServersAll = async (index) => {
  * 3. GET /api/server?id=<id> — standalone detail page only.
  */
 export const fetchServerDetail = async (id, apiIndex = 0) => {
-  const result = await http.getByIndex(`/api/server?id=${encodeURIComponent(id)}`, apiIndex, {
+  let result
+  if (staticMode) {
+    const list = await snapshot('servers', true)
+    const server = list.data?.servers?.find(item => String(item.id) === String(id))
+    result = { ...list, data: server && { ...server, server, sysConfig: list.data.sysConfig, latestReportUpdates: [] } }
+  } else result = await http.getByIndex(`/api/server?id=${encodeURIComponent(id)}`, apiIndex, {
     includeAuth: true,
     autoRedirect: true
   })
@@ -345,6 +358,34 @@ export const fetchServerDetail = async (id, apiIndex = 0) => {
  * from ONE network request per (apiIndex, id, hours).
  */
 export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiIndex = 0, { force = false } = {}) => {
+  if (staticMode) {
+    if (cachedSiteConfigs?.[0]?.data?.static_history_enabled === false) {
+      return { rows: [], points: [], staticHistoryDisabled: true }
+    }
+    const key = 'snapshot:' + id
+    let entry = historyCache.get(key)
+    if (force || !entry || Date.now() - entry.at >= HISTORY_CACHE_TTL_MS) {
+      if (!historyInFlight.has(key)) {
+        const generation = historyGeneration
+        const pending = snapshot('history/' + encodeURIComponent(id)).then(result => {
+          const staticHistoryPending = result.status === 404
+          if (result.error && !staticHistoryPending) throw new Error(result.error)
+          const value = { points: result.data?.points || [], staticHistoryPending, at: Date.now() }
+          if (generation === historyGeneration) {
+            historyCache.set(key, value)
+            if (historyCache.size > 30) historyCache.delete(historyCache.keys().next().value)
+          }
+          return value
+        }).finally(() => { if (generation === historyGeneration) historyInFlight.delete(key) })
+        historyInFlight.set(key, pending)
+      }
+      entry = await historyInFlight.get(key)
+    }
+    const latest = entry.points.reduce((max, p) => Math.max(max, normalizeTimestamp(p.timestamp, 0)), 0)
+    const since = (latest || Date.now()) - Math.min(hours, 24) * 3600000
+    const points = entry.points.filter(p => normalizeTimestamp(p.timestamp, 0) >= since)
+    return { ...entry, points, rows: points }
+  }
   // 旧接口不支持 72 小时。复用 96 小时缓存，裁剪副本供两张图共享。
   if (hours === 72) {
     const history = await fetchHistoryAll(id, 96, apiIndex, { force })
@@ -415,6 +456,7 @@ export const clearHistoryCache = () => {
  * - frontend_ws_timeout_minutes enforcement (no silent reconnect if user declines)
  */
 export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverIds = []) => {
+  if (staticMode) return { close() {}, updateIds() {}, isConnected: false }
   const { onBatchSample, onStatus, onMessage, onTimeout } = handlers
   const timeoutMinutes = normalizeLiveSocketTimeoutMinutes(handlers.timeoutMinutes)
   const maxConnectionDurationMs = timeoutMinutes * 60 * 1000

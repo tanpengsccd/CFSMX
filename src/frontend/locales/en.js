@@ -1,4 +1,10 @@
 export default {
+  snapshotLabel: "Snapshot",
+  snapshotRefresh: "Refresh snapshot",
+  snapshotUpdated: "Updated",
+  snapshotPending: "This node’s 24-hour history is queued. It should appear automatically in 1–8 minutes.",
+  snapshotDisabled: "24-hour history is off. Current metrics and network trends on the dashboard are still available.",
+
   theme: 'Theme',
   navAccount: "Account & security",
   confirmWord: 'Type {word} to confirm',

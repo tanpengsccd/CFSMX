@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Icon } from '@iconify/vue'
 import { buildCloudflareTokenTemplateUrl } from '../../utils/adminApi.js'
 import {
-  consoleGroups,
+  consoleGroups, optionalFeatures, optionalPermissions,
   features,
   permissions,
   templateKeys,
@@ -22,7 +22,7 @@ watch(() => props.target, target => {
 
 const rows = computed(() => {
   const keys = templateKeys({ features: selected.value })
-  return features.filter(key => keys.includes(permissions[key]))
+  return [...features, ...optionalFeatures].filter(key => keys.includes(permissions[key] || optionalPermissions[key]))
 })
 const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.value }))
 </script>
@@ -65,6 +65,14 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
               </span>
             </label>
           </div>
+          <fieldset class="space-y-2 rounded-lg border border-border p-3">
+            <legend>{{ t('svOptional') }}</legend>
+            <p class="hint">{{ t('svPayment') }}</p>
+            <label v-for="key in optionalFeatures" :key="key" class="flex items-center gap-2">
+              <input type="checkbox" v-model="selected" :value="key">
+              {{ consoleGroups[key].slice(1).join(' · ') }}
+            </label>
+          </fieldset>
           <table class="w-full text-left" aria-live="polite">
             <thead class="bg-muted text-muted-foreground">
               <tr><th v-for="label in ['scopeColumn', 'groupColumn', 'levelColumn']" :key="label" class="p-2 font-medium">{{ t(label) }}</th></tr>

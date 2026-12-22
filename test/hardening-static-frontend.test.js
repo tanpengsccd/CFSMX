@@ -1,0 +1,174 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRouter, createMemoryHistory } from 'vue-router'
+import {
+  visitorSettings,
+  syncAssets,
+  staticError,
+  activationLink
+} from '../src/frontend/components/admin/staticVisitor.js'
+import { upgradeFeatures, optionalPermissions } from '../src/frontend/components/admin/cloudflare.js'
+import { changedSettings } from '../src/frontend/components/admin/securitySettings.js'
+import { maskSecretPreview } from '../src/shared/secretMask.js'
+import zh from '../src/frontend/components/admin/locales/zh.js'
+import en from '../src/frontend/components/admin/locales/en.js'
+
+const meta = {
+  'cfsmx-static-visitor': '1',
+  'cfsmx-snapshot-base': '/data/snapshot///',
+  apiBase: 'https://panel.example.com'
+}
+globalThis.document = { querySelector: (key) => ({ getAttribute: () => meta[key.split('"')[1]] }) }
+globalThis.location = { origin: 'https://status.example.com' }
+globalThis.window = { location }
+const mode = await import('../src/frontend/utils/staticMode.js')
+const api = await import('../src/frontend/utils/api.js')
+const { initConfig } = await import('../src/frontend/utils/config.js')
+const { buildCloudflareTokenTemplateUrl } = await import('../src/frontend/utils/adminApi.js')
+const source = (path) => readFileSync(new URL('../src/frontend/' + path, import.meta.url), 'utf8')
+
+test('静态站只读同源 JSON，保留三网样本，单机复用列表', async (t) => {
+  assert.equal(mode.staticMode, true)
+  assert.equal(mode.snapshotBase, '/data/snapshot')
+  assert.deepEqual(initConfig(), [location.origin])
+  assert.deepEqual(
+    [undefined, 12, 600].map((static_refresh_sec) => mode.refreshMs({ static_refresh_sec })),
+    [60000, 30000, 300000]
+  )
+  const requests = []
+  const samples = Array.from({ length: 20 }, (_, ct) => ({ ct }))
+  const now = Date.now()
+  const points = Array.from({ length: 145 }, (_, i) => ({ timestamp: now - i * 600000 }))
+  let enabled = true
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push(url)
+    assert.equal(init.headers, undefined)
+    assert.equal(init.credentials, 'omit')
+    if (url.endsWith('config.json'))
+      return Response.json({ authorization: true, turnstile_enabled: true, static_history_enabled: enabled })
+    if (url.endsWith('servers.json'))
+      return Response.json({
+        generatedAt: new Date().toISOString(),
+        servers: [{ id: 'a/b', ping: samples, loss: samples }],
+        sysConfig: { show_tf: true }
+      })
+    if (url.endsWith('/a%2Fb.json')) return Response.json({ points })
+    return new Response(null, { status: 404 })
+  })
+  const [{ data }] = await api.loadSiteConfigsOnce()
+  assert.equal(data.authorization, false)
+  assert.equal(data.visitor_only, true)
+  assert.equal(data.turnstile_enabled, false)
+  const list = await api.fetchServersAll()
+  assert.deepEqual(list.servers[0].ping, samples)
+  assert.deepEqual(list.servers[0].loss, samples)
+  const server = await api.fetchServerDetail('a/b')
+  assert.equal(server.server.id, 'a/b')
+  assert.deepEqual(server.latestReportUpdates, [])
+  assert.equal(server.sysConfig.show_tf, true)
+  await assert.rejects(api.fetchServerDetail('absent'))
+  const ranges = await Promise.all(
+    [1 / 6, 0.5, 1, 6, 12, 24].map((hours) => api.fetchHistoryAll('a/b', hours))
+  )
+  assert.deepEqual(
+    ranges.map((r) => r.rows.length),
+    [2, 4, 7, 37, 73, 145]
+  )
+  assert.equal((await api.fetchHistoryAll('missing', 1)).staticHistoryPending, true)
+  assert.equal(api.createLiveSocket('all').isConnected, false)
+  assert.deepEqual(
+    requests,
+    ['config', 'servers', 'history/a%2Fb', 'history/missing'].map((key) => '/data/snapshot/' + key + '.json')
+  )
+  enabled = false
+  api.resetConfigCache()
+  await api.loadSiteConfigsOnce()
+  assert.equal((await api.fetchHistoryAll('off', 1)).staticHistoryDisabled, true)
+  assert.equal(requests.length, 5)
+})
+
+test('路由守卫在异步分包解析前拦截管理与登录路径', async () => {
+  let loads = 0
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: {} },
+      {
+        path: '/:pathMatch(.*)*',
+        component: async () => {
+          loads++
+          return {}
+        }
+      }
+    ]
+  })
+  router.beforeEach((to) => (mode.staticRedirect(to.path) ? { path: '/', replace: true } : undefined))
+  for (const path of ['/admin', '/login', '/ADMIN/a', '/login-test']) {
+    await router.push(path)
+    assert.equal(router.currentRoute.value.path, '/')
+  }
+  assert.equal(loads, 0)
+  assert.match(source('router/index.js'), /beforeEach[\s\S]*staticRedirect\(to.path\)/)
+})
+
+test('六项核心与三项可选权限、R2 开通引导、错误处理和凭据只写', () => {
+  const keys = (features) =>
+    JSON.parse(
+      new URL(buildCloudflareTokenTemplateUrl({ features })).searchParams.get('permissionGroupKeys')
+    ).map((x) => x.key + ':' + x.type)
+  assert.equal(keys().length, 6)
+  assert.deepEqual(keys(upgradeFeatures({}, 'static')), [...keys(), ...Object.values(optionalPermissions)])
+  for (const locale of [zh, en]) {
+    assert.match(locale.svPayment, /PayPal/)
+    assert.match(locale.svPrice, /10 GB/)
+    assert.ok(locale[staticError('r2_not_enabled')])
+  }
+  assert.match(activationLink(''), /\?to=\/:account\/r2\/overview$/)
+  const secret = 'demo_token_placeholder'
+  const saved = {
+    cloudflare_token: maskSecretPreview(secret),
+    static_visitor_put_token: visitorSettings({ static_visitor_put_token: secret }).static_visitor_put_token
+  }
+  for (const value of Object.values(saved)) assert.equal(value, 'demo••••lder')
+  assert.deepEqual(changedSettings({}, saved), {})
+  assert.deepEqual(changedSettings(saved, { static_visitor_put_token: '' }), { static_visitor_put_token: '' })
+  assert.match(source('components/admin/SecretField.vue'), /!stored && value && !writeOnly/)
+  for (const name of ['AdminSettingsView', 'StaticVisitorPanel'])
+    assert.match(source('components/admin/' + name + '.vue'), /<SecretField\s[^>]*write-only/)
+})
+
+test('分批同步固定 force 和构建，游标停滞或构建漂移立即停止', async () => {
+  const calls = []
+  await syncAssets(
+    async (name, args) => {
+      calls.push([name, args])
+      return { nextOffset: args.offset + 1, buildHash: 'demo', total: 3, done: args.offset === 2 }
+    },
+    true,
+    () => {}
+  )
+  assert.deepEqual(
+    calls,
+    [0, 1, 2].map((offset) => [
+      'sync_assets',
+      { offset, force: true, buildHash: offset ? 'demo' : undefined }
+    ])
+  )
+  await assert.rejects(
+    syncAssets(
+      async () => ({ nextOffset: 0, buildHash: "demo", total: 2, done: false }),
+      false,
+      () => {}
+    ),
+    /invalid_cursor/
+  )
+  await assert.rejects(
+    syncAssets(
+      async (_, args) => ({ nextOffset: args.offset + 1, buildHash: "build" + args.offset, total: 2, done: args.offset === 1 }),
+      false,
+      () => {}
+    ),
+    /build_changed/
+  )
+})

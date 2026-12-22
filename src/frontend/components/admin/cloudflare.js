@@ -7,7 +7,14 @@ export const permissions = {
   waf: 'zone_waf:edit',
   workers_routes: 'workers_routes:edit'
 }
+export const optionalPermissions = {
+  r2: 'workers_r2_storage:edit', cache_rules: 'cache_rules:edit', transform_rules: 'zone_transform_rules:edit'
+}
+export const optionalFeatures = Object.keys(optionalPermissions)
 export const consoleGroups = {
+  r2: ['Account', 'Workers R2 Storage', 'Edit'],
+  cache_rules: ['Zone', 'Cache Rules', 'Edit'],
+  transform_rules: ['Zone', 'Transform Rules', 'Edit'],
   zones: ['Zone', 'Zone', 'Read'],
   analytics: ['Account', 'Account Analytics', 'Read'],
   dns: ['Zone', 'DNS', 'Edit'],
@@ -36,16 +43,17 @@ export function templateKeys({ features: selected, permissions: extra } = {}) {
   for (const name of selected ?? (extra ? [] : features)) {
     const key = ({ ddns: 'dns', routes: 'workers_routes', quota: 'analytics' })[name] || name
     if (key === 'workers_routes') wanted.add(permissions.dns)
-    wanted.add(permissions[key])
+    wanted.add(permissions[key] || optionalPermissions[key])
   }
   for (const item of extra || []) {
     const raw = typeof item === 'string' ? item : item.key + ':' + item.type
     wanted.add(raw === 'turnstile:edit' ? permissions.turnstile : raw)
   }
-  return Object.values(permissions).filter(key => wanted.has(key))
+  return Object.values({ ...permissions, ...optionalPermissions }).filter(key => wanted.has(key))
 }
 
 export function upgradeFeatures(report, target) {
+  if (target === 'static') return [...features, ...optionalFeatures]
   const requested = requirements[target] || []
   const missingSet = new Set(
     (report?.missingKeys || []).map(k => (k === 'turnstile:edit' ? permissions.turnstile : k))

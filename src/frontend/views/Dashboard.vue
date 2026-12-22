@@ -1,4 +1,5 @@
 <script setup>
+import { staticMode, refreshMs, refreshSnapshot } from '../utils/staticMode.js'
 import { LATENCY_TIMEFRAMES } from '../utils/constants.js'
 import { Icon } from '@iconify/vue'
 import ControlIcon from '../components/ui/ControlIcon.vue'
@@ -70,7 +71,7 @@ const {
   resetColumnPreferences
 } = useClientPreferences()
 
-const adminMode = computed(() => Boolean(appState.isLoggedIn.value && !visitorPreviewMode.value))
+const adminMode = computed(() => !staticMode && Boolean(appState.isLoggedIn.value && !visitorPreviewMode.value))
 // Strictly Row-Only ("行风格") when managing servers in Admin Mode
 const effectiveViewMode = computed(() => (adminMode.value ? 'list' : viewMode.value))
 
@@ -359,6 +360,7 @@ const closeAllSockets = () => {
 }
 
 const connectSockets = () => {
+  if (staticMode) return
   closeAllSockets()
   if (destroyed || userDeclinedTimeout.value) return
   if (serverIdsByApiIndex.size === 0) return
@@ -490,6 +492,7 @@ const loadAdminOverlay = async () => {
   }
 }
 
+let snapshotTimer
 let loadRequest = 0
 const loadDashboard = async ({ initial = false } = {}) => {
   if (document.hidden) return
@@ -497,6 +500,11 @@ const loadDashboard = async ({ initial = false } = {}) => {
   loadError.value = ''
   hasCorsError.value = false
 
+  if (staticMode) {
+    clearTimeout(snapshotTimer)
+    refreshSnapshot.value = () => loadDashboard()
+    snapshotTimer = setTimeout(() => loadDashboard(), refreshMs(getCachedSiteConfigs()?.[0]?.data))
+  }
   const request = ++loadRequest
   const data = await fetchServersAll()
   if (destroyed || request !== loadRequest) return
@@ -582,6 +590,7 @@ const handleTimeoutClose = () => {
 // Page visibility stop-loss (theme-ai-prompt.md Section 3 Rule 6)
 useVisibilityLifecycle({
   onHide: () => {
+    clearTimeout(snapshotTimer)
     loadRequest++
     clearTimeout(tickTimer)
     closeAllSockets()
@@ -605,6 +614,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   destroyed = true
+  clearTimeout(snapshotTimer)
+  if (staticMode) refreshSnapshot.value = null
   clearTimeout(tickTimer)
   clearTimeout(orderTimer)
   window.removeEventListener('resize', syncChips)

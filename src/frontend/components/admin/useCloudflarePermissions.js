@@ -103,6 +103,7 @@ export function useCloudflarePermissions(form, security, apiIndex) {
     token: hasCfToken.value, accountId: form.cloudflare_account_id,
     host: security.agent_report_host.trim() || form.visitor_only_hosts
   }, t))
+  const openStaticWizard = () => openWizard('static')
   const openWizard = async (target = 'upgrade') => {
     wizard.value = null
     await nextTick()
@@ -122,6 +123,6 @@ export function useCloudflarePermissions(form, security, apiIndex) {
     }
     return { ...props, onLockAction, lockActionLabel: t(actionLabelKey || ('resolve_' + action)) }
   }
-  return { savedToken, report, checking, failure, wizard, openWizard, checkToken, matrix, gate,
+  return { savedToken, report, checking, failure, wizard, openWizard, openStaticWizard, checkToken, matrix, gate,
     hydrate, locked, reason, accounts, selection, manual, manualId, focusCredential }
 }

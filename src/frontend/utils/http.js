@@ -1,3 +1,4 @@
+import { staticMode } from './staticMode.js'
 import { buildAdminEntryUrl, getApiBaseByIndex, getApiBases } from './config.js'
 import { safeStorage } from './safeStorage.js'
 import { STORAGE } from './constants.js'
@@ -34,7 +35,7 @@ export const registerTurnstileChallengeHandler = (handler) => {
 }
 
 export const redirectToAdminLogin = (apiIndex = 0) => {
-  if (typeof window === 'undefined' || unauthorizedRedirectInFlight) return
+  if (staticMode || typeof window === 'undefined' || unauthorizedRedirectInFlight) return
   unauthorizedRedirectInFlight = true
   window.location.assign(buildAdminEntryUrl({ apiIndex }))
 }
@@ -86,6 +87,7 @@ const handleResponse = async (res, { autoRedirect, apiIndex, baseUrl, triggerTur
         : (payload?.error || DEFAULT_ERROR_MESSAGES[status] || 'Request failed'),
       code: errObj?.code || payload?.code || status,
       shield: payload?.shield,
+      activationUrl: payload?.activationUrl,
       message: errObj?.message || payload?.message || null,
       status
     }
@@ -122,6 +124,7 @@ const handleResponse = async (res, { autoRedirect, apiIndex, baseUrl, triggerTur
 }
 
 const request = async (method, url, body = null, options = {}) => {
+  if (staticMode) return { error: "Read-only snapshot" }
   const {
     includeAuth = true,
     includeTurnstileVerified = true,

@@ -4,7 +4,7 @@ import { Icon } from '@iconify/vue'
 import { isSecretMaskSentinel } from '../../../shared/secretMask.js'
 import { t } from './i18n.js'
 
-const props = defineProps({ id: String, saved: String, multiline: Boolean, placeholder: String, maxlength: Number })
+const props = defineProps({ writeOnly: Boolean, id: String, saved: String, multiline: Boolean, placeholder: String, maxlength: Number })
 const value = defineModel({ type: String, default: '' })
 const input = ref(null)
 const editing = ref(false)
@@ -43,7 +43,7 @@ function paste(event) {
         :value="stored || multiline && /[\r\n]/.test(value) ? '' : value" autocomplete="new-password"
         :maxlength="maxlength" :placeholder="multiline && value && !stored ? t('replaceToken') : placeholder"
         @input="value = $event.target.value" @paste="paste">
-      <button v-if="!stored && value" type="button" class="absolute inset-y-0 right-0 grid size-9 place-items-center text-muted-foreground"
+      <button v-if="!stored && value && !writeOnly" type="button" class="absolute inset-y-0 right-0 grid size-9 place-items-center text-muted-foreground"
         :aria-label="t('showSecret')" :aria-pressed="visible" @click="visible = !visible">
         <Icon :icon="visible ? 'tabler:eye-off' : 'tabler:eye'" width="16" />
       </button>

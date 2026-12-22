@@ -1,3 +1,4 @@
+import { staticMode } from './staticMode.js'
 let apiBases = []
 let wsBase = ''
 let initialTitle = ''
@@ -43,7 +44,7 @@ export const initConfig = () => {
 
   if (typeof document !== 'undefined') {
     const metaApiBase = document.querySelector('meta[name="apiBase"]')?.getAttribute('content')
-    if (metaApiBase) {
+    if (!staticMode && metaApiBase) {
       const bases = metaApiBase.split(',').map(s => s.trim()).filter(Boolean)
       if (bases.length > 0) {
         configuredApiBase = true
