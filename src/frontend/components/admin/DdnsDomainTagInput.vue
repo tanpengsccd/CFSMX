@@ -7,6 +7,7 @@ import { t } from '../../utils/i18n.js'
 const props = defineProps({
   modelValue: { type: String, default: '' },
   placeholder: { type: String, default: '' },
+  validateList: Function, invalidLabel: String,
   validate: { type: Function, default: isValidFqdn },
   label: String,
   hint: String,
@@ -31,8 +32,8 @@ const commitDraft = () => {
   }
   const incoming = parseDdnsDomains(raw)
   const invalid = incoming.filter(d => !props.validate(d))
-  if (invalid.length > 0) {
-    invalidHint.value = `${t('ddnsInvalidFqdn')}: ${invalid.join(', ')}`
+  if (invalid.length > 0 || props.validateList && !props.validateList(incoming.join(','))) {
+    invalidHint.value = props.invalidLabel || `${t('ddnsInvalidFqdn')}: ${invalid.join(', ')}`
     emit('validation-error', invalidHint.value)
     return false
   }
@@ -95,7 +96,7 @@ defineExpose({
       <span
         v-for="fqdn in domains"
         :key="fqdn"
-        class="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-muted/70 px-2 py-0.5 font-mono text-[11px] font-medium text-foreground"
+        class="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-muted/70 px-2 py-0.5 font-mono text-xs font-medium text-foreground"
       >
         <span class="wrap-anywhere">{{ fqdn }}</span>
         <button

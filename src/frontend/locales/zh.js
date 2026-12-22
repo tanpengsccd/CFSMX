@@ -232,7 +232,7 @@ export default {
   navSettings: '系统设置',
   navSettingsDisplay: '外观与显示',
   navSettingsNotifications: '告警与通知',
-  navSettingsCloudflare: "Cloudflare API 与防护",
+  navSettingsCloudflare: "Cloudflare 路由与防护",
   shieldStatic: '静态快照',
   shieldSaving: '访客静态省流',
   shieldProtect: '高并发静态保护',
@@ -519,7 +519,7 @@ export default {
   ddnsEnableSub: 'IP 变更时自动同步下方全部绑定域名',
 
   // Cloudflare Simplified Unified Token & Quota
-  cfSectionSubtitle: "校验主 Token 后自动识别账户和区域。每项功能按已授权范围开放。",
+  cfSectionSubtitle: "先规划三侧路由，再按需授权。保存配置后单独同步云端。",
   cfMasterRunning: '运行中',
   cfMasterStopped: '未启用',
   cfUnifiedCredTitle: "Cloudflare API 凭据",

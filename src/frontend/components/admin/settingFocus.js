@@ -6,6 +6,10 @@ const pending = shallowRef(null)
 const { navigateAdmin, activeAdminTab, activeSettingsSection, highlightSetting } = useAdminSession()
 
 export function jumpToSetting(id, section = activeSettingsSection.value, tab = 'settings') {
+  if (section?.split('#')[0] === 'security') {
+    id = section.split('#')[1] || id || 'sec_report'
+    section = 'cloudflare'
+  }
   navigateAdmin(tab, section)
   pending.value = { id, tab, section }
 }
@@ -23,6 +27,11 @@ export function useSettingFocus(loading) {
     if (!el && target.id === 'manual_account') {
       el = document.querySelector('[data-setting-id="cloudflare_account_id"]') || document.querySelector('[data-setting-id="cf_token_template"]')
     }
+    if (!el) {
+      const fallback = {cf_waf_rate_limit_enabled:'admin_waf_enabled',cf_access_scope:'cf_access_enabled',cf_access_emails:'cf_access_enabled',cf_access_team_domain:'cf_access_enabled',cf_access_skip_password:'cf_access_enabled',visitor_only_hosts:'visitor_host_mode',visitor_turnstile:'visitor_host_mode',visitor_waf_enabled:'visitor_host_mode',agent_report_host:'agent_host_mode',agent_report_hosts:'agent_host_mode',cf_static:'visitor_host_mode',waf_manual:'sec_edge'}[target.id]
+      if (fallback) el = document.querySelector(`[data-setting-id="${fallback}"]`)
+    }
+    for(let p=el;p;p=p.parentElement) if(p.tagName==='DETAILS') p.open=true
     const group = el?.closest?.('[data-integration-locked="true"]')
     if (group) el = group.querySelector('[data-unlock]') || group
     if (target.id === 'cf_dns_notify' && el?.closest?.('[inert]')) {
@@ -32,7 +41,7 @@ export function useSettingFocus(loading) {
     if (!el) return
     el.dispatchEvent(new Event('reveal-setting', { bubbles: true }))
     await nextTick()
-    const field = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled)'
+    const field = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary'
     const focus = el.matches(field) ? el : el.querySelector(field) || el.querySelector('button:not(:disabled)') || el
     const guard = el.closest?.('fieldset:disabled')?.parentElement.querySelector('[data-lock-trigger]')
     const locked = el.closest?.('[data-locked="true"]')
@@ -44,7 +53,12 @@ export function useSettingFocus(loading) {
     if (animations.length) await Promise.allSettled(animations.map(animation => animation.finished))
     if (!anchor.isConnected || pending.value) return
     anchor.focus({ preventScroll: true })
-    anchor.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    const bar = document.querySelector('[data-topology]')
+    if (bar) {
+      anchor.style.scrollMarginTop = (bar.offsetHeight + parseFloat(getComputedStyle(bar).top) + 14) + 'px'
+      flash(el,'cfsmx-flash-target')
+    }
+    anchor.scrollIntoView({ block: bar ? 'start' : 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
     highlightSetting(locked?.dataset.settingId || target.id)
     anchor.classList.add('setting-highlight')
     setTimeout(() => anchor.classList.remove('setting-highlight'), 2600)
@@ -53,13 +67,13 @@ export function useSettingFocus(loading) {
 
 // 兼容旧版 action 的错误名和 REST 的错误码。
 const errorTargets = {
-  invalid_visitor_only_host: ['visitor_only_hosts', 'security'],
-  visitor_host_self_lockout: ['visitor_only_hosts', 'security'],
-  visitor_host_conflict: ['visitor_only_hosts', 'security'],
-  visitor_host_requires_public: ['visitor_only_hosts', 'security'],
+  invalid_visitor_only_host: ['visitor_only_hosts', 'cloudflare'],
+  visitor_host_self_lockout: ['visitor_only_hosts', 'cloudflare'],
+  visitor_host_conflict: ['visitor_only_hosts', 'cloudflare'],
+  visitor_host_requires_public: ['visitor_only_hosts', 'cloudflare'],
   passwordRequired: ['password', '', 'account'],
   invalidAppPassword: ['app_password', '', 'account'],
-  invalidUserAgent: ['ua', 'security'],
+  invalidUserAgent: ['ua', 'cloudflare'],
   invalidPingNodeFormat: ['ping_nodes', 'ping'],
   invalidThemeOptionsFormat: ['theme_options', 'display'],
   tgBotTokenRequired: ['notif_channels', 'notifications'],
@@ -83,4 +97,13 @@ const restErrors = {
 export function settingErrorTarget({ code, error }) {
   const key = restErrors[code] || (Object.hasOwn(errorTargets, code) ? code : error)
   return Object.hasOwn(errorTargets, key) ? errorTargets[key] : null
+}
+
+const timers = new WeakMap()
+export function flash(el, name) {
+  clearTimeout(timers.get(el))
+  el.classList.remove(name)
+  el.getBoundingClientRect()
+  el.classList.add(name)
+  timers.set(el, setTimeout(() => el.classList.remove(name), 2150))
 }

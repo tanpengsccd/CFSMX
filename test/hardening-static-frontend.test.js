@@ -115,13 +115,13 @@ test('路由守卫在异步分包解析前拦截管理与登录路径', async ()
   assert.match(source('router/index.js'), /beforeEach[\s\S]*staticRedirect\(to.path\)/)
 })
 
-test('六项核心与三项可选权限、R2 开通引导、错误处理和凭据只写', () => {
+test('十一项默认权限、R2 开通引导、错误处理和凭据只写', () => {
   const keys = (features) =>
     JSON.parse(
       new URL(buildCloudflareTokenTemplateUrl({ features })).searchParams.get('permissionGroupKeys')
     ).map((x) => x.key + ':' + x.type)
-  assert.equal(keys().length, 6)
-  assert.deepEqual(keys(upgradeFeatures({}, 'static')), [...keys(), ...Object.values(optionalPermissions)])
+  assert.equal(keys().length, 11)
+  assert.deepEqual(keys(upgradeFeatures({}, 'static')), keys())
   for (const locale of [zh, en]) {
     assert.match(locale.svPayment, /PayPal/)
     assert.match(locale.svPrice, /10 GB/)
@@ -136,7 +136,7 @@ test('六项核心与三项可选权限、R2 开通引导、错误处理和凭�
   assert.deepEqual(changedSettings({}, saved), {})
   assert.match(source('components/admin/SecretField.vue'), /!stored && value && !writeOnly/)
   const extras = ['workers_r2:edit', 'cache_settings:edit', 'zone_transform_rules:edit']
-  assert.deepEqual(keys(upgradeFeatures({}, 'static')).slice(6), extras)
+  assert.deepEqual(keys(upgradeFeatures({}, 'static')).slice(-3), extras)
   const legacy = buildCloudflareTokenTemplateUrl({
     permissions: ['workers_r2_storage:edit', 'cache_rules:edit']
   })
@@ -152,9 +152,9 @@ test('六项核心与三项可选权限、R2 开通引导、错误处理和凭�
     .split("activeSettingsSection === 'security'")[0]
   assert.match(
     cf,
-    /<CloudflareArchitectureDiagram[\s\S]*<LockedControlGuard :locked="locked"[\s\S]*<StaticVisitorPanel[\s\S]*<\/LockedControlGuard>/
+    /<CloudflareArchitectureDiagram[\s\S]*<StaticVisitorPanel[\s\S]*<RulesSummaryPanel/
   )
-  assert.equal(view.match(/v-model="form.visitor_only_hosts"/g).length, 2)
+  assert.equal(view.match(/v-model="form.visitor_only_hosts"/g).length, 1)
   assert.doesNotMatch(view + source('components/admin/StaticVisitorPanel.vue'), /FieldHelpTip/)
   const diagram = source('components/admin/CloudflareArchitectureDiagram.vue')
   assert.match(diagram, /<svg/)

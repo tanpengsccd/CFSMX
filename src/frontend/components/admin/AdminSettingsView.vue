@@ -2,7 +2,12 @@
 import CloudflareArchitectureDiagram from './CloudflareArchitectureDiagram.vue'
 import StaticVisitorPanel from './StaticVisitorPanel.vue'
 import { activationLink, visitorSettings, staticError } from './staticVisitor.js'
-import { optionalFeatures, consoleGroups } from './cloudflare.js'
+import {routePlan,allPermissions} from './cloudflare.js'
+import {normalizeSecuritySettings} from '../../../shared/securitySettings.js'
+import CloudflareAction from './CloudflareAction.vue'
+import RulesSummaryPanel from './RulesSummaryPanel.vue'
+import CloudflareQuotaPanel from './CloudflareQuotaPanel.vue'
+import SurgeShield from './SurgeShield.vue'
 import { applyServerThemeOptions, normalizeThemeOptions } from '../../composables/useThemeOptions.js'
 import { applyServerClientDefaults } from '../../composables/useClientPreferences.js'
 import { applyServerPerfDefaults } from '../../composables/usePerformanceSettings.js'
@@ -28,7 +33,6 @@ import { hasSplitCredentials, unifyCredentials } from './cloudflare.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import SecretField from './SecretField.vue'
 import Switch from './Switch.vue'
-import IntegrationSwitch from './IntegrationSwitch.vue'
 import { useCloudflareActions } from './useCloudflareActions.js'
 import DdnsDomainTagInput from './DdnsDomainTagInput.vue'
 import { normalizeFqdnHost, validateVisitorHostPolicy } from '../../../shared/visitorHost.js'
@@ -58,6 +62,7 @@ const { activeAdminTab, activeSettingsSection, adminGlobalDdnsEnabled, highlight
 const baseline = shallowRef(null)
 const publication = reactive(visitorSettings({}))
 function applyPublicationMode(enabled) {
+  mode.value=enabled?'static':'worker'
   const patch = { static_visitor_mode: enabled ? 'static' : 'worker', static_visitor_enabled: String(enabled) }
   Object.assign(publication, patch)
   baseline.value = { ...baseline.value, ...patch }
@@ -163,10 +168,9 @@ const channelGate = computed(() => {
 
 const expireReminderEnabled = computed(() => Number(form.expire_reminder) > 0)
 const { savedToken, report, checking, failure, wizard, openWizard, openStaticWizard, checkToken, matrix, gate, hydrate,
-  locked, reason, accounts, selection, manual, manualId, focusCredential } =
+  locked, accounts, selection, manual, manualId } =
   useCloudflarePermissions(form, security, props.apiIndex)
-const { setDns, visitorHosts, includeVisitorHosts, scope, turnstileOn, setupError,
-  needsPermission, changeScope, setup, toggleTurnstile, resetActions } =
+const { visitorHosts, includeVisitorHosts, turnstileOn, setupError, setup, toggleTurnstile, resetActions } =
   useCloudflareActions({ form, baseline, apiIndex: props.apiIndex, saving, locked, matrix, confirmDialog })
 const canQueryQuota = computed(() => !locked.value && matrix.value.gates.analytics.ready)
 const savedChannel = computed(() => hasEnabledNotificationChannel(baseline.value || {}))
@@ -211,80 +215,6 @@ const highlightRing = (id) =>
     ? 'ring-2 ring-emerald-500 ring-offset-2 ring-offset-background transition-shadow duration-300'
     : ''
 
-// ==================== QUOTA FORMATTING (Fixes "-" bug cleanly!) ====================
-const QUOTA_LIMITS = {
-  rowsRead: 5_000_000,
-  rowsWritten: 100_000,
-  workersRequests: 100_000,
-  durableObjectsRequests: 100_000,
-  durableObjectsDuration: 13_000
-}
-
-const formatQuotaNum = (val, decimals = 0) => {
-  const n = Number(val)
-  if (!Number.isFinite(n)) return '0'
-  return n.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals
-  })
-}
-
-const calcQuotaPct = (val, limit) => {
-  const n = Number(val) || 0
-  if (!limit) return 0
-  return Math.max(0, (n / limit) * 100)
-}
-
-const quotaBarTone = (pct) => {
-  if (pct >= 90) return 'bg-rose-500'
-  if (pct >= 70) return 'bg-amber-500'
-  return 'bg-emerald-600 dark:bg-emerald-500'
-}
-
-const buildQuotaRows = (bucket) => {
-  if (!bucket || typeof bucket !== 'object') return []
-  return [
-    {
-      key: 'rowsRead',
-      label: t('cfQuotaD1Read'),
-      usedText: formatQuotaNum(bucket.rowsRead),
-      limitText: formatQuotaNum(QUOTA_LIMITS.rowsRead),
-      pct: calcQuotaPct(bucket.rowsRead, QUOTA_LIMITS.rowsRead)
-    },
-    {
-      key: 'rowsWritten',
-      label: t('cfQuotaD1Write'),
-      usedText: formatQuotaNum(bucket.rowsWritten),
-      limitText: formatQuotaNum(QUOTA_LIMITS.rowsWritten),
-      pct: calcQuotaPct(bucket.rowsWritten, QUOTA_LIMITS.rowsWritten)
-    },
-    {
-      key: 'workersRequests',
-      label: t('cfQuotaWorkersReq'),
-      usedText: formatQuotaNum(bucket.workersRequests),
-      limitText: formatQuotaNum(QUOTA_LIMITS.workersRequests),
-      pct: calcQuotaPct(bucket.workersRequests, QUOTA_LIMITS.workersRequests)
-    },
-    {
-      key: 'durableObjectsRequests',
-      label: t('cfQuotaDoReq'),
-      usedText: formatQuotaNum(bucket.durableObjectsRequests),
-      limitText: formatQuotaNum(QUOTA_LIMITS.durableObjectsRequests),
-      pct: calcQuotaPct(bucket.durableObjectsRequests, QUOTA_LIMITS.durableObjectsRequests)
-    },
-    {
-      key: 'durableObjectsDuration',
-      label: t('cfQuotaDoDuration'),
-      usedText: formatQuotaNum(bucket.durableObjectsDuration, 1),
-      limitText: `${formatQuotaNum(QUOTA_LIMITS.durableObjectsDuration)} GB-s`,
-      pct: calcQuotaPct(bucket.durableObjectsDuration, QUOTA_LIMITS.durableObjectsDuration)
-    }
-  ]
-}
-
-const todayQuotaRows = computed(() => buildQuotaRows(d1Usage.value?.today))
-const yesterdayQuotaRows = computed(() => buildQuotaRows(d1Usage.value?.yesterday))
-
 const isTrue = (v) => v === true || v === 'true' || v === 1 || v === '1'
 
 const loadSettings = async () => {
@@ -299,6 +229,7 @@ const loadSettings = async () => {
     }
     const s = res.data.settings
     Object.assign(publication, visitorSettings(s))
+    mode.value=publication.static_visitor_mode
     Object.assign(security, securityForm(s))
     form.site_title = s.site_title || ''
     form.preferred_theme = s.preferred_theme || 'auto'
@@ -366,6 +297,9 @@ const loadSettings = async () => {
     form.turnstile_secret_key = maskSecretPreview(s.turnstile_secret_key)
     form.turnstile_managed_widget = s.turnstile_managed_widget
     resetActions()
+    agentDraft.value=emailDraft.value=''
+    login.value=turnstileOn.value
+    globalShield.value=form.turnstile_enabled
     form.ua = s.ua || 'cfsm'
     hasLegacyPassword.value = Boolean(s.app_password)
 
@@ -419,6 +353,7 @@ const serializeSettings = () => {
   )
   const settingsPayload = {
     ...normalizedSecurity,
+    cf_dns_enabled:String(form.cf_dns_enabled),cf_dns_notify:String(form.cf_dns_notify),
     ...publication,
     site_title: form.site_title,
     preferred_theme: form.preferred_theme,
@@ -450,7 +385,7 @@ const serializeSettings = () => {
     expire_notification_time: String(form.expire_notification_time || '12'),
     traffic_alert_threshold: String(Math.max(0, Math.min(100, Number(form.traffic_alert_threshold) || 0))),
     notification_template: form.notification_template,
-    // 即时动作自行持久化，不随底栏提交凭据或开关。
+    // Token 与 Turnstile 由独立动作持久化。
     visitor_only_hosts: form.visitor_only_hosts,
     username: form.username.trim(),
     ua: form.ua.trim() || 'cfsm',
@@ -467,7 +402,7 @@ const serializeSettings = () => {
   return settingsPayload
 }
 
-const dirty = computed(() => Boolean(baseline.value && (cleanup.value || visitorDraft.value.trim() || hostDraft.value.trim() || JSON.stringify(serializeSettings()) !== JSON.stringify(baseline.value))))
+const dirty = computed(() => Boolean(baseline.value && (cleanup.value || emailDraft.value || agentDraft.value || visitorDraft.value.trim() || hostDraft.value.trim() || JSON.stringify(serializeSettings()) !== JSON.stringify(baseline.value))))
 const accountError = (key, field) => {
   showAdminToast(t(key), 'error')
   jumpToSetting(field, '', 'account')
@@ -516,15 +451,18 @@ async function signOutAll() {
 
 const saveAllSettings = async () => {
   if (saving.value || checking.value || loading.value || !baseline.value) return
+  for(const [tags,draft,id] of [[agentTags,agentDraft,'agent_report_host'],[emailTags,emailDraft,'cf_access_enabled']]){
+    if(draft.value.trim()&&!tags.value?.commitDraft()){jumpToSetting(id,'cloudflare');return}
+  }
   if (visitorDraft.value.trim()) {
     if (visitorTags.value?.commitDraft()) await nextTick()
     if (visitorDraft.value.trim()) {
-      jumpToSetting('visitor_only_hosts', activeSettingsSection.value === 'cloudflare' ? 'cloudflare' : 'security')
+      jumpToSetting('visitor_only_hosts', 'cloudflare')
       return showAdminToast(t('invalid_visitor_only_host'), 'error')
     }
   }
   if (!visitorPolicy.value.ok) {
-    jumpToSetting('visitor_only_hosts', activeSettingsSection.value === 'cloudflare' ? 'cloudflare' : 'security')
+    jumpToSetting('visitor_only_hosts', 'cloudflare')
     return showAdminToast(t(visitorPolicy.value.code), 'error')
   }
   if (hostDraft.value.trim()) {
@@ -536,6 +474,9 @@ const saveAllSettings = async () => {
     }
   }
   if (!dirty.value) return
+  if (security.cf_access_enabled && security.cf_waf_panel_hosts && !security.cf_waf_panel_hosts.split(',').includes(panel)) {
+    security.cf_waf_panel_hosts=[panel,extraHosts.value].filter(Boolean).join(',')
+  }
   if (!form.password_configured && !(changePassword.value && form.password)) return accountError('passwordNeeded', 'password')
   if (changePassword.value && form.password !== form.confirm_password) return accountError('passwordMismatch', 'password')
   if (!form.username.trim() && baseline.value.username) return accountError('helpUsername', 'username')
@@ -582,6 +523,8 @@ const saveAllSettings = async () => {
     if (customCode) settings.csp_admin_frame_ancestors = ''
     const risks = [
       customCode && t('codeRisk'),
+      settings.cf_access_skip_password === 'true' && (zh.value?'通过 Access 验签的管理员可免输本地密码。':'Verified Access users can skip the local password.'),
+      security.cf_access_app_id && Object.keys(settings).some(k=>k.startsWith('cf_access_')||k==='cf_waf_panel_hosts') && (zh.value?'请确认当前管理员仍可登录，并在保存后重新同步 Access。':'Keep your own login authorized and sync Access after saving.'),
       settings.auto_discovery === 'true' && t('discoveryRisk'),
       legacy.value && 'cf_dns_token' in settings && t('legacyHint'),
       settings.is_public === 'false' && t('privateRisk'),
@@ -601,19 +544,23 @@ const saveAllSettings = async () => {
       }
       if (['invalid_visitor_only_host', 'visitor_host_self_lockout', 'visitor_host_conflict', 'visitor_host_requires_public'].includes(code)) {
         visitorServerError.value = code
-        jumpToSetting('visitor_only_hosts', activeSettingsSection.value === 'cloudflare' ? 'cloudflare' : 'security')
+        jumpToSetting('visitor_only_hosts', 'cloudflare')
         return showAdminToast(t(code), 'error')
       }
       const field = res.data?.field || res.field
       const target = settingErrorTarget(res)
-      if (field && Object.hasOwn(security, field)) jumpToSetting(field, field.startsWith('cf_') ? 'cloudflare' : 'security')
+      if (field && Object.hasOwn(security, field)) jumpToSetting(field, 'cloudflare')
       else if (target) jumpToSetting(...target)
       showAdminToast(res.message || res.data?.message || res.error || res.data?.error || t('loadError'), 'error')
       return
     }
     showAdminToast(t('settingsSavedToast'), 'success')
     const draftToken = form.cloudflare_token !== savedToken.value ? form.cloudflare_token : null
+    const publicationDraft = mode.value
+    const shieldDraft = [login.value,globalShield.value]
     await loadSettings()
+    if (!bound.value && security.visitor_host_mode === 'dedicated') mode.value = publicationDraft
+    ;[login.value,globalShield.value] = shieldDraft
     if (draftToken !== null && !disposed) form.cloudflare_token = draftToken
     if (settings.appearance_options && !disposed) {
       const options = settings.appearance_options.theme_options
@@ -626,7 +573,7 @@ const saveAllSettings = async () => {
     }
   } catch (err) {
     if (err instanceof SyntaxError) jumpToSetting('theme_extra', 'display')
-    if (err.field) jumpToSetting(err.field, err.field.startsWith('cf_') ? 'cloudflare' : 'security')
+    if (err.field) jumpToSetting(err.field, 'cloudflare')
     const message = errors[err.message]?.[currentLang.value === 'zh' ? 0 : 1]
     showAdminToast(err instanceof SyntaxError ? 'Invalid theme_options JSON' : message || err.message, 'error')
   } finally {
@@ -636,20 +583,161 @@ const saveAllSettings = async () => {
 
 const route = useRoute()
 const router = useRouter()
-onMounted(() => {
-  const { focus, ...query } = route.query
-  const entry = settingsCatalog.find(item => item.id === focus && item.section && item.badgeType !== 'page')
-  if (entry) {
-    jumpToSetting(entry.id, entry.section)
-    router.replace({ query: { ...query, section: entry.section } })
-  }
-  loadSettings()
+const zh = computed(() => currentLang.value === 'zh')
+const counts = ref(null)
+const agentTags = ref(),
+  agentDraft = ref(''),
+  emailTags = ref(),
+  emailDraft = ref('')
+const mode = ref('worker'),
+  login = ref(false),
+  globalShield = ref(false)
+const extraHosts = computed({
+  get: () =>
+    security.cf_waf_panel_hosts
+      .split(',')
+      .filter((h) => h && h !== panel)
+      .join(','),
+  set: (v) => (security.cf_waf_panel_hosts = [...new Set([panel, ...v.split(',').filter(Boolean)])].join(','))
 })
+function routing(s, staticMode, adminTs, visitorTs, dns) {
+  const keys = [
+    ...Object.keys(security),
+    ...Object.keys(publication),
+    'visitor_only_hosts',
+    'ua',
+    'auto_discovery',
+    'is_public'
+  ]
+  return {
+    ...Object.fromEntries(keys.map((k) => [k, s[k]])),
+    static_visitor_mode: staticMode,
+    extraAdmin: s.cf_waf_panel_hosts.split(',').some((h) => h && h !== panel),
+    panel,
+    login: adminTs,
+    global: visitorTs,
+    cf_dns_enabled: dns
+  }
+}
+const draft = computed(() =>
+  routing(
+    {
+      ...security,
+      ...publication,
+      ua: form.ua,
+      visitor_only_hosts: form.visitor_only_hosts,
+      is_public: String(form.is_public),
+      auto_discovery: String(form.auto_discovery)
+    },
+    mode.value,
+    login.value,
+    globalShield.value,
+    form.cf_dns_enabled
+  )
+)
+const saved = computed(() =>
+  routing(
+    baseline.value,
+    baseline.value.static_visitor_mode,
+    turnstileOn.value,
+    form.turnstile_enabled,
+    baseline.value.cf_dns_enabled === 'true'
+  )
+)
+const plan = computed(() => routePlan(draft.value))
+const granted = computed(
+  () => Object.keys(allPermissions).filter((k) => report.value?.capabilities?.[k]?.status === 'ok').length
+)
+const actionProps = computed(() => ({ apiIndex: props.apiIndex, dirty: dirty.value || saving.value || checking.value }))
+const bound = computed(() => baseline.value?.static_visitor_mode === 'static')
+const hostModes = computed(() => [
+  { value: 'dedicated', label: zh.value ? '独立 Host ☆ 建议' : 'Dedicated Host ☆' },
+  { value: 'follow_admin', label: zh.value ? '跟随管理侧 Host ↗' : 'Follow Admin ↗' }
+])
+function changeVisitor(value) {
+  if (bound.value && value === 'follow_admin') return showAdminToast(t('svBinding'), 'error')
+  security.visitor_host_mode = value
+  if (value === 'follow_admin') {
+    form.visitor_only_hosts = visitorDraft.value = ''
+    mode.value = 'worker'
+  }
+}
+function changeAgent(value) {
+  security.agent_host_mode = value
+  if (value === 'follow_admin') {
+    security.agent_report_hosts = security.agent_report_host = agentDraft.value = ''
+    security.agent_report_host_only = false
+  }
+}
+function updateAgent(value) {
+  security.agent_report_hosts = value
+  security.agent_report_host = value.split(',')[0]
+  if (!value) security.agent_report_host_only = false
+}
+function validEmail(value) {
+  try {
+    return !!normalizeSecuritySettings({ cf_access_emails: [security.cf_access_emails, value].filter(Boolean).join(',') })
+      .cf_access_emails
+  } catch {
+    return false
+  }
+}
+watch([() => security.cf_access_enabled, report], ([enabled, r]) => {
+  if (enabled && !security.cf_access_team_domain && r?.accessTeamDomain) security.cf_access_team_domain = r.accessTeamDomain
+})
+function applyAccess(data) {
+  const patch = {
+    cf_access_enabled: !!data.appId,
+    cf_access_app_id: data.appId || '',
+    cf_access_aud: data.aud || '',
+    cf_access_team_domain: data.teamDomain || security.cf_access_team_domain
+  }
+  Object.assign(security, patch)
+  baseline.value = { ...baseline.value, ...patch }
+}
+async function applyShield() {
+  if (dirty.value) return showAdminToast(t('need_save'), 'error')
+  if (locked.value || !matrix.value.gates.turnstile.ready) return openWizard('turnstile')
+  includeVisitorHosts.value = globalShield.value && !plan.value.r2
+  if (login.value) await setup(includeVisitorHosts.value ? 'global' : 'login')
+  else if (turnstileOn.value) await toggleTurnstile(false)
+  login.value = turnstileOn.value
+  globalShield.value = form.turnstile_enabled
+}
+watch(
+  activeSettingsSection,
+  async (section) => {
+    if (section !== 'cloudflare' || counts.value) return
+    const { data } = await adminPost({ action: 'list' }, props.apiIndex)
+    if (Array.isArray(data?.servers)) {
+      const rows = data.servers
+      counts.value = {
+        actualServerCount: rows.length,
+        publicServerCount: rows.filter((r) => !isTrue(r.is_hidden)).length,
+        dailyReports: rows.reduce((n, r) => n + 86400 / (Number(r.report_interval) || 60), 0)
+      }
+    }
+  },
+  { immediate: true }
+)
+watch(
+  () => route.query.focus,
+  () => {
+    const { focus, ...query } = route.query
+    const entry = settingsCatalog.find((item) => item.id === focus && item.section && item.badgeType !== 'page')
+    if (entry) {
+      jumpToSetting(entry.id, entry.section)
+      router.replace({ query: { ...query, section: entry.section } })
+    }
+  },
+  { immediate: true }
+)
+onMounted(loadSettings)
 </script>
 
 <template>
   <div class="settings-page flex min-h-[calc(100vh-56px)] supports-[height:100dvh]:min-h-[calc(100dvh-56px)] flex-col">
-    <div :inert="saving || loading" class="mx-auto w-full max-w-[880px] flex-1 space-y-4 px-3 py-5 pb-12 sm:px-6">
+    <div :inert="saving || loading" :class="activeSettingsSection==='cloudflare'&&activeAdminTab==='settings'?'max-w-[1280px]':'max-w-[880px]'" class="mx-auto w-full flex-1 space-y-4 px-3 py-5 pb-12 sm:px-6">
       <div v-if="loading && !baseline" class="flex items-center justify-center gap-2 py-20 text-xs text-muted-foreground">
         <Icon icon="tabler:loader-2" width="18" height="18" class="animate-spin text-emerald-500" />
         <span>{{ t('loading') }}</span>
@@ -938,207 +1026,443 @@ onMounted(() => {
             <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsCloudflare') }}</h1>
             <p class="mt-1 text-xs text-muted-foreground">{{ t('cfSectionSubtitle') }}</p>
           </div>
-          <CloudflareArchitectureDiagram />
-          <CollapsibleSection id="cf_token_template" default-open icon="tabler:key" :title="t('cfUnifiedCredTitle')"
-            :badge="report ? matrix.matrix.filter(item => item.ok).length + '/6' : t(savedToken ? 'status_unchecked' : 'apiMissing')"
-            :tone="matrix.matrix.every(item => item.ok) ? 'on' : 'warning'">
-            <fieldset :disabled="checking" class="min-w-0 space-y-3">
-              <label for="cf-token" class="block">Cloudflare API Token</label>
-              <div class="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <SecretField write-only id="cf-token" data-setting-id="cloudflare_token" v-model="form.cloudflare_token"
-                  :saved="savedToken" :maxlength="256" :placeholder="t('cfPasteToken')" />
-                <button data-setting-id="cf_token_check" type="button" class="min-h-9 rounded-lg px-4 font-semibold"
-                  :class="dirty ? 'action' : 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950'"
-                  @click="verify()">{{ t(checking ? 'checking' : report && !selection ? 'recheck' : 'verifySave') }}</button>
-              </div>
-              <p class="hint">{{ t('helpToken') }}</p>
-              <p v-if="failure" role="alert" class="notice">{{ failure }}</p>
-              <div v-if="selection || accounts.length > 1" data-setting-id="cloudflare_account_id">
-                <label for="account-choice">{{ t('selectAccount') }}</label>
-                <input v-if="accounts.length > 10" v-model="accountSearch" type="search" class="setting-input" :placeholder="t('searchAccount')">
-                <select id="account-choice" class="setting-input cf-select" :value="form.cloudflare_account_id"
-                  @change="verify($event.target.value)">
-                  <option disabled value="">{{ t('selectAccount') }}</option>
-                  <option v-for="item in filteredAccounts" :key="item.id" :value="item.id">{{ item.name }} ({{ accountLabel(item.id) }})</option>
-                </select>
-              </div>
-              <p v-else-if="report && form.cloudflare_account_id" class="inline-block max-w-full rounded-lg bg-muted px-3 py-2">
-                {{ t('boundAccount') }}{{ accounts[0]?.name ? ' · ' + accounts[0].name : '' }} ({{ accountLabel(form.cloudflare_account_id) }})
-              </p>
-              <CollapsibleSection v-if="manual" id="manual_account" :title="t('manualAccount')" :subtitle="t('noAccount')">
-                <label class="block">Cloudflare Account ID
-                  <input v-model.trim="manualId" class="setting-input" maxlength="32" autocomplete="off">
-                </label>
-                <p class="hint"><a :href="cloudflareDashboard" class="underline" target="_blank" rel="noopener noreferrer">{{ t('cfDashboard') }} ↗</a> · {{ t('accountFormat') }}</p>
-                <button type="button" class="action" @click="verify(manualId)">{{ t('bindAccount') }}</button>
-              </CollapsibleSection>
-            </fieldset>
-            <div v-if="legacy" class="notice space-y-2">
-              <p>{{ t('legacyHint') }}</p>
-              <label v-if="savedToken" class="flex items-center gap-2"><input type="checkbox" v-model="cleanup">{{ t('cleanup') }}</label>
-            </div>
-            <TokenWizard :report="report" :target="wizard" @open="wizard = ''" @close="wizard = null" />
-            <div class="space-y-2" aria-live="polite">
-              <p v-if="checkedTime" class="hint tabular-nums">{{ t('lastChecked') }} {{ checkedTime }}</p>
-              <DependencyChips class="!grid sm:grid-cols-2 md:grid-cols-3" :items="matrix.matrix" />
-              <div class="space-y-1 border-t border-border pt-3 text-xs">
-                <strong>{{ t('svOptional') }}</strong>
-                <p v-for="key in optionalFeatures" :key="key" class="hint">{{ consoleGroups[key][1] }} ·
-                  {{ t(report?.capabilities?.[key]?.status === 'ok' ? 'svOK' : report?.capabilities?.[key]?.status === 'not_enabled' ? 'svInactive' : report?.capabilities?.[key]?.status === 'missing' ? 'svMissing' : 'status_unchecked') }}
-                </p>
-                <a v-if="report?.r2NotEnabled" class="underline" :href="activationLink(form.cloudflare_account_id)" target="_blank" rel="noopener noreferrer">{{ t('svOpen') }} ↗</a>
-              </div>
-              <p v-if="report?.capabilities?.dns?.ok"  class="hint">{{ t('dnsRead') }}</p>
-              <div v-if="report?.missingKeys?.length" class="notice flex flex-wrap items-center justify-between gap-2">
-                <span>{{ t('missingKeys', { n: report.missingKeys.length }) }}</span>
-                <button type="button" class="action text-foreground" @click="openWizard()">{{ t('fullToken') }} ↗</button>
-              </div>
-            </div>
-          </CollapsibleSection>
-          <section data-setting-id="cf_integrations" :data-integration-locked="locked" tabindex="-1" class="space-y-3 rounded-xl border border-border bg-muted/50 p-3 text-xs sm:p-4">
-            <header class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="text-base font-semibold">{{ t('integrations') }}</h2>
-              <span :class="locked ? 'notice' : 'signal'">{{ t(locked ? 'integrationLocked' : 'integrationReady') }}</span>
-            </header>
-            <div v-if="locked" class="notice flex flex-wrap items-center justify-between gap-2">
-              <span>{{ reason }}</span>
-              <button v-if="!checking" data-unlock type="button" class="action text-foreground" @click="focusCredential">{{ t(selection ? 'selectAccount' : 'goToken') }} ↑</button>
-            </div>
-            <LockedControlGuard :locked="locked" :reason="reason" hide-lock-icon :visible-reason="false">
-              <div class="space-y-3">
-                <CollapsibleSection id="cf_quota_test" v-bind="gate('analytics')" icon="tabler:chart-bar" :title="t('cfVerifyQuotaTitle')">
-                  <button type="button" :disabled="d1Loading || !canQueryQuota" class="action" @click="queryD1">
-                    {{ t(d1Loading ? 'loading' : 'cfQueryQuotaBtn') }}
+          <CloudflareArchitectureDiagram
+            :draft="draft"
+            :saved="saved"
+            :report="report"
+            :count="d1Usage?.actualServerCount ?? counts?.actualServerCount"
+          />
+          <div
+            data-setting-id="cf_integrations"
+            class="routing space-y-4 rounded-2xl border border-orange-500/50 bg-orange-500/[.025] p-2 text-sm sm:p-4"
+          >
+            <h2>Cloudflare API · {{ zh ? '托管能力' : 'Managed services' }}</h2>
+            <CollapsibleSection
+              id="cf_token_template"
+              default-open
+              icon="tabler:key"
+              :title="t('cfUnifiedCredTitle')"
+              :badge="report ? granted + '/11' : t(savedToken ? 'status_unchecked' : 'apiMissing')"
+              :tone="granted === 11 ? 'on' : 'warning'"
+            >
+              <fieldset :disabled="checking" class="min-w-0 space-y-3">
+                <label for="cf-token" class="block">Cloudflare API Token</label>
+                <div class="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+                  <SecretField
+                    write-only
+                    id="cf-token"
+                    data-setting-id="cloudflare_token"
+                    v-model="form.cloudflare_token"
+                    :saved="savedToken"
+                    :maxlength="256"
+                    :placeholder="t('cfPasteToken')"
+                  />
+                  <button
+                    data-setting-id="cf_token_check"
+                    type="button"
+                    class="min-h-9 rounded-lg px-4 font-semibold"
+                    :class="
+                      dirty ? 'action' : 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950'
+                    "
+                    @click="verify()"
+                  >
+                    {{ t(checking ? 'checking' : report && !selection ? 'recheck' : 'verifySave') }}
                   </button>
-                  <!-- Fixed 2-Column Today vs Yesterday 5-Bar Quota Comparison -->
-                  <div v-if="d1Usage" class="grid grid-cols-1 gap-6 md:grid-cols-2">
-                    <div
-                      v-for="panel in [
-                        { title: t('cfQuotaTodayTitle'), badge: t('cfQuotaRealtimeBadge'), rows: todayQuotaRows },
-                        { title: t('cfQuotaYesterdayTitle'), badge: t('cfQuotaFullDayBadge'), rows: yesterdayQuotaRows }
-                      ]"
-                      :key="panel.title"
-                      class="space-y-3.5"
+                </div>
+                <p class="hint">{{ t('helpToken') }}</p>
+                <p v-if="failure" role="alert" class="notice">{{ failure }}</p>
+                <div v-if="selection || accounts.length > 1" data-setting-id="cloudflare_account_id">
+                  <label for="account-choice">{{ t('selectAccount') }}</label>
+                  <input
+                    v-if="accounts.length > 10"
+                    v-model="accountSearch"
+                    type="search"
+                    class="setting-input"
+                    :placeholder="t('searchAccount')"
+                  />
+                  <select
+                    id="account-choice"
+                    class="setting-input cf-select"
+                    :value="form.cloudflare_account_id"
+                    @change="verify($event.target.value)"
+                  >
+                    <option disabled value="">{{ t('selectAccount') }}</option>
+                    <option v-for="item in filteredAccounts" :key="item.id" :value="item.id">
+                      {{ item.name }} ({{ accountLabel(item.id) }})
+                    </option>
+                  </select>
+                </div>
+                <p v-else-if="report && form.cloudflare_account_id" class="inline-block max-w-full rounded-lg bg-muted px-3 py-2">
+                  {{ t('boundAccount') }}{{ accounts[0]?.name ? ' · ' + accounts[0].name : '' }} ({{
+                    accountLabel(form.cloudflare_account_id)
+                  }})
+                </p>
+                <CollapsibleSection v-if="manual" id="manual_account" :title="t('manualAccount')" :subtitle="t('noAccount')">
+                  <label class="block"
+                    >Cloudflare Account ID
+                    <input v-model.trim="manualId" class="setting-input" maxlength="32" autocomplete="off" />
+                  </label>
+                  <p class="hint">
+                    <a :href="cloudflareDashboard" class="underline" target="_blank" rel="noopener noreferrer"
+                      >{{ t('cfDashboard') }} ↗</a
                     >
-                      <div class="flex items-center justify-between border-b border-border/60 pb-2">
-                        <span class="font-bold text-foreground">{{ panel.title }}</span>
-                        <span class="text-xs text-muted-foreground">{{ panel.badge }}</span>
-                      </div>
-
-                      <div v-for="row in panel.rows" :key="row.key" class="space-y-1.5 tabular-nums">
-                        <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                          <span class="font-medium text-foreground">{{ row.label }}</span>
-                          <div class="flex items-baseline gap-2 font-mono">
-                            <span class="text-muted-foreground">{{ row.usedText }} / {{ row.limitText }}</span>
-                            <span
-                              class="w-11 text-right font-semibold"
-                              :class="row.pct >= 90 ? 'text-rose-500' : row.pct >= 70 ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'"
-                            >
-                              {{ row.pct.toFixed(1) }}%
-                            </span>
-                          </div>
-                        </div>
-                        <div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            class="h-full rounded-full motion-safe:transition-[width] duration-200"
-                            :class="quotaBarTone(row.pct)"
-                            :style="{ width: `${Math.min(100, Math.max(row.pct > 0 ? 1.5 : 0, row.pct))}%` }"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </CollapsibleSection>
-                <IntegrationSwitch id="cf_dns_enabled" icon="tabler:world" :gate="gate('dns')" :title="t('cfDdnsGlobalTitle')"
-                  :enabled="form.cf_dns_enabled" :show="!locked && form.cf_dns_enabled" :busy="saving"
-                  @toggle="setDns('cf_dns_enabled', $event)">
-                  <p class="hint">{{ t('helpDdns') }}</p>
-                  <LockedControlGuard :locked="!savedChannel" :reason="t('notifLockNeedChannel')"
-                    :action-label="t('goChannels')" :action="() => jumpToSetting('notif_channels', 'notifications')">
-                    <div data-setting-id="cf_dns_notify" class="flex items-center justify-between gap-2">
-                      <span>{{ t('cfDdnsNotifyGlobal') }}</span>
-                      <Switch :label="t('cfDdnsNotifyGlobal')" :checked="form.cf_dns_notify" :disabled="saving" @toggle="setDns('cf_dns_notify', $event)" />
-                    </div>
-                    <p class="hint">{{ t('helpDdnsNotify') }}</p>
-                  </LockedControlGuard>
-                  <button type="button" class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} ↗</button>
-                </IntegrationSwitch>
-                <IntegrationSwitch id="sec_turnstile" icon="tabler:shield-check" :gate="gate('turnstile')" :title="t('secTurnstileSectionTitle')"
-                  :enabled="turnstileOn" :show="!locked" :busy="saving" @toggle="toggleTurnstile">
-                  <p class="hint">{{ t('turnstileSub') }}</p>
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span>{{ t('cfTurnstileScopeLabel') }}</span>
-                    <SegmentedControl :model-value="scope" :aria-label="t('cfTurnstileScopeLabel')" :disabled="saving"
-                      :options="[{ value: 'login', label: t('cfTurnstileScopeLogin') }, { value: 'global', label: t('cfTurnstileScopeGlobal') }]"
-                      @update:model-value="changeScope" />
-                  </div>
-                  <template v-if="visitorHosts.length && baseline?.static_visitor_mode !== 'static'">
-                    <label v-if="!turnstileOn" class="flex items-center gap-2">
-                      <input v-model="includeVisitorHosts" type="checkbox">{{ t('includeVisitors') }}
-                    </label>
-                    <button v-else type="button" class="action" @click="includeVisitorHosts = true; setup()">{{ t('syncWidget') }}</button>
-                    <p class="hint">{{ t('visitorHosts') }} · {{ visitorHosts.join(', ') }}</p>
-                  </template>
-                  <div v-if="turnstileOn" class="space-y-2 rounded-lg bg-muted p-3">
-                    <p>Site Key · <code>{{ form.turnstile_site_key }}</code></p>
-                    <p>Secret Key · <code>{{ form.turnstile_secret_key }}</code></p>
-                    <div class="flex flex-wrap gap-2">
-                      <span v-for="host in form.turnstile_managed_widget?.domains" :key="host" class="rounded-md bg-background px-2 py-1">{{ host }}</span>
-                    </div>
-                  </div>
-                  <p v-if="setupError" class="notice" role="alert">{{ setupError }}
-                    <button v-if="needsPermission" type="button" class="action" @click="openWizard('turnstile')">{{ t('cfTurnstileFixTokenBtn') }} ↗</button>
+                    · {{ t('accountFormat') }}
                   </p>
-                  <a class="action" :href="cfTurnstileDashboardUrl" target="_blank" rel="noopener noreferrer">{{ t('cfTurnstileConsoleBtn') }} ↗</a>
-                </IntegrationSwitch>
-                <EdgeProtection :static-mode="baseline?.static_visitor_mode === 'static'" ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
-                  :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="locked" :legacy="legacy"
-                  :waf="report?.capabilities?.waf" :visitors="visitorHosts" v-model:draft="hostDraft" />
-                <CollapsibleSection id="cf_static" default-open icon="tabler:cloud" :title="t('svStatic')"
-                  :badge="baseline?.static_visitor_mode === 'static' ? 'R2' : 'Worker'">
-                  <div data-setting-id="visitor_only_hosts">
-                    <DdnsDomainTagInput ref="visitorTags" v-model="form.visitor_only_hosts" v-model:draft="visitorDraft"
-                      :validate="normalizeFqdnHost" :label="t('visitorHosts')" placeholder="status.example.com" :hint="t('visitorHint')" />
-                    <div v-if="visitorError" role="alert" class="notice space-y-2">
-                      <p>{{ t(visitorError) }}</p>
-                      <button v-if="visitorError === 'visitor_host_requires_public'" type="button" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">{{ t('enablePublic') }} ↗</button>
-                    </div>
-                  </div>
-                  <StaticVisitorPanel v-if="baseline" :config="publication" :form="form" :baseline="baseline"
-                    :report="report" :dirty="dirty" :locked="locked" :api-index="apiIndex" :checking="checking" :failure="failure"
-                    @wizard="openStaticWizard" @check="verify()" @mode="applyPublicationMode" />
+                  <button type="button" class="action" @click="verify(manualId)">{{ t('bindAccount') }}</button>
                 </CollapsibleSection>
+              </fieldset>
+              <div v-if="legacy" class="notice space-y-2">
+                <p>{{ t('legacyHint') }}</p>
+                <label v-if="savedToken" class="flex items-center gap-2"
+                  ><input type="checkbox" v-model="cleanup" />{{ t('cleanup') }}</label
+                >
               </div>
-            </LockedControlGuard>
-          </section>
-        </template>
+              <TokenWizard
+                :required-keys="plan.required"
+                :report="report"
+                :target="wizard"
+                @open="wizard = ''"
+                @close="wizard = null"
+              />
+              <div class="space-y-2" aria-live="polite">
+                <p v-if="checkedTime" class="hint tabular-nums">{{ t('lastChecked') }} {{ checkedTime }}</p>
+                <details>
+                  <summary>{{ zh ? '体检明细' : 'Probe details' }}</summary>
+                  <DependencyChips class="!grid sm:grid-cols-2 md:grid-cols-3" :items="matrix.matrix" />
+                  <p v-for="k in ['workersScripts', 'access', 'r2', 'transform_rules', 'cache_rules']" :key="k" class="hint">
+                    {{ allPermissions[k] }} · {{ report?.capabilities?.[k]?.status || t('status_unchecked') }}
+                  </p>
+                </details>
+                <a
+                  v-if="report?.r2NotEnabled"
+                  class="underline"
+                  :href="activationLink(form.cloudflare_account_id)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >{{ t('svOpen') }} ↗</a
+                >
+                <p v-if="report?.capabilities?.dns?.ok" class="hint">{{ t('dnsRead') }}</p>
+                <div v-if="report?.missingKeys?.length" class="notice flex flex-wrap items-center justify-between gap-2">
+                  <span>{{ t('missingKeys', { n: report.missingKeys.length }) }}</span>
+                  <button type="button" class="action text-foreground" @click="openWizard()">{{ t('fullToken') }} ↗</button>
+                </div>
+              </div>
+            </CollapsibleSection>
 
-        <template v-else-if="activeSettingsSection === 'security'">
-          <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsSecurity') }}</h1>
-          <p class="text-xs text-muted-foreground">{{ t('localSecurity') }}</p>
-          <CollapsibleSection id="visitor_only_hosts" default-open icon="tabler:world" :title="t('visitorHosts')"
-            :badge="visitorPolicy.hosts?.length ? String(visitorPolicy.hosts.length) : t('stateOff')">
-            <DdnsDomainTagInput ref="visitorTags" v-model="form.visitor_only_hosts" v-model:draft="visitorDraft"
-              :validate="normalizeFqdnHost" :label="t('visitorHosts')" placeholder="status.example.com" :hint="t('visitorHint')" />
-            <div v-if="visitorError" role="alert" class="notice space-y-2">
-              <p>{{ t(visitorError) }}</p>
-              <button v-if="visitorError === 'visitor_host_requires_public'" type="button" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">{{ t('enablePublic') }} ↗</button>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 rounded-lg p-2 text-xs"
-              :class="baseline?.static_visitor_mode === 'static' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'text-muted-foreground'">
-              {{ t(baseline?.static_visitor_mode === 'static' ? 'svHosted' : 'svWorkerHint') }}
-              <button type="button" class="action" @click="jumpToSetting('cf_static', 'cloudflare')">{{ t(baseline?.static_visitor_mode === 'static' ? 'svManage' : 'svPromote') }} ↗</button>
-            </div>
-          </CollapsibleSection>
-          <SecurityCenter :form="security" :is-public="form.is_public" :baseline="baseline" :integrated="!!savedToken || legacy" v-model:ua="form.ua" :api-index="apiIndex" :panel="panel" />
-          <CollapsibleSection id="auto_discovery" :title="t('discoveryTitle')" :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')" :tone="form.auto_discovery ? 'on' : 'neutral'">
-              <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
-                <span class="font-medium text-foreground">{{ t('settingsAutoDiscovery') }}</span>
-                <input v-model="form.auto_discovery" type="checkbox" class="size-4 accent-emerald-600">
-              </label>
-          </CollapsibleSection>
-        </template>
+            <section class="space-y-4">
+              <h2>01 · {{ zh ? '管理侧' : 'Admin' }}</h2>
+              <div data-setting-id="cf_waf_panel_hosts">
+                <strong>{{ zh ? '管理员专用 Host' : 'Admin hosts' }}</strong>
+                <p class="my-2">🔒 {{ panel }}</p>
+                <DdnsDomainTagInput
+                  ref="edge"
+                  v-model="extraHosts"
+                  v-model:draft="hostDraft"
+                  :validate="normalizeFqdnHost"
+                  :label="t('protectedHosts')"
+                  :hint="t('helpHosts')"
+                  placeholder="admin.example.com"
+                />
+                <CloudflareAction v-bind="actionProps" side="admin" :hosts="extraHosts || panel" />
+              </div>
+              <label data-setting-id="admin_waf_enabled"
+                ><input type="checkbox" v-model="security.admin_waf_enabled" /> Edge WAF</label
+              >
+              <div
+                data-setting-id="cf_waf_rate_limit_enabled"
+                v-if="security.admin_waf_enabled"
+                class="flex flex-wrap items-center gap-3"
+              >
+                <label
+                  ><input type="checkbox" v-model="security.cf_waf_rate_limit_enabled" />
+                  {{ zh ? '每 IP 10 秒限流' : 'Requests per IP / 10s' }}</label
+                >
+                <SegmentedControl
+                  v-if="security.cf_waf_rate_limit_enabled"
+                  v-model="security.cf_waf_rate_limit_10s"
+                  aria-label="Rate"
+                  :options="['30', '60', '120'].map((value) => ({ value, label: value }))"
+                />
+              </div>
+              <div data-setting-id="cf_access_enabled" class="space-y-3 border-t border-border pt-3">
+                <label
+                  ><input
+                    type="checkbox"
+                    v-model="security.cf_access_enabled"
+                    @change="!security.cf_access_enabled && (emailDraft = '')"
+                  />
+                  Zero Trust · Cloudflare Access</label
+                >
+                <p class="hint">
+                  {{
+                    zh
+                      ? '50 用户内免费。修改域名、上报路径或策略后请保存并重新同步。关闭本地开关不会删除云端应用。'
+                      : 'Free for 50 users. Save and sync after policy or route changes. Disabling locally keeps the cloud app.'
+                  }}
+                </p>
+                <template v-if="security.cf_access_enabled">
+                  <strong>{{ zh ? '允许管理员邮箱' : 'Allowed administrator emails' }}</strong>
+                  <DdnsDomainTagInput
+                    data-setting-id="cf_access_emails"
+                    ref="emailTags"
+                    :validate-list="validEmail"
+                    v-model="security.cf_access_emails"
+                    v-model:draft="emailDraft"
+                    :validate="validEmail"
+                    :invalid-label="zh ? '邮箱无效或超过 20 个' : 'Invalid email or over 20 entries'"
+                    :label="zh ? '管理员邮箱' : 'Admin emails'"
+                    :hint="zh ? '最多 20 个有效邮箱' : 'Up to 20 valid emails'"
+                    placeholder="admin@example.com"
+                  />
+                  <p v-if="emailDraft && !validEmail(emailDraft)" class="notice">
+                    {{ zh ? '邮箱无效或超过 20 个' : 'Invalid email or over 20 entries' }}
+                  </p>
+                  <SegmentedControl
+                    data-setting-id="cf_access_scope"
+                    aria-label="Access scope"
+                    v-model="security.cf_access_scope"
+                    :options="[
+                      { value: 'admin_path', label: '/admin*' },
+                      { value: 'whole_host', label: zh ? '整个管理 Host' : 'Whole Host' }
+                    ]"
+                  />
+                  <label
+                    >{{ zh ? '团队域' : 'Team domain'
+                    }}<input
+                      data-setting-id="cf_access_team_domain"
+                      class="setting-input"
+                      v-model.trim="security.cf_access_team_domain"
+                      placeholder="team.cloudflareaccess.com"
+                  /></label>
+                  <label
+                    ><input data-setting-id="cf_access_skip_password" type="checkbox" v-model="security.cf_access_skip_password" />
+                    {{ zh ? '通过 Access 后免重输密码' : 'Skip password after Access' }}</label
+                  >
+                  <p class="hint">
+                    {{
+                      zh
+                        ? 'Tier 2 改密、轮换等高危操作仍需复验本地密码。'
+                        : 'Tier 2 changes and rotation still require the local password.'
+                    }}
+                  </p>
+                </template>
+                <CloudflareAction
+                  v-bind="actionProps"
+                  :enabled="security.cf_access_enabled"
+                  :managed="!!security.cf_access_app_id"
+                  @reload="applyAccess"
+                />
+              </div>
+              <div data-setting-id="sec_turnstile" class="space-y-2">
+                <label
+                  ><input type="checkbox" v-model="login" @change="!login && (globalShield = false)" /> Turnstile ·
+                  {{ zh ? '管理登录 3 秒盾' : 'Admin login' }}</label
+                >
+                <p class="hint">
+                  {{
+                    zh
+                      ? '游客验证同时保护管理登录。切换后单独应用。'
+                      : 'Visitor verification includes login. Apply changes separately.'
+                  }}
+                </p>
+                <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
+                <a class="action" :href="cfTurnstileDashboardUrl" target="_blank" rel="noopener noreferrer"
+                  >{{ t('cfTurnstileConsoleBtn') }} ↗</a
+                >
+                <p v-if="setupError" class="notice">{{ setupError }}</p>
+                <p v-if="turnstileOn" class="hint">
+                  Secret · {{ form.turnstile_secret_key }} · {{ form.turnstile_managed_widget?.domains?.join(', ') }}
+                </p>
+              </div>
+              <SurgeShield :form="security" :is-public="form.is_public" :api-index="apiIndex" :panel="panel" />
+            </section>
+            <section class="space-y-4" data-setting-id="visitor_host_mode">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2>02 · {{ zh ? '游客侧' : 'Visitors' }}</h2>
+                <span :class="form.is_public ? 'signal' : 'notice'">{{
+                  form.is_public ? (zh ? '已公开' : 'Public') : zh ? '未公开' : 'Private'
+                }}</span>
+                <button v-if="!form.is_public" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">
+                  {{ t('enablePublic') }} ↗
+                </button>
+              </div>
+              <SegmentedControl
+                aria-label="Visitor Host"
+                :model-value="security.visitor_host_mode"
+                :options="hostModes"
+                @update:model-value="changeVisitor"
+              />
+              <template v-if="plan.visitor">
+                <div data-setting-id="visitor_only_hosts">
+                  <strong>{{ t('visitorHosts') }}</strong>
+                  <DdnsDomainTagInput
+                    ref="visitorTags"
+                    v-model="form.visitor_only_hosts"
+                    v-model:draft="visitorDraft"
+                    :validate="normalizeFqdnHost"
+                    :label="t('visitorHosts')"
+                    placeholder="status.example.com"
+                    :hint="t('visitorHint')"
+                  />
+                  <div v-if="visitorError" role="alert" class="notice space-y-2">
+                    <p>{{ t(visitorError) }}</p>
+                    <button
+                      v-if="visitorError === 'visitor_host_requires_public'"
+                      type="button"
+                      class="action"
+                      @click="jumpToSetting('sec_advanced', '', 'account')"
+                    >
+                      {{ t('enablePublic') }} ↗
+                    </button>
+                  </div>
+                </div>
 
+                <div data-setting-id="cf_static" class="space-y-3">
+                  <SegmentedControl
+                    data-focus-anchor
+                    aria-label="Visitor mode"
+                    :model-value="mode"
+                    :options="[
+                      { value: 'static', label: zh ? 'R2 静态 ☆ 建议' : 'R2 Static ☆' },
+                      { value: 'worker', label: 'Worker SSR' }
+                    ]"
+                    @update:model-value="bound ? showAdminToast(t('svBinding'), 'error') : (mode = $event)"
+                  />
+                  <p class="hint">
+                    {{
+                      plan.r2
+                        ? zh
+                          ? '静态请求不经过 Worker。请预检并部署，切回 SSR 前先回退绑定。'
+                          : 'Bypasses Worker. Provision after preflight. Roll back before switching to SSR.'
+                        : zh
+                          ? 'SSR 请求会消耗 Worker 额度，建议启用 WAF 和 Turnstile。'
+                          : 'SSR uses Worker quota. Enable WAF and Turnstile.'
+                    }}
+                  </p>
+                  <StaticVisitorPanel
+                    v-if="plan.r2"
+                    :server-count="d1Usage?.publicServerCount ?? counts?.publicServerCount ?? 0"
+                    :config="publication"
+                    :form="form"
+                    :baseline="baseline"
+                    :report="report"
+                    :dirty="dirty"
+                    :locked="locked"
+                    :api-index="apiIndex"
+                    :checking="checking"
+                    :failure="failure"
+                    @wizard="openStaticWizard"
+                    @check="verify()"
+                    @mode="applyPublicationMode"
+                  />
+
+                  <CloudflareAction v-else v-bind="actionProps" side="visitor" :hosts="form.visitor_only_hosts" />
+                </div>
+                <label v-if="!plan.r2" data-setting-id="visitor_waf_enabled"
+                  ><input type="checkbox" v-model="security.visitor_waf_enabled" /> Edge WAF</label
+                >
+              </template>
+              <p v-else class="hint">
+                {{
+                  zh ? '共用管理域和 Worker，独立域与 R2 静态发布不可用。' : 'Shared Worker and host. R2 requires a dedicated host.'
+                }}
+              </p>
+              <div v-if="!plan.r2" data-setting-id="visitor_turnstile">
+                <label
+                  ><input type="checkbox" v-model="globalShield" @change="globalShield && (login = true)" /> Turnstile ·
+                  {{ zh ? '游客 3 秒盾（含管理登录）' : 'Visitors and admin login' }}</label
+                >
+                <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
+              </div>
+            </section>
+            <section class="space-y-4" data-setting-id="agent_host_mode">
+              <h2>03 · {{ zh ? '节点上报侧' : 'Agents' }}</h2>
+              <SegmentedControl
+                aria-label="Agent Host"
+                :model-value="security.agent_host_mode"
+                :options="hostModes"
+                @update:model-value="changeAgent"
+              />
+              <div v-if="plan.agent" data-setting-id="agent_report_host">
+                <strong>{{ t('reportHost') }}</strong>
+                <DdnsDomainTagInput
+                  ref="agentTags"
+                  data-setting-id="agent_report_hosts"
+                  :model-value="security.agent_report_hosts"
+                  @update:model-value="updateAgent"
+                  v-model:draft="agentDraft"
+                  :label="t('reportHost')"
+                  :validate="normalizeFqdnHost"
+                  :hint="t('helpHost')"
+                  placeholder="ingest.example.com"
+                />
+                <CloudflareAction v-bind="actionProps" side="agent" :hosts="security.agent_report_hosts" />
+              </div>
+              <label data-setting-id="agent_waf_enabled"
+                ><input type="checkbox" v-model="security.agent_waf_enabled" /> Edge WAF · Path + UA</label
+              >
+              <SecurityCenter
+                :form="security"
+                :is-public="form.is_public"
+                :baseline="baseline"
+                :integrated="!!savedToken || legacy"
+                v-model:ua="form.ua"
+                :api-index="apiIndex"
+                :panel="panel"
+              />
+              <CollapsibleSection
+                id="auto_discovery"
+                :title="t('discoveryTitle')"
+                :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')"
+                :tone="form.auto_discovery ? 'on' : 'neutral'"
+              >
+                <label
+                  class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30"
+                >
+                  <span class="font-medium text-foreground">{{ t('settingsAutoDiscovery') }}</span>
+                  <input v-model="form.auto_discovery" type="checkbox" class="size-4 accent-emerald-600" />
+                </label>
+              </CollapsibleSection>
+
+              <EdgeProtection
+                :static-mode="bound"
+                :form="security"
+                :api-index="apiIndex"
+                :panel="panel"
+                :dirty="dirty"
+                :saving="saving"
+                :route-gate="gate('workers_routes')"
+                :checking="locked"
+                :legacy="legacy"
+                :visitors="visitorHosts"
+              />
+            </section>
+            <RulesSummaryPanel :api-index="apiIndex" :dirty="dirty || legacy || checking" :report="report" />
+            <CloudflareQuotaPanel
+              :draft="draft"
+              :usage="d1Usage"
+              :counts="counts"
+              :busy="d1Loading"
+              @refresh="canQueryQuota ? queryD1() : openWizard('analytics')"
+            />
+            <CollapsibleSection id="cf_dns_enabled" :title="zh ? 'Cloudflare DDNS 自动同步' : 'Cloudflare DDNS sync'">
+              <label><input type="checkbox" v-model="form.cf_dns_enabled" /> {{ t('cfDdnsGlobalTitle') }}</label>
+              <p class="hint">{{ t('helpDdns') }}</p>
+              <LockedControlGuard
+                :locked="!savedChannel"
+                :reason="t('notifLockNeedChannel')"
+                :action-label="t('goChannels')"
+                :action="() => jumpToSetting('notif_channels', 'notifications')"
+              >
+                <label data-setting-id="cf_dns_notify"
+                  ><input type="checkbox" v-model="form.cf_dns_notify" /> {{ t('cfDdnsNotifyGlobal') }}</label
+                >
+                <p class="hint">{{ t('helpDdnsNotify') }}</p>
+              </LockedControlGuard>
+              <button class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} ↗</button>
+            </CollapsibleSection>
+          </div>
+        </template>
         <!-- ==================== 5. PING NODES ==================== -->
         <template v-else-if="activeSettingsSection === 'ping'">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -1207,6 +1531,9 @@ onMounted(() => {
 </template>
 <style>
 @reference "../../styles/main.css";
+.routing > section { @apply min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5; }
+.routing h2 { @apply text-base font-semibold; }
+.routing label:has(input[type=checkbox]) { @apply flex cursor-pointer items-center gap-2; }
 .settings-page .hint { @apply mt-1 block basis-full text-xs font-normal leading-relaxed text-muted-foreground wrap-anywhere; }
 .settings-page .guide { @apply rounded-lg border border-border bg-muted/35 px-3 py-2.5; }
 .settings-page summary { @apply cursor-pointer font-semibold; }

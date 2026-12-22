@@ -1,96 +1,76 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Icon } from '@iconify/vue'
 import { buildCloudflareTokenTemplateUrl } from '../../utils/adminApi.js'
-import {
-  consoleGroups, optionalFeatures, optionalPermissions,
-  features,
-  permissions,
-  templateKeys,
-  upgradeFeatures
-} from './cloudflare.js'
-import { t } from './i18n.js'
-
-const props = defineProps({ report: Object, target: { type: String, default: null } })
+import { allPermissions, consoleGroups } from './cloudflare.js'
+import { currentLang, t } from './i18n.js'
+const props = defineProps({
+  target: { type: String, default: null },
+  report: Object,
+  requiredKeys: { type: Array, default: () => [] }
+})
 defineEmits(['open', 'close'])
 const open = computed(() => props.target !== null)
-const selected = ref([...features])
-
-watch(() => props.target, target => {
-  selected.value = target ? upgradeFeatures(props.report, target) : [...features]
-}, { immediate: true })
-
-const rows = computed(() => {
-  const keys = templateKeys({ features: selected.value })
-  return [...features, ...optionalFeatures].filter(key => keys.includes(permissions[key] || optionalPermissions[key]))
-})
-const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.value }))
+const zh = computed(() => currentLang.value === 'zh')
+const minimal = ref(false)
+watch(
+  () => props.target,
+  () => (minimal.value = false)
+)
+const url = computed(() =>
+  buildCloudflareTokenTemplateUrl({ features: minimal.value ? props.requiredKeys : undefined })
+)
 </script>
-
 <template>
-  <div data-setting-id="cf_wizard" class="rounded-xl border border-input" @reveal-setting="!open && $emit('open')"
-    @keydown.esc.stop="$emit('close')">
-    <div class="px-3 pt-3">
-      <a :href="url" class="action"
-        target="_blank" rel="noopener noreferrer">{{ t(open ? 'goCreate' : 'createDedicated') }} ↗</a>
+  <div data-setting-id="cf_wizard" @reveal-setting="$emit('open')" @keydown.esc="$emit('close')">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <a class="action" :href="url" target="_blank" rel="noopener noreferrer"
+        >{{
+          minimal
+            ? zh
+              ? '按需创建 Token'
+              : 'Create scoped token'
+            : zh
+              ? '一键创建 CFSMX 最完整权限 Token (11项)'
+              : 'Create full CFSMX token (11 permissions)'
+        }}
+        ↗</a
+      >
+      <button data-focus-anchor :aria-expanded="open" @click="$emit(open ? 'close' : 'open')">
+        {{ t('customToken') }} {{ open ? '−' : '+' }}
+      </button>
     </div>
-    <button type="button" data-focus-anchor class="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-muted"
-      :aria-expanded="open" aria-controls="token-options" @click="$emit(open ? 'close' : 'open')">
-      <Icon icon="tabler:wand" width="20" class="shrink-0" />
-      <span class="flex-1">
-        <strong class="block text-sm">{{ t('customToken') }}</strong>
-      </span>
-      <Icon icon="tabler:chevron-down" width="18" class="cf-chevron shrink-0" />
-    </button>
-    <div id="token-options" class="cf-collapse-grid" :data-open="open" :inert="!open">
+    <div class="cf-collapse-grid" :data-open="open" :inert="!open">
       <div class="cf-collapse-inner">
-        <div class="space-y-3 border-t border-border p-3 sm:p-4">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="mr-auto text-xs font-medium text-muted-foreground">{{ t('userTokenHint') }}</span>
-            <button type="button" class="action" @click="selected = [...features]">{{ t('allFeatures') }}</button>
-            <button v-if="report" type="button" class="action" @click="selected = upgradeFeatures(report)">{{ t('upgradeFeatures') }}</button>
-          </div>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <label v-for="key in features" :key="key" class="flex items-center gap-3 rounded-lg border p-3"
-              :class="[selected.includes(key) ? 'border-emerald-600 bg-accent' : 'border-border',
-                target === key ? 'ring-2 ring-ring' : '', key === 'zones' ? 'cursor-not-allowed' : 'cursor-pointer']">
-              <Icon v-if="key === 'zones'" icon="tabler:lock" width="16" class="shrink-0" />
-              <input v-else type="checkbox" v-model="selected" :value="key">
-              <span>{{ t('feature_' + key) }}
-                <span v-if="report?.missingKeys?.includes(permissions[key]) || (key === 'turnstile' && report?.capabilities?.turnstile?.unsupportedByAccountToken)"
-                  class="text-rose-800 dark:text-rose-200"> · {{ t('status_denied') }}</span>
-                <span class="mt-1 block font-normal text-muted-foreground">
-                  {{ key === 'workers_routes' ? 'DNS · Edit + ' : '' }}{{ consoleGroups[key].slice(1).join(' · ') }}
-                </span>
-              </span>
-            </label>
-          </div>
-          <fieldset class="space-y-2 rounded-lg border border-border p-3">
-            <legend>{{ t('svOptional') }}</legend>
-            <p class="hint">{{ t('svPayment') }}</p>
-            <label v-for="key in optionalFeatures" :key="key" class="flex items-center gap-2">
-              <input type="checkbox" v-model="selected" :value="key">
-              {{ consoleGroups[key].slice(1).join(' · ') }}
-            </label>
-          </fieldset>
-          <details open>
-            <summary class="cursor-pointer py-2 font-medium">{{ t('svTable') }} · {{ rows.length }}/9</summary>
-          <table class="w-full text-left wrap-anywhere" aria-live="polite">
-            <thead class="bg-muted text-muted-foreground">
-              <tr><th v-for="label in ['scopeColumn', 'groupColumn', 'levelColumn']" :key="label" class="p-2 font-medium">{{ t(label) }}</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="key in rows" :key="key" class="border-b border-border">
-                <td class="px-2 py-1.5">{{ consoleGroups[key][0] }}</td>
-                <td class="px-2 py-1.5">{{ consoleGroups[key][1] }}</td>
-                <td class="px-2 py-1.5">{{ consoleGroups[key][2] }}</td>
-              </tr>
-            </tbody>
-          </table>
-          </details>
-          <p class="hint leading-5">{{ t('manualHint') }} {{ t('scopeHint') }}</p>
-        </div>
+        <label class="flex items-center gap-2 py-3"
+          ><input v-model="minimal" type="checkbox" />{{
+            zh ? '仅按当前已选功能最小权限' : 'Only required permissions'
+          }}
+          ({{ requiredKeys.length }})</label
+        >
+        <p class="hint">{{ t('userTokenHint') }}</p>
+        <table class="w-full text-left text-xs">
+          <tbody>
+            <tr v-for="(row, k) in consoleGroups" :key="k" class="border-b border-border">
+              <td v-for="cell in row" :key="cell" class="py-2">{{ cell }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
+    </div>
+    <p class="hint my-2">
+      {{
+        zh
+          ? '当前所需权限 · 只读体检无法验证写入能力，+ 表示待核验或补权'
+          : 'Required · Read probes cannot verify writes. + means check or upgrade.'
+      }}
+    </p>
+    <div class="flex flex-wrap gap-1">
+      <span
+        v-for="k in requiredKeys"
+        :key="k"
+        :class="report?.capabilities?.[k]?.status === 'ok' ? 'signal' : 'notice'"
+        >{{ report?.capabilities?.[k]?.status === 'ok' ? '✓' : '+' }} {{ allPermissions[k] }}</span
+      >
     </div>
   </div>
 </template>

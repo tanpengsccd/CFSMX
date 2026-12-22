@@ -2,7 +2,7 @@
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, h, inject, nextTick, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { settingsSections } from '../components/admin/navigation.js'
+import { settingsSections, legacySecurity } from '../components/admin/navigation.js'
 import AdminLoginView from '../components/admin/AdminLoginView.vue'
 import { useAdminSession } from '../composables/useAdminSession.js'
 import { areAdminRouteQueriesEqual, buildAdminRouteQuery, buildConsumedTokenQuery, parseTokenPrefill, resolveAdminTab } from '../utils/adminApi.js'
@@ -82,6 +82,13 @@ const syncQueryToSession = () => {
   syncingFromRoute = true
   try {
     const q = route.query || {}
+    const legacy = legacySecurity(q.section, route.hash)
+    if (legacy) {
+      activeAdminTab.value = 'settings'
+      activeSettingsSection.value = 'cloudflare'
+      router.replace({query:{...q, tab:'settings', section:'cloudflare', focus:q.focus || legacy}})
+      return
+    }
     if (q.apiIndex !== undefined && q.apiIndex !== '') {
       const idx = Number(q.apiIndex)
       if (Number.isInteger(idx) && idx >= 0) {
@@ -128,7 +135,7 @@ const syncSessionToQuery = () => {
   }
 }
 
-watch(() => route.query, syncQueryToSession, { immediate: true })
+watch(() => route.fullPath, syncQueryToSession, { immediate: true })
 
 // Keep URL hash query (?tab=...&section=...) in sync whenever admin tab or settings section changes,
 // so pressing Cmd+R / F5 reloads the exact active page instead of jumping back to a stale query param.

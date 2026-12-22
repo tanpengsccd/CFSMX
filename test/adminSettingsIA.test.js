@@ -36,7 +36,7 @@ after(async () => server?.close())
 
 test('后台一级菜单、设置分组、命令索引和 URL 白名单一致', () => {
   assert.deepEqual(Object.keys(adminTabs), ['servers', 'settings', 'account', 'apiMcp', 'database', 'themeStore'])
-  assert.deepEqual(Object.keys(settingsSections), ['display', 'notifications', 'cloudflare', 'security', 'ping'])
+  assert.deepEqual(Object.keys(settingsSections), ['display', 'notifications', 'cloudflare', 'ping'])
   for (const tab of Object.keys(adminTabs)) {
     assert.equal(resolveAdminTab(tab), tab)
     assert.ok(settingsCatalog.some(entry => entry.tab === tab && entry.badgeType === 'page'))
@@ -46,7 +46,7 @@ test('后台一级菜单、设置分组、命令索引和 URL 白名单一致', 
     assert.ok(areAdminRouteQueriesEqual(query, buildAdminRouteQuery({}, query)))
     assert.ok(settingsCatalog.some(entry => entry.section === section && entry.badgeType === 'page'))
   }
-  const previous = { tab: 'settings', section: 'security', apiIndex: '2' }
+  const previous = { tab: 'settings', section: 'cloudflare', apiIndex: '2' }
   const account = buildAdminRouteQuery(previous, { tab: 'account', apiIndex: 2 })
   assert.deepEqual(account, { tab: 'account', apiIndex: '2' })
   assert.deepEqual(buildAdminRouteQuery(account, account), account)
@@ -79,7 +79,7 @@ test('全部折叠区都有唯一双语命令和正确的路由归属', () => {
     assert.ok(item.titleZh && item.titleEn && item.keywords && item.pathZh && item.pathEn)
   }
   for (const [name, section] of Object.entries({
-    AdminAccountView: 'account', SecurityCenter: 'security', SurgeShield: 'security',
+    AdminAccountView: 'account', SecurityCenter: 'cloudflare', SurgeShield: 'cloudflare',
     EdgeProtection: 'cloudflare', ResourceAlertRules: 'notifications', AdminSettingsView: ''
   })) {
     const source = component(name)
@@ -95,7 +95,7 @@ test('全部折叠区都有唯一双语命令和正确的路由归属', () => {
   assert.equal(entries.get('cf_dns_notify').section, 'cloudflare')
   assert.equal(entries.get('sec_turnstile').section, 'cloudflare')
   assert.equal(entries.get('sec_credentials').tab, 'account')
-  assert.equal(entries.get('ua').section, 'security')
+  assert.equal(entries.get('ua').section, 'cloudflare')
   assert.doesNotMatch(component('SecurityCenter'), /<EdgeProtection|passkey_list|jwt_secret/)
 })
 
@@ -136,7 +136,7 @@ test('命令与解锁跳转等到设置就绪，再展开、聚焦、滚动并�
   jumpToSetting('agent_report_host', 'security')
   await nextTick()
   assert.deepEqual(events, [])
-  assert.equal(useAdminSession().activeSettingsSection.value, 'security')
+  assert.equal(useAdminSession().activeSettingsSection.value, 'cloudflare')
   loading.value = false
   await nextTick()
   await nextTick()
@@ -158,7 +158,7 @@ test('锁定控件同时使用 fieldset disabled 和 inert，解锁入口独立�
 test('保存校验失败时两种接口能定位到同一配置区', () => {
   for (const [error, code, target] of [
     ['invalidAppPassword', 'invalid_app_password', ['app_password', '', 'account']],
-    ['invalidUserAgent', 'invalid_user_agent', ['ua', 'security']],
+    ['invalidUserAgent', 'invalid_user_agent', ['ua', 'cloudflare']],
     ['invalidPingNodeFormat', 'invalid_ping_node', ['ping_nodes', 'ping']],
     ['turnstileSecretKeyRequired', 'turnstile_secret_key_required', ['sec_turnstile', 'cloudflare']],
     ['notificationWebhookUrlRequired', 'webhook_url_required', ['notif_channels', 'notifications']]
@@ -270,7 +270,7 @@ test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列'
   assert.match(component('NotificationChannelFields'), /channel\.type === 'webhook' && key === 'body'/)
 })
 
-test('内嵌向导仅保留用户级外链，6 项模板键含 challenge_widgets:edit 与 zone_waf:edit 且无误导性补勾徽标', async () => {
+test('内嵌向导仅保留用户级外链，11 项模板键含 challenge_widgets:edit 与 zone_waf:edit 且无误导性补勾徽标', async () => {
   const extractPerms = markup => {
     const rawHref = markup.match(/href="([^"]+)"/)?.[1]?.replace(/&amp;/g, '&') || ''
     return JSON.parse(new URL(rawHref).searchParams.get('permissionGroupKeys'))
@@ -283,7 +283,7 @@ test('内嵌向导仅保留用户级外链，6 项模板键含 challenge_widgets
   assert.equal(targetedPerms.some(p => p.key === 'turnstile'), false)
   assert.doesNotMatch(html, /role="radiogroup"/)
   assert.doesNotMatch(html, /to=\/:account\/api-tokens/)
-  assert.equal(html.match(/<td /g).length, 9)
+  assert.equal(html.match(/<td /g).length, 33)
   assert.match(html, /Account<\/td>.*Turnstile Sites \(Turnstile\)<\/td>.*Edit<\/td>/s)
   assert.doesNotMatch(html, /data-manual-verify-badge|data-manual-verify-tip/)
   assert.match(html, /aria-expanded="true"/)
@@ -295,7 +295,7 @@ test('内嵌向导仅保留用户级外链，6 项模板键含 challenge_widgets
   assert.ok(fullPerms.some(p => p.key === 'challenge_widgets' && p.type === 'edit'))
   assert.ok(fullPerms.some(p => p.key === 'zone_waf' && p.type === 'edit'))
   assert.equal(fullPerms.some(p => p.key === 'turnstile'), false)
-  assert.equal(fullHtml.match(/<td /g).length, 18)
+  assert.equal(fullHtml.match(/<td /g).length, 33)
   assert.doesNotMatch(fullHtml, /data-manual-verify-badge|data-manual-verify-tip/)
 
   const css = read('styles/main.css')
@@ -336,8 +336,8 @@ test('防护三档采用后端范围，标准档沿用五项原始默认值，�
   }
   const custom = securityForm({ surge_shield_req_10s: 101, cf_waf_rate_limit_10s: 77 })
   assert.deepEqual(changedSettings(custom, securityForm(custom), 'example.com'), {})
-  const edge = component('EdgeProtection')
-  assert.match(edge, /value: '30'.*value: '60'.*value: '120'/)
+  const edge = component('AdminSettingsView') + component('RulesSummaryPanel')
+  assert.match(edge, /'30'.*'60'.*'120'/)
   assert.match(edge, /id="waf_manual"/)
   const surge = component('SurgeShield')
   assert.doesNotMatch(surge, /\[15, 30, 60\]/)
@@ -350,13 +350,13 @@ test('防护三档采用后端范围，标准档沿用五项原始默认值，�
 test('默认用户令牌、低频高级项和单层管理入口', async () => {
   const wizard = await render('TokenWizard', { target: null })
   assert.match(wizard, /<a .*permissionGroupKeys=.*aria-expanded="false".*inert/s)
-  assert.equal(wizard.match(/<td /g).length, 18)
+  assert.equal(wizard.match(/<td /g).length, 33)
   const dashboard = read('views/Dashboard.vue')
   assert.doesNotMatch(dashboard, /AutoDiscoveryModal|refreshCacheBtn|viewMode = null|toggleColumnPin|@filter=/)
   assert.match(dashboard, /offlineLast: !canReorder.value/)
   assert.match(component('AddServerModal'), /<AutoDiscoveryPanel/)
-  assert.match(component('AutoDiscoveryPanel'), /'security', 'auto_discovery'/)
-  assert.match(component('AdminSettingsView'), /=== 'cloudflare'">.*<EdgeProtection.*=== 'security'">.*id="visitor_only_hosts".*<SecurityCenter.*id="auto_discovery"/s)
+  assert.match(component('AutoDiscoveryPanel'), /'cloudflare', 'auto_discovery'/)
+  assert.match(component('AdminSettingsView'), /=== 'cloudflare'">.*id="visitor_only_hosts".*<SecurityCenter.*id="auto_discovery"/s)
   assert.match(component('AdminThemeStoreView'), /themeVisitorTitle.*<CollapsibleSection id="advanced_admin_theme"/s)
   for (const [name, ids] of Object.entries({
     EditServerModal: ['node_probes', 'node_agent', 'node_extra', 'node_overage'],
@@ -372,10 +372,9 @@ test('默认用户令牌、低频高级项和单层管理入口', async () => {
   assert.doesNotMatch(read('components/ColumnManagerPopover.vue'), /toggle-pin|tabler:pin/)
 })
 
-test('双菜单归属和命令类型一致，凭据卡只在无账户时提供手填兜底', () => {
+test('统一菜单归属和命令类型一致，凭据卡只在无账户时提供手填兜底', () => {
   for (const [section, ids] of Object.entries({
-    cloudflare: ['cf_quota_test', 'cf_dns_enabled', 'sec_turnstile', 'cf_ingest_route', 'cf_visitor_route', 'sec_edge'],
-    security: ['visitor_only_hosts', 'sec_report', 'sec_surge', 'auto_discovery']
+    cloudflare: ['cf_quota_test', 'cf_dns_enabled', 'sec_turnstile', 'cf_ingest_route', 'cf_visitor_route', 'sec_edge', 'visitor_only_hosts', 'sec_report', 'sec_surge', 'auto_discovery']
   })) {
     for (const id of ids) assert.equal(settingsCatalog.find(item => item.id === id)?.section, section)
   }
@@ -384,10 +383,11 @@ test('双菜单归属和命令类型一致，凭据卡只在无账户时提供�
   }
   const source = component('AdminSettingsView')
   assert.match(source, /v-if="manual" id="manual_account"[\s\S]*v-model.trim="manualId"/)
-  assert.doesNotMatch(source, /v-model(?:\.trim)?="form\.(?:cloudflare_account_id|cf_dns_zone_id|turnstile_secret_key|cf_dns_enabled)"/)
-  assert.match(source, /data-setting-id="cf_integrations"[\s\S]*<LockedControlGuard :locked="locked"[^>]*hide-lock-icon[\s\S]*id="cf_quota_test"[\s\S]*<IntegrationSwitch id="cf_dns_enabled"[\s\S]*<IntegrationSwitch id="sec_turnstile"[\s\S]*<EdgeProtection[\s\S]*<\/LockedControlGuard>/)
-  assert.match(component('EdgeProtection'), /zones\.value\.every/)
-  assert.match(component('EdgeProtection'), /visitorZones/)
+  assert.doesNotMatch(source, /v-model(?:\.trim)?="form\.(?:cloudflare_account_id|cf_dns_zone_id|turnstile_secret_key)"/)
+  assert.doesNotMatch(source, /<LockedControlGuard :locked="locked"/)
+  assert.match(source, /<CloudflareArchitectureDiagram.*<RulesSummaryPanel.*<CloudflareQuotaPanel.*id="cf_dns_enabled"/s)
+  assert.match(component('RulesSummaryPanel'), /zones\.value\.every/)
+  assert.match(component('RulesSummaryPanel'), /visitorZones/)
 })
 
 test('大容器锁只有一层可聚焦触发器，子项开关始终处于禁用的 fieldset 内', async () => {
@@ -420,7 +420,7 @@ test('游客域标签拆分和去重，防自锁错误定位到本地域名页�
     visitor_host_requires_public: { isPublic: false }
   })) {
     assert.equal(validateVisitorHostPolicy({ ...policy, ...overrides }).code, code)
-    assert.deepEqual(settingErrorTarget({ code }), ['visitor_only_hosts', 'security'])
+    assert.deepEqual(settingErrorTarget({ code }), ['visitor_only_hosts', 'cloudflare'])
   }
   const router = read('router/index.js')
   assert.match(router, /router\.beforeEach[\s\S]*admin\|login[\s\S]*await loadSiteConfigsOnce\(\)[\s\S]*visitor_only === true[\s\S]*path: '\/', replace: true/)

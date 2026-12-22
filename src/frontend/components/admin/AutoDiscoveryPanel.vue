@@ -48,7 +48,7 @@ const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAg
   <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">
       <strong>{{ t('autoDiscoveryBtn') }} · {{ t(enabled ? 'stateOn' : 'stateOff') }}</strong>
-      <a class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" :href="adminSettingUrl(apiIndex, 'security', 'auto_discovery')">{{ t('manageDiscovery') }} ↗</a>
+      <a class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" :href="adminSettingUrl(apiIndex, 'cloudflare', 'auto_discovery')">{{ t('manageDiscovery') }} ↗</a>
       <p v-if="!enabled" class="basis-full text-amber-900 dark:text-amber-200">{{ t('autoDiscoveryDisabledWarn') }}</p>
     </div>
     <div class="space-y-3">

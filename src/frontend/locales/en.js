@@ -232,7 +232,7 @@ export default {
   navSettings: 'Settings',
   navSettingsDisplay: 'Appearance & Display',
   navSettingsNotifications: 'Alerts & notifications',
-  navSettingsCloudflare: "Cloudflare API & protection",
+  navSettingsCloudflare: "Cloudflare Routing & Security",
   shieldStatic: 'Snapshot',
   shieldSaving: 'Guest data saver',
   shieldProtect: 'Surge protection',
@@ -519,7 +519,7 @@ export default {
   ddnsEnableSub: 'Auto-sync all bound domains below whenever public IP changes',
 
   // Cloudflare Simplified Unified Token & Quota
-  cfSectionSubtitle: "Verify the token to discover accounts and zones. Each feature uses its own permissions.",
+  cfSectionSubtitle: "Plan routes, review permissions and save before syncing cloud changes.",
   cfMasterRunning: 'Active',
   cfMasterStopped: 'Off',
   cfUnifiedCredTitle: "Cloudflare API credentials",

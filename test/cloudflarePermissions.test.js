@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildCloudflareTokenTemplateUrl } from '../src/frontend/utils/adminApi.js'
-import { features, permissions, permissionMatrix, upgradeFeatures, hasSplitCredentials, unifyCredentials } from '../src/frontend/components/admin/cloudflare.js'
+import { allPermissions, features, permissions, permissionMatrix, upgradeFeatures, hasSplitCredentials, unifyCredentials } from '../src/frontend/components/admin/cloudflare.js'
 import { changedSettings, tokenMask } from '../src/frontend/components/admin/securitySettings.js'
 
 const options = { token: true, accountId: 'b'.repeat(32), host: 'ingest.example.com' }
@@ -22,8 +22,8 @@ test('按功能创建用户级模板固定 Zone Read，叠加权限去重并限�
     assert.equal(url.searchParams.get('name'), 'CFSMX')
     return JSON.parse(url.searchParams.get('permissionGroupKeys')).map(({ key, type }) => key + ':' + type)
   }
-  assert.deepEqual(template(), Object.values(permissions))
-  assert.deepEqual(template({}), Object.values(permissions))
+  assert.deepEqual(template(), Object.values(allPermissions))
+  assert.deepEqual(template({}), Object.values(allPermissions))
   assert.deepEqual(template({ features: [], accountId: 'bad' }), ['zone:read'])
   assert.deepEqual(template({ features: ['workers_routes', 'dns'], permissions: ['dns:edit'], accountId: options.accountId }),
     ['zone:read', 'dns:edit', 'workers_routes:edit'])

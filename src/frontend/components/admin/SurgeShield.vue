@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <CollapsibleSection id="sec_surge" default-open icon="tabler:activity-heartbeat" :title="t('surgeTitle')" :subtitle="t('surgeSub')"
+  <CollapsibleSection id="sec_surge" icon="tabler:activity-heartbeat" :title="t('surgeTitle')" :subtitle="t('surgeSub')"
     :badge="modes.find(item => item.value === form.surge_shield_mode)?.label" :tone="form.surge_shield_mode === 'off' ? 'neutral' : 'on'">
     <p v-if="!isPublic" class="notice">{{ t('privateShield') }}</p>
     <div data-setting-id="surge_shield_mode" class="flex flex-wrap items-center gap-1">

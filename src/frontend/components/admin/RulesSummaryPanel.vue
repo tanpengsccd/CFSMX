@@ -1,0 +1,278 @@
+<script setup>
+import { computed, nextTick, ref, watch } from 'vue'
+import { adminPost, copyTextToClipboard } from '../../utils/adminApi.js'
+import { currentLang, t } from './i18n.js'
+import DangerConfirmModal from './DangerConfirmModal.vue'
+import { parseOverride } from './wafOverride.js'
+const props = defineProps({ apiIndex: Number, dirty: Boolean, report: Object })
+const zh = computed(() => currentLang.value === 'zh')
+const modal = ref(),
+  busy = ref(false),
+  result = ref(),
+  history = ref([]),
+  text = ref(''),
+  confirmed = ref(false),
+  message = ref(''),
+  restore = ref(),
+  reviewed = ref(false),
+  ai = ref(),
+  prompt = ref('')
+const override = computed(() => parseOverride(text.value))
+const zones = computed(() => (result.value ? [result.value, ...(result.value.visitorZones || [])] : []))
+const canApply = computed(
+  () =>
+    reviewed.value &&
+    zones.value.every(
+      (z) => z.success && z.zoneName && z.slotStatus && !z.slotStatus.overflow && z.custom?.diff && z.rate?.diff &&
+        z.preflight?.zone && z.preflight?.custom && z.preflight?.rate
+    )
+)
+let revision = 0
+function reset() {
+  revision++
+  reviewed.value = confirmed.value = false
+  restore.value = result.value = null
+}
+watch(text, reset)
+watch([() => props.dirty, () => props.report], () => {
+  reset()
+  prompt.value = ''
+  history.value = []
+})
+function download(b) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(b.snapshot, null, 2)], { type: 'application/json' }))
+  link.download = b.filename || 'waf-backup.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+}
+async function run(action, args = {}) {
+  if (busy.value) return
+  if (props.dirty) {
+    message.value = t('need_save')
+    return
+  }
+  const version = revision
+  const write = ['cf_waf_apply', 'cf_waf_remove', 'cf_waf_restore'].includes(action) && !args.dryRun
+  if (write) {
+    if (!canApply.value || (action === 'cf_waf_apply' && text.value && !confirmed.value)) return
+    if (
+      !(await modal.value.confirm(
+        action,
+        zones.value.map((z) => z.zoneName).join(', '),
+        zh.value
+          ? '将修改线上规则。全量替换可能移除非托管规则，请核对 Diff。'
+          : 'Review the diff. Full replacement can remove unmanaged rules.',
+        action === 'cf_waf_apply' && !text.value ? '' : 'CONFIRM'
+      )) ||
+      version !== revision
+    )
+      return
+  }
+  busy.value = true
+  message.value = ''
+  try {
+    const res = await adminPost({ action, ...args }, props.apiIndex, { timeoutMs: 60000 })
+    const data = res.data || res.cloudflareResult || { error: res.error, message: res.message }
+    const backups = [data, ...(data.visitorZones || [])].map((z) => z.backup).filter((b) => b?.snapshot)
+    backups.forEach(download)
+    if (version !== revision) return
+    message.value = [
+      data.success ? '✓' : data.error || res.error,
+      data.message,
+      data.auditWarning,
+      data.details && JSON.stringify(data.details),
+      ...(data.warnings || []),
+      ...(data.written || []),
+      backups.length ? (zh.value ? '已发起下载备份' : 'Backup downloads started') + ' × ' + backups.length : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    if (action === 'cf_waf_backup_list') history.value = data.backups || []
+    else if (action !== 'cf_waf_backup_download') {
+      reset()
+      result.value = data
+      if (args.dryRun) restore.value = args
+      reviewed.value = !write && data.success
+      if (!args.customRulesOverride) prompt.value = data.aiMergePrompt || ''
+      if (data.slotStatus?.overflow && ai.value) ai.value.open = true
+      if (write) history.value = []
+    }
+  } finally {
+    busy.value = false
+  }
+}
+async function previewSaved() {
+  text.value = ''
+  await nextTick()
+  return run('cf_waf_preview')
+}
+async function upload(e) {
+  const file = e.target.files[0]
+  if (!file) return
+  e.target.value = ''
+  try {
+    await run('cf_waf_restore', { dryRun: true, backupJson: JSON.parse(await file.text()) })
+  } catch {
+    message.value = 'Invalid JSON'
+  }
+}
+async function copy() {
+  message.value = (await copyTextToClipboard(prompt.value)) ? '✓ Copied' : 'Copy failed'
+}
+</script>
+<template>
+  <section data-setting-id="sec_edge" class="space-y-3">
+    <h2>{{ zh ? '各侧规则汇总与备份恢复' : 'Rules, backups & restore' }}</h2>
+    <p class="hint">
+      {{
+        zh
+          ? '按已保存配置预览。写入前自动备份，跨 Zone 分别下载。静态规则由 R2 面板部署。'
+          : 'Preview saved settings. Automatic per-zone backup downloads before changes. Deploy static rules via R2.'
+      }}
+    </p>
+    <p v-if="message || busy" class="notice" role="status">{{ busy ? t('loading') : message }}</p>
+    <fieldset :disabled="busy" class="min-w-0 space-y-3">
+      <button class="action" @click="previewSaved">
+        {{ zh ? '读取各 Zone 并预览' : 'Preview zones' }}
+      </button>
+      <div v-for="(z, i) in zones" :key="i" class="space-y-2">
+        <strong
+          >{{ z.zoneName }} {{ z.error }} {{ z.slotStatus?.overflow ? '⚠ Overflow' : '' }}
+          {{ z.warnings?.join(' · ') }}</strong
+        >
+        <pre v-if="i && z.aiMergePrompt">{{ z.aiMergePrompt }}</pre>
+        <div class="flex flex-wrap gap-2">
+          <span
+            v-for="chip in [
+              'WAF Custom ' + (z.slotStatus?.used ?? '—') + '/5',
+              'Rate Limiting ' +
+                (z.rate?.diff ? (z.fullZoneOverride ? 0 : z.rate.count) + z.rate.diff.after.length : '—') +
+                '/1',
+              'Transform ' + (z.staticRules?.length ? 1 : 0),
+              'Cache ' + (z.staticRules?.length ? 3 : 0)
+            ]"
+            :key="chip"
+            class="rounded-md bg-muted p-2"
+            >{{ chip }}</span
+          >
+        </div>
+        <p v-if="z.compressionApplied || z.slotStatus?.compressed" class="notice">
+          {{ zh ? '项目拦截规则已压缩为 1 条' : 'Project blocks compressed into one rule' }}
+        </p>
+        <details :open="!!restore || !!z.fullZoneOverride">
+          <summary>{{ zh ? '预览规则与 Diff' : 'Preview & diff' }}</summary>
+          <p
+            v-for="rule in [...(z.rules?.custom || []), ...(z.rules?.rate || []), ...(z.staticRules || [])]"
+            :key="rule.ref"
+          >
+            {{ rule.side || 'R2' }} · {{ rule.ref }} · {{ rule.expression }}
+          </p>
+          <div v-for="phase in ['custom', 'rate']" :key="phase">
+            <p v-for="r in z[phase]?.summary" :key="r.ref">
+              {{ zh ? '保留' : 'Keep' }} · {{ r.description || r.ref }}
+            </p>
+            <div class="grid gap-2 md:grid-cols-2">
+              <div v-for="stage in ['before', 'after']" :key="stage">
+                <b>{{ phase }} · {{ stage }}</b>
+                <pre>{{ JSON.stringify(z[phase]?.diff?.[stage], null, 2) }}</pre>
+              </div>
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary>{{ zh ? '合并后最终规则集' : 'Final rules' }}</summary>
+          <p v-for="r in [...(z.custom?.summary || []), ...(z.rate?.summary || [])]" :key="r.ref">
+            {{ zh ? '保留' : 'Keep' }} · {{ r.description || r.ref }}
+          </p>
+          <pre
+            v-for="r in [...(z.mergedRules || []), ...(z.rate?.diff?.after || []), ...(z.staticRules || [])]"
+            :key="r.ref"
+            >{{ r.ref }} · {{ r.charCount ?? r.expression.length }} / 4096
+{{ r.expression }}</pre
+          >
+        </details>
+      </div>
+      <details ref="ai" data-setting-id="waf_manual">
+        <summary>AI · {{ zh ? '主 Zone 全量合并' : 'Replace primary zone rules' }}</summary>
+        <p class="hint">
+          {{
+            zh
+              ? '超限时提供提示词。含敏感域名与路径，不会自动外发。'
+              : 'Prompts appear on overflow. Sensitive hosts and paths are never sent automatically.'
+          }}
+        </p>
+        <pre v-if="prompt">{{ prompt }}</pre>
+        <button v-if="prompt" class="action" @click="copy">{{ zh ? '复制提示词' : 'Copy prompt' }}</button>
+        <textarea
+          v-model.trim="text"
+          aria-label="Custom rules JSON"
+          class="setting-input"
+          rows="5"
+          placeholder="JSON · 1–5 rules"
+        />
+        <p v-if="text && !override" role="alert">Invalid JSON · ref / description / expression / action</p>
+        <button
+          v-if="override"
+          class="action"
+          @click="run('cf_waf_preview', { customRulesOverride: override })"
+        >
+          {{ zh ? '预检完整 Diff' : 'Preview full diff' }}
+        </button>
+      </details>
+      <details data-setting-id="waf_backups">
+        <summary>{{ zh ? '历史 WAF 备份与一键恢复' : 'WAF backup history & restore' }}</summary>
+        <button class="action" @click="run('cf_waf_backup_list')">
+          {{ zh ? '读取历史快照' : 'Load backups' }}
+        </button>
+        <input type="file" accept=".json" class="max-w-full" @change="upload" />
+        <div v-for="b in history" :key="b.id" class="flex flex-wrap items-center gap-2">
+          {{ b.zoneName }} · {{ new Date(b.createdAt).toLocaleString() }}
+          <button class="action" @click="run('cf_waf_backup_download', { backupId: b.id })">↓ JSON</button>
+          <button class="action" @click="run('cf_waf_restore', { backupId: b.id, dryRun: true })">
+            {{ zh ? '预览并恢复' : 'Preview restore' }}
+          </button>
+        </div>
+      </details>
+      <template v-if="canApply">
+        <button v-if="restore" class="action" @click="run('cf_waf_restore', { ...restore, dryRun: false })">
+          {{ zh ? '恢复完整快照' : 'Restore snapshot' }}
+        </button>
+        <div v-else class="flex flex-wrap gap-2">
+          <label v-if="text"
+            ><input type="checkbox" v-model="confirmed" />
+            {{ zh ? '确认覆盖主 Zone 全部自定义规则' : 'Replace all custom rules in the primary zone' }}</label
+          >
+          <button
+            v-if="!text || confirmed"
+            class="action"
+            @click="
+              run('cf_waf_apply', text ? { customRulesOverride: override, confirmFullOverride: true } : {})
+            "
+          >
+            {{ t('syncEdge') }}
+          </button>
+          <button v-if="!text" class="action" @click="run('cf_waf_remove')">{{ t('removeEdge') }}</button>
+        </div></template
+      >
+    </fieldset>
+    <DangerConfirmModal ref="modal" />
+  </section>
+</template>
+<style scoped>
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow: auto;
+  background: var(--muted);
+  padding: 0.75rem;
+  margin-block: 0.5rem;
+  border-radius: 0.5rem;
+}
+summary {
+  cursor: pointer;
+  padding-block: 0.7rem;
+  font-weight: 600;
+}
+</style>

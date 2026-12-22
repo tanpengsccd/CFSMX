@@ -12,6 +12,10 @@ export const securityDefaults = Object.fromEntries(
 )
 
 export function securityForm(settings) {
+  settings = {...settings,
+    visitor_host_mode: settings.visitor_host_mode || (settings.visitor_only_hosts ? 'dedicated':'follow_admin'),
+    agent_host_mode: settings.agent_host_mode || (settings.agent_report_hosts || settings.agent_report_host ? 'dedicated':'follow_admin'),
+    agent_report_hosts: settings.agent_report_hosts || settings.agent_report_host || ''}
   return Object.fromEntries(Object.entries(securityDefaults).map(([key, fallback]) => {
     const value = settings[key] ?? fallback
     if (key === 'cf_waf_token' && value) return [key, tokenMask]

@@ -88,6 +88,8 @@ const handleResponse = async (res, { autoRedirect, apiIndex, baseUrl, triggerTur
       code: errObj?.code || payload?.code || status,
       shield: payload?.shield,
       activationUrl: payload?.activationUrl,
+      ...(payload?.signupUrl || payload?.dashboardUrl || payload?.backup || payload?.visitorZones || payload?.slotStatus || payload?.details
+        ? { cloudflareResult: payload } : {}),
       message: errObj?.message || payload?.message || null,
       status
     }

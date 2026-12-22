@@ -7,7 +7,6 @@ import { generateReportPath, reportLock } from './securitySettings.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import LockedControlGuard from './LockedControlGuard.vue'
 import { jumpToSetting } from './settingFocus.js'
-import SurgeShield from './SurgeShield.vue'
 
 const props = defineProps({ form: Object, baseline: Object, integrated: Boolean, isPublic: Boolean, panel: String, apiIndex: Number })
 const ua = defineModel('ua', { type: String })
@@ -35,14 +34,9 @@ const generate = () => {
 </script>
 
 <template>
-  <CollapsibleSection id="sec_report" icon="tabler:route" :title="t('reportTitle')" :subtitle="t('reportSub')"
+  <CollapsibleSection id="sec_report" default-open icon="tabler:route" :title="t('reportTitle')" :subtitle="t('reportSub')"
     :badge="summary" :tone="form.agent_report_host || form.agent_report_path ? 'on' : 'neutral'">
     <div class="grid gap-4">
-      <div>
-        <label for="report-host">{{ t('reportHost') }}</label>
-        <input id="report-host" data-setting-id="agent_report_host" class="setting-input" v-model.trim="form.agent_report_host" autocomplete="off" spellcheck="false" placeholder="ingest.example.com">
-        <p class="hint">{{ t('helpHost') }}</p>
-      </div>
       <div>
         <label for="report-path">{{ t('reportPath') }}</label>
         <input id="report-path" data-setting-id="agent_report_path" class="setting-input" v-model.trim="form.agent_report_path" autocomplete="off" spellcheck="false" placeholder="/update">
@@ -64,7 +58,7 @@ const generate = () => {
       <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
     </div>
     <div class="divide-y divide-border">
-      <div v-for="[key, title, hint] in switches" :key="key" class="py-2">
+      <div v-for="[key, title, hint] in switches" :key="key" :data-setting-id="key" class="py-2">
         <div class="flex items-center gap-1">
           <strong>{{ title }}</strong>
         </div>
@@ -91,5 +85,4 @@ const generate = () => {
       <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
     </div>
   </CollapsibleSection>
-  <SurgeShield :form="form" :is-public="isPublic" :api-index="apiIndex" :panel="panel" />
 </template>

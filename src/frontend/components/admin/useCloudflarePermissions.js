@@ -117,7 +117,7 @@ export function useCloudflarePermissions(form, security, apiIndex) {
     const { action, actionLabelKey, ready, ...props } = matrix.value.gates[name]
     const onLockAction = () => {
       if (action === 'upgrade') return openWizard(name)
-      if (action === 'host') return jumpToSetting('agent_report_host', 'security')
+      if (action === 'host') return jumpToSetting('agent_report_host', 'cloudflare')
       if (action === 'account') return jumpToSetting('manual_account', 'cloudflare')
       focusCredential()
     }

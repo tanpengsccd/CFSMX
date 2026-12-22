@@ -247,7 +247,7 @@ export const buildAdminRouteQuery = (currentQuery = {}, { tab = 'servers', secti
   next.tab = safeTab
 
   if (safeTab === 'settings') {
-    next.section = VALID_SETTINGS_SECTIONS.has(section) ? section : 'display'
+    next.section = section?.split?.('#')[0] === 'security' ? 'cloudflare' : VALID_SETTINGS_SECTIONS.has(section) ? section : 'display'
   } else if (safeTab === 'servers' && currentQuery?.edit) {
     next.edit = currentQuery.edit
   }

@@ -16,7 +16,7 @@ const props = defineProps({
   report: Object,
   apiIndex: Number,
   dirty: Boolean,
-  locked: Boolean,
+  serverCount: Number, locked: Boolean,
   checking: Boolean,
   failure: String
 })
@@ -40,7 +40,7 @@ const activation = computed(() => {
     ? url
     : activationLink(props.form.cloudflare_account_id)
 })
-const writes = computed(() => estimateStaticWrites(c))
+const writes = computed(() => estimateStaticWrites(c, props.serverCount))
 const actual = computed(() => estimateStaticWrites(c, info.value.monthlyWrites?.serverCount ?? 0))
 const fields = computed(() => [
   ['refresh_sec', 30, 300],

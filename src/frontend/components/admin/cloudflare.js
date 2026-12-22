@@ -8,10 +8,13 @@ export const permissions = {
   workers_routes: 'workers_routes:edit'
 }
 export const optionalPermissions = {
+  workersScripts: 'workers_scripts:edit', access: 'access:edit',
   r2: 'workers_r2:edit', cache_rules: 'cache_settings:edit', transform_rules: 'zone_transform_rules:edit'
 }
 export const optionalFeatures = Object.keys(optionalPermissions)
 export const consoleGroups = {
+  workersScripts: ['Account', 'Workers Scripts', 'Edit'],
+  access: ['Account', 'Access: Apps and Policies', 'Edit'],
   r2: ['Account', 'Workers R2 Storage', 'Edit'],
   cache_rules: ['Zone', 'Cache Settings (Cache Rules)', 'Edit'],
   transform_rules: ['Zone', 'Zone Transform Rules', 'Edit'],
@@ -40,7 +43,7 @@ export function isAccountTokenTurnstileUnsupported(report) {
 
 export function templateKeys({ features: selected, permissions: extra } = {}) {
   const wanted = new Set([permissions.zones])
-  for (const name of selected ?? (extra ? [] : features)) {
+  for (const name of selected ?? (extra ? [] : [...features, ...optionalFeatures])) {
     const key = ({ ddns: 'dns', routes: 'workers_routes', quota: 'analytics' })[name] || name
     if (key === 'workers_routes') wanted.add(permissions.dns)
     wanted.add(permissions[key] || optionalPermissions[key])
@@ -162,4 +165,19 @@ export function unifyCredentials(patch, { legacy, cleanup, hasToken }) {
     })
   }
   return patch
+}
+
+export const allPermissions = {...permissions,...optionalPermissions}
+export function routePlan(s) {
+  const visitor = s.visitor_host_mode === 'dedicated'
+  const agent = s.agent_host_mode === 'dedicated'
+  const r2 = visitor && s.static_visitor_mode === 'static'
+  const required = ['zones','analytics']
+  if (s.extraAdmin || agent || (visitor && !r2)) required.push('workersScripts')
+  if (s.admin_waf_enabled || s.agent_waf_enabled || r2 || (visitor && s.visitor_waf_enabled)) required.push('waf')
+  if (s.cf_access_enabled) required.push('access')
+  if (s.login || (!r2 && s.global)) required.push('turnstile')
+  if (r2) required.push('r2','cache_rules','transform_rules','dns','workers_routes')
+  else if (s.cf_dns_enabled) required.push('dns')
+  return {visitor,agent,r2,required}
 }
