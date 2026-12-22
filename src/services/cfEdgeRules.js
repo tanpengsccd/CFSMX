@@ -85,7 +85,7 @@ export function generateVisitorEdgeRules(visitorHosts, settings, zoneName) {
 
   const custom = [
     makeScopedRule('cfsmx_block_dangerous_and_invalid_ws', scopedVisitors, dangerousPathPredicates().join(' or ')),
-    makeScopedRule(VISITOR_WAF_RULE_REF, scopedVisitors, visitorAllowlistBody())
+    visitorRule(scopedVisitors, settings)
   ];
 
   const rate = [];
@@ -140,7 +140,7 @@ export function generateEdgeRules(settings, panel, zoneName, { visitorHosts = nu
   custom.push(makeScopedRule('cfsmx_path_allowlist', panels, 'not (' + [exact(routes), ...prefixes.map(prefix)].join(' or ') + ')'));
 
   if (sameZoneVisitors.length > 0) {
-    custom.push(makeScopedRule(VISITOR_WAF_RULE_REF, sameZoneVisitors, visitorAllowlistBody()));
+    custom.push(visitorRule(sameZoneVisitors, settings));
   }
 
   const rateScope = sameZoneVisitors.length ? [...panels, ...sameZoneVisitors] : panels;
@@ -153,4 +153,41 @@ export function generateEdgeRules(settings, panel, zoneName, { visitorHosts = nu
     rate.push(rule);
   }
   return { custom, rate };
+}
+
+const assetPrefixes = ['/static/', '/flags/', '/os-icons/', '/files/', '/mikus/'];
+export function visitorRule(scope, settings) {
+  if (settings.static_visitor_mode !== 'static')
+    return makeScopedRule(VISITOR_WAF_RULE_REF, scope, visitorAllowlistBody());
+  const allow = [
+    exact(['/', '/index.html', '/favicon.ico', '/favicon.png', '/manifest.json']),
+    ...['/snapshot/', ...assetPrefixes, '/cdn-cgi/'].map(prefix),
+  ];
+  return makeScopedRule('cfsmx_static_visitor_path_allowlist', scope, 'not (' + allow.join(' or ') + ')');
+}
+export function staticRules(scope, ttl) {
+  const cache = (name, body, edge, browser) => ({
+    ...makeScopedRule('cfsmx_static_cache_' + name, scope, body),
+    action: 'set_cache_settings',
+    action_parameters: {
+      cache: true,
+      edge_ttl: { mode: 'override_origin', default: edge },
+      browser_ttl: { mode: 'override_origin', default: browser },
+    },
+  });
+  return {
+    http_request_transform: [
+      {
+        ...makeScopedRule('cfsmx_static_root_rewrite', scope, path + ' eq "/"'),
+        action: 'rewrite',
+        action_parameters: { uri: { path: { value: '/index.html' } } },
+      },
+    ],
+    http_request_cache_settings: [
+      cache('snapshots', prefix('/snapshot/'), ttl, Math.min(ttl, 15)),
+      cache('index', path + ' eq "/" or ' + path + ' eq "/index.html"', 60, 30),
+      cache('assets', assetPrefixes.map(prefix).join(' or '), 86400, 86400),
+    ],
+    http_request_firewall_custom: [visitorRule(scope, { static_visitor_mode: 'static' })],
+  };
 }

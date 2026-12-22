@@ -130,7 +130,7 @@ function getEnvApiBases(env) {
   return parseCspOrigins(env?.API_BASE || '');
 }
 
-function injectAppearanceSettings(html, settings, env = {}, { isAdmin = false } = {}) {
+export function injectAppearanceSettings(html, settings, env = {}, { isAdmin = false } = {}) {
   let modifiedHtml = stripCspMeta(html);
 
   modifiedHtml = injectTitle(modifiedHtml, settings.site_title || DEFAULT_SITE_TITLE);

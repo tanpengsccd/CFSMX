@@ -6,6 +6,7 @@ export const SHORT_SECRET_MASK = '\u2022\u2022\u2022\u2022\u2022\u2022'; // '•
 export const LEGACY_SECRET_MASK = '***configured***';
 
 export const ADMIN_SECRET_FIELDS = Object.freeze([
+  'static_visitor_put_token',
   'cloudflare_token',
   'turnstile_secret_key',
   'tg_bot_token',

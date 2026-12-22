@@ -1,3 +1,4 @@
+import { staticPaths, staticAction } from '../services/staticActions.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
 import { loadSiteSettings } from '../utils/settings.js';
 import { buildOpenApiSpec } from '../services/openapiSpec.js';
@@ -167,7 +168,7 @@ const API_PATHS = new Set([
   '/me', '/overview', '/servers', '/agent-command/auto-discovery', '/settings',
   '/notifications/test', '/usage', '/themes', '/backup/export', '/backup/import',
   '/maintenance/upgrade-db', '/maintenance/clear-history', '/ddns', '/ddns/sync',
-  '/ddns/test', '/cloudflare/token-check', '/audit-logs'
+  ...Object.keys(staticPaths), '/ddns/test', '/cloudflare/token-check', '/audit-logs'
 ]);
 
 export async function handleApiV1Request(request, env, sys = null, ctx = null) {
@@ -206,6 +207,15 @@ export async function handleApiV1Request(request, env, sys = null, ctx = null) {
 }
 
 async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPath, principal) {
+    if (Object.hasOwn(staticPaths, subPath)) {
+      const action = staticPaths[subPath];
+      const read = action === 'static_visitor_status';
+      if (method !== (read ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
+      if (!(read ? principal.canRead : principal.canMutate)) return errResponse('forbidden', 'Insufficient scope', 403);
+      const body = read ? {} : await readOptionalJsonBody(request, { allowEmpty: true });
+      const result = await staticAction(env, principal, action, body, url.hostname);
+      return result.success ? okResponse(result) : jsonResponse({ ok: false, error: { ...result, code: result.error } }, 422);
+    }
     // GET /api/v1/me (zero D1/DO overhead; reflects cached authenticated principal)
     if (subPath === '/me') {
       if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);

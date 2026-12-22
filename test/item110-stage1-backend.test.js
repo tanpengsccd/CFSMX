@@ -861,6 +861,7 @@ test('旧版 Webhook 地址和请求头在管理端与只读接口均脱敏，�
 
 test('Module 4: get_settings removes plaintext api_secret & masks all secrets; sentinel saves preserve D1; get_agent_install_command masks preview and reveals on demand', async () => {
   const sys = await resetBaseSettings({
+    static_visitor_put_token: 'demo_token_placeholder',
     cloudflare_token: DEMO_CF_TOKEN,
     turnstile_site_key: '0x4AAAAAAA_site_1',
     turnstile_secret_key: '0x4AAAAAAA_turnstile_secret_9999',
@@ -895,6 +896,7 @@ test('Module 4: get_settings removes plaintext api_secret & masks all secrets; s
   assert.equal(getRes.status, 200);
   const rawText = await getRes.text();
   for (const secret of [
+    'demo_token_placeholder',
     DEMO_API_SECRET,
     DEMO_CF_TOKEN,
     '0x4AAAAAAA_turnstile_secret_9999',
@@ -909,6 +911,7 @@ test('Module 4: get_settings removes plaintext api_secret & masks all secrets; s
   assert.equal('api_secret' in getJson, false, 'get_settings must completely remove plaintext api_secret field');
   assert.equal(getJson.api_secret_masked, maskSecretPreview(DEMO_API_SECRET));
   assert.equal(getJson.api_secret_configured, true);
+  assert.equal(getJson.settings.static_visitor_put_token, maskSecretPreview('demo_token_placeholder'));
   assert.equal(getJson.settings.cloudflare_token, maskSecretPreview(DEMO_CF_TOKEN));
   assert.equal(getJson.settings.turnstile_secret_key, maskSecretPreview('0x4AAAAAAA_turnstile_secret_9999'));
   assert.equal(getJson.settings.app_password, maskSecretPreview(DEMO_APP_PWD));
@@ -920,6 +923,7 @@ test('Module 4: get_settings removes plaintext api_secret & masks all secrets; s
     action: 'save_settings',
     settings: {
       site_title: 'Updated With Masked Echo',
+      static_visitor_put_token: getJson.settings.static_visitor_put_token,
       cloudflare_token: getJson.settings.cloudflare_token,
       turnstile_enabled: 'true',
       turnstile_site_key: '0x4AAAAAAA_site_1',
@@ -933,6 +937,7 @@ test('Module 4: get_settings removes plaintext api_secret & masks all secrets; s
   assert.equal(saveSentinelRes.status, 200, await saveSentinelRes.clone().text());
 
   const storedAfterEcho = await loadSiteSettings(db, { forceRefresh: true });
+  assert.equal(storedAfterEcho.static_visitor_put_token, 'demo_token_placeholder');
   assert.equal(storedAfterEcho.cloudflare_token, DEMO_CF_TOKEN);
   assert.equal(storedAfterEcho.turnstile_secret_key, '0x4AAAAAAA_turnstile_secret_9999');
   assert.equal(storedAfterEcho.tg_bot_token, DEMO_TG_TOKEN);

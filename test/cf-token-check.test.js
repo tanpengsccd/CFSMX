@@ -587,3 +587,23 @@ test('Single master token convergence: DDNS/WAF default reuse, legacy dedicated 
   assert.equal(IMPORTABLE_SITE_FIELDS.includes('cloudflare_token'), false);
   assert.ok(IMPORTABLE_SITE_FIELDS.includes('cloudflare_account_id'));
 });
+
+test('静态发布检查独立于核心 6 项，区分 R2 未开通、拒绝与空规则', async () => {
+  const { fetchImpl } = createCfMock();
+  for (const status of [200, 400, 403]) {
+    const result = await checkCloudflareToken({
+      cloudflare_token: DEMO_SAVED_TOKEN, cloudflare_account_id: VALID_ACCOUNT_ID,
+      cf_waf_panel_hosts: 'panel.example.com'
+    }, {}, { fetchImpl: async (url, init) => {
+      if (url.endsWith('/r2/buckets?per_page=1')) return Response.json(status === 200
+        ? { success: true } : { errors: [{ code: status === 400 ? 10042 : 10000 }] }, { status });
+      if (/http_request_(cache_settings|transform)\/entrypoint/.test(url)) return new Response(null, { status: 404 });
+      return fetchImpl(url, init);
+    } });
+    assert.equal(result.allPassed, true);
+    assert.equal(result.staticR2Ready, status === 200);
+    assert.equal(result.r2NotEnabled, status === 400);
+    assert.equal(result.capabilities.r2.status, ({ 200: 'ok', 400: 'not_enabled', 403: 'missing' })[status]);
+    for (const key of ['r2', 'cache_rules', 'transform_rules']) assert.equal(result.capabilities[key].optional, true);
+  }
+});

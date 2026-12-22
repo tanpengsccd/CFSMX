@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { execFileSync, spawn } from 'node:child_process';
@@ -17,7 +18,7 @@ const TEST_API_SECRET = 'demo_docker_api_secret_placeholder_2026';
 const TEST_MCP_API_KEY = 'demo_docker_mcp_key_placeholder_123456';
 
 function ensureFrontendBuilt() {
-  if (!fs.existsSync(distDashboardPath)) {
+  if (!fs.existsSync(distDashboardPath) || !fs.existsSync(path.join(rootDir, 'dist/static/visitor-manifest.json'))) {
     execFileSync(process.execPath, [path.join(rootDir, 'scripts', 'build.js')], {
       cwd: rootDir,
       stdio: 'pipe'
@@ -322,4 +323,24 @@ test('内置产物只走 /static/，访客依赖图无后台分包或 Iconify �
     }
   }
   assert.ok([...visited].some(file => file.includes('/vue-vendor-')));
+});
+
+test('构建产物仅包含公开资源', () => {
+  ensureFrontendBuilt();
+  const { files } = JSON.parse(fs.readFileSync('dist/static/visitor-manifest.json'));
+  for (const re of [/^static\/index-.*\.js$/, /^static\/index-.*\.css$/, /^flags\//, /^os-icons\//])
+    assert.ok(
+      files.some((f) => re.test(f.path)),
+      String(re),
+    );
+  assert.equal(fs.existsSync('dist/.vite'), false);
+  for (const f of files) {
+    assert.doesNotMatch(f.path, /admin|install|\.map$|\.vite\/|^(dashboard|index)\.html|_headers/i);
+    assert.equal(
+      createHash('sha256')
+        .update(fs.readFileSync('dist/' + f.path))
+        .digest('hex'),
+      f.sha256,
+    );
+  }
 });

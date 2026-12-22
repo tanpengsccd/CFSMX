@@ -103,6 +103,7 @@ export default defineConfig({
     }
   },
   build: {
+    manifest: true,
     outDir: 'dist',
     assetsDir: 'static',
     emptyOutDir: true,

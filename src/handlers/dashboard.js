@@ -334,19 +334,35 @@ async function staticResponse(env, sys, shield, id) {
   return createSuccessResponse({ ...server, sysConfig: data.sysConfig, latestReportUpdates: [], shield }, headers);
 }
 
-async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, frozen) {
-  const results = (await getAllServers(env.DB, canViewPrivate)).map(s => withoutPrivateServerFields(s, { includeRealIp: isLoggedIn }));
+export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, frozen, snapshot = false) {
+  // 公开发布必须重新确认可见性，D1 故障时禁止使用旧列表。
+  const rows = snapshot
+    ? (await env.DB.prepare("SELECT * FROM servers WHERE is_hidden = '0' ORDER BY sort_order ASC").all()).results
+    : await getAllServers(env.DB, canViewPrivate);
+  const results = rows.map(s => withoutPrivateServerFields(s, { includeRealIp: isLoggedIn }));
   const sysConfig = buildPublicDisplayConfig(sys);
   
   const serverIds = results.map(server => server.id).filter(Boolean);
-  const [latestMetricsMap, realtimeState, latencyHistory] = await Promise.all([
-    getLatestMetricsForAllServers(env.DB, frozen ? { servers: results } : {}),
+  const [metricsSource, realtimeState, latencyHistory] = await Promise.all([
+    getLatestMetricsForAllServers(env.DB, frozen || snapshot ? { servers: results } : {}),
     frozen ? { latestReportUpdates: [] } : getRealtimeStateForServers(env, serverIds, sys),
-    !frozen && sysConfig.show_three_net_details
+    !frozen && (snapshot || sysConfig.show_three_net_details)
       ? getDashboardLatencyHistory(env.DB, results)
       : Promise.resolve(new Map())
   ]);
+  const latestMetricsMap = snapshot ? new Map(metricsSource) : metricsSource;
   attachLatencyHistoryToServers(results, latencyHistory);
+  if (snapshot) {
+    for (const update of realtimeState.latestReportUpdates) {
+      const time = sample => getLatestReportSampleTimestamp({ samples: [sample] });
+      const sample = update.samples.reduce((a, b) => time(a) > time(b) ? a : b);
+      const timestamp = time(sample) || Number(update.reportTs);
+      const old = latestMetricsMap.get(update.serverId);
+      if (timestamp >= (old?.timestamp || 0)) {
+        latestMetricsMap.set(update.serverId, { ...old, ...sample.data, timestamp });
+      }
+    }
+  }
   
   const now = Date.now();
   let globalOnline = 0;

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { generateVisitorManifest } from './visitor-manifest.js';
 import { execSync } from 'child_process';
 import { stageAgentWrappers } from './stage-agent-wrappers.js';
 import fs from 'fs-extra';
@@ -33,4 +34,5 @@ if (fs.existsSync(indexHtmlPath)) {
   console.log('Renamed index.html → dashboard.html');
 }
 
+generateVisitorManifest(distDir);
 console.log('Build complete!');

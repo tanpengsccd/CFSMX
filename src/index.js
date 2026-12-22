@@ -1,3 +1,4 @@
+import { runScheduledStaticSnapshotPush } from './services/staticSnapshot.js';
 import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
 import { authenticateHarnessRequest } from './middleware/apiToken.js';
@@ -565,6 +566,14 @@ export default {
         debug('[Cron] 开始执行资源负载告警检测');
         await checkResourceAlerts(env, { siteSettings });
         debug('[Cron] 资源负载告警检测完成');
+        try {
+          if (siteSettings.static_visitor_enabled === 'true' && siteSettings.static_visitor_mode === 'static' && siteSettings.is_public === 'true') {
+            const fresh = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
+            await runScheduledStaticSnapshotPush(env, fresh);
+          }
+        } catch {
+          console.warn('[Cron] 静态快照推送失败');
+        }
       }
     } else if (cron === '0 * * * *') {
       if (day === 0 && hour === 0) {

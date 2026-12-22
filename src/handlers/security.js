@@ -1,3 +1,4 @@
+import { staticActions, staticAction } from '../services/staticActions.js';
 import { loadSiteSettings, saveSiteOptions } from '../utils/settings.js';
 import { shieldAction } from '../services/surgeShield.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
@@ -11,11 +12,12 @@ export const SECURITY_ACTIONS = new Set([
   'surge_shield_override',
   'cf_waf_preview',
   'cf_waf_apply',
+  'cf_waf_sync',
   'cf_waf_remove',
   'cf_waf_rollback',
   'cf_ingest_route_provision',
   'cf_visitor_route_provision',
-  'cf_token_check'
+  'cf_token_check', ...staticActions
 ]);
 
 const hasOwn = (obj, key) => Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
@@ -25,6 +27,7 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
   if (!principal.authenticated || !principal.canMutate) {
     return Response.json({ error: 'full_scope_required' }, { status: principal.authenticated ? 403 : 401 });
   }
+  if (staticActions.includes(data.action)) return Response.json(await staticAction(env, principal, data.action, data, new URL(request.url).hostname));
   if (data.action === 'cf_token_check') {
     let saved = sys || {};
     if (env?.DB) {
@@ -84,6 +87,9 @@ export async function handleSecurityAction(request, env, sys, data, ctx) {
       discoveredAccounts: result.discoveredAccounts || [],
       zones: (result.zones || []).slice(0, 50),
       capabilities: result.capabilities,
+      staticR2Ready: result.staticR2Ready,
+      staticR2MissingKeys: result.staticR2MissingKeys,
+      r2NotEnabled: result.r2NotEnabled,
       missingKeys: result.missingKeys || [],
       allPassed: Boolean(result.allPassed)
     };

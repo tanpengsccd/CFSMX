@@ -1,3 +1,4 @@
+import { staticPaths } from './staticActions.js';
 import { CURRENT_VERSION } from '../utils/config.js';
 
 export function buildOpenApiSpec(origin = 'https://localhost:8787') {
@@ -416,6 +417,14 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           responses: { '200': { description: 'Clear history result' } }
         }
       },
+      ...Object.fromEntries(Object.entries(staticPaths).map(([path, action]) => {
+        const read = action === 'static_visitor_status';
+        return ['/api/v1' + path, { [read ? 'get' : 'post']: {
+          operationId: action, summary: action + (read ? ' (read)' : ' (full)'),
+          ...(!read && { requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } } }),
+          responses: { '200': { description: 'Static visitor result' }, '422': { description: 'Validation or upstream failure' } }
+        } }];
+      })),
       '/api/v1/audit-logs': {
         get: {
           operationId: 'listAuditLogs',

@@ -1,3 +1,4 @@
+import { validateStaticPatch } from '../shared/staticVisitor.js';
 import { syncShieldSettings } from '../services/surgeShield.js';
 import { normalizeSecuritySettings } from '../shared/securitySettings.js';
 import { normalizeReportSettings, buildReportUrl } from '../shared/agentReport.js';
@@ -1672,6 +1673,7 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
     }
   }
 
+  if (wantSecrets) settings.static_visitor_put_token = maskSecretPreview(full.static_visitor_put_token);
   const rawApiSecret = String(env.API_SECRET || '').trim();
   const maskedApiSecret = maskSecretPreview(rawApiSecret);
   return {
@@ -1733,6 +1735,7 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
   await initDatabase(env.DB);
   const sys = await loadSettings(env.DB);
 
+  try { validateStaticPatch(patch, sys); } catch (e) { throw new ServiceError(e.code, e.message, 422); }
   const effectiveVisitorHostsRaw = patch.visitor_only_hosts !== undefined
     ? patch.visitor_only_hosts
     : (sys.visitor_only_hosts || '');

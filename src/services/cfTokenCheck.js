@@ -1,3 +1,60 @@
+import { r2Disabled, r2Message } from '../shared/staticVisitor.js';
+export const CF_STATIC_R2_CAPABILITY_ORDER = Object.freeze(['r2', 'cache_rules', 'transform_rules']);
+export const CF_STATIC_KEYS = Object.freeze({
+  r2: 'workers_r2_storage:edit',
+  cache_rules: 'cache_rules:edit',
+  transform_rules: 'zone_transform_rules:edit',
+});
+async function staticChecks(token, account, zone, opts) {
+  const paths = [
+    account && '/accounts/' + account + '/r2/buckets?per_page=1',
+    ...['http_request_cache_settings', 'http_request_transform'].map(
+      (phase) => zone && '/zones/' + encodeURIComponent(zone) + '/rulesets/phases/' + phase + '/entrypoint',
+    ),
+  ];
+  const entries = await Promise.all(
+    CF_STATIC_R2_CAPABILITY_ORDER.map(async (name, i) => {
+      const requiredKey = CF_STATIC_KEYS[name];
+      const res = paths[i] && (await cfGetJson(paths[i], token, opts));
+      const status = !res
+        ? token
+          ? 'skipped'
+          : 'missing_token'
+        : !i && r2Disabled(res.cfErrors)
+          ? 'not_enabled'
+          : isPermissionDenied(res.status, res.cfErrors)
+            ? 'missing'
+            : res.ok || (i && res.status === 404)
+              ? 'ok'
+              : 'error';
+      return [
+        name,
+        {
+          requiredKey,
+          optional: true,
+          ok: status === 'ok',
+          status,
+          message:
+            status === 'not_enabled'
+              ? r2Message
+              : status === 'ok'
+                ? '只读探测通过，未验证写入'
+                : '请检查账号、Zone 与权限 ' + requiredKey,
+        },
+      ];
+    }),
+  );
+  const optional = Object.fromEntries(entries);
+  const staticR2MissingKeys = entries.filter(([, v]) => !v.ok).map(([, v]) => v.requiredKey);
+  return {
+    optional,
+    summary: {
+      staticR2Ready: !staticR2MissingKeys.length,
+      staticR2MissingKeys,
+      r2NotEnabled: optional.r2.status === 'not_enabled',
+    },
+  };
+}
 // Unified Read-Only Cloudflare API Token Multi-Capability Health Check
 //
 // Probes 6 capability dimensions strictly via read-only requests (zero POST/PUT/DELETE mutations):
@@ -823,6 +880,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     : String(saved.cf_waf_panel_hosts ?? '').trim();
 
   if (!token) {
+    const extra = await staticChecks();
     return {
       success: true,
       checkedAt,
@@ -834,9 +892,11 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
       discoveredAccounts: [],
       accountSelectionRequired: false,
       allPassed: false,
+      ...extra.summary,
       targetZone: null,
       zones: [],
       capabilities: {
+        ...extra.optional,
         zones: { status: 'missing_token', ok: false, requiredKey: CF_TOKEN_REQUIRED_KEYS.zones, message: '未配置 Cloudflare API Token' },
         analytics: { status: 'missing_token', ok: false, requiredKey: CF_TOKEN_REQUIRED_KEYS.analytics, message: '未配置 Cloudflare API Token' },
         dns: { status: 'missing_token', ok: false, requiredKey: CF_TOKEN_REQUIRED_KEYS.dns, writeVerified: false, writeNote: true, message: '未配置 Cloudflare API Token' },
@@ -887,15 +947,17 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
   const targetZoneId = zoneProbe.targetZone?.id || '';
 
   // Wave 2: account-scoped + zone-scoped probes in parallel
-  const [analyticsCapRaw, turnstileCapRaw, dnsCap, wafCap, workersRoutesCap] = await Promise.all([
+  const [analyticsCapRaw, turnstileCapRaw, dnsCap, wafCap, workersRoutesCap, extra] = await Promise.all([
     probeAnalytics(token, effectiveAccountId, effectiveAccountIdValid, { fetchImpl, timeoutMs, now: checkedAt }),
     probeTurnstile(token, effectiveAccountId, effectiveAccountIdValid, detectedTokenKind, reqOpts),
     probeDns(token, targetZoneId, reqOpts),
     probeWaf(token, targetZoneId, reqOpts),
-    probeWorkersRoutes(token, targetZoneId, reqOpts)
+    probeWorkersRoutes(token, targetZoneId, reqOpts),
+    staticChecks(token, effectiveAccountIdValid && effectiveAccountId, targetZoneId, reqOpts)
   ]);
 
   const capabilities = {
+    ...extra.optional,
     zones: zoneProbe.capability,
     analytics: stripInternalFlags(analyticsCapRaw),
     dns: dnsCap,
@@ -938,6 +1000,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     discoveredAccounts,
     accountSelectionRequired,
     allPassed,
+    ...extra.summary,
     targetZone: zoneProbe.targetZone,
     zones: zoneProbe.zones,
     capabilities,

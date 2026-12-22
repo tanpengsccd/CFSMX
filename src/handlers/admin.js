@@ -1,3 +1,4 @@
+import { validateStaticPatch } from '../shared/staticVisitor.js';
 import { syncShieldSettings } from '../services/surgeShield.js';
 import { SECURITY_ACTIONS, handleSecurityAction } from './security.js';
 import { normalizeSecuritySettings } from '../shared/securitySettings.js';
@@ -1517,6 +1518,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         }
       }
 
+      try { validateStaticPatch(settings, sys); } catch (e) { return createBadRequestResponse(e.message); }
       const currentHost = new URL(request.url).hostname;
       let report;
       try {

@@ -1062,3 +1062,80 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 - `os`: `"linux"` | `"windows"` | `"docker"` | `"mac"`；
 - `reveal: false`（默认预览）：密钥槽位替换为 `maskSecretPreview(apiSecret)`（`masked: true`），安全渲染在弹窗中；
 - `reveal: true`（点击「复制完整命令」时按需单次拉取）：后端使用真实 `API_SECRET` 与最新 D1 上报域/路径/UA 拼装完整命令返回 `{ success: true, mode, os, masked: false, reportUrl, command }`，前端写入剪贴板后立即丢弃。
+
+## Item 114 · 零 Worker 额度静态游客站（R2 单域合一 / 通用 HTTP PUT）
+
+|模式|前置|边缘与写入|
+|---|---|---|
+|worker（旧实例默认）|公开站点，游客域与管理域、上报域、WAF 面板域互斥|沿用轻量路由与访客 API 白名单，无静态 Cron|
+|static + r2|同一游客域校验，主 Token、Account、桶、目标 Zone 权限|先预览冲突，再切换路由与域名，根路径重写、缓存、静态 WAF|
+|static + http_put|公开站点、独立 PUT 接收地址|自管域名、缓存和根路径，禁用 R2 编排|
+|停用|关闭 enabled 停止定时更新|已发布对象仍存在，切回前先解绑，私有化前另行清理对象和缓存|
+
+### 设置与能力
+
+沿用 `save_settings` 和 REST 设置 PATCH。下表字段均带 `static_visitor_` 前缀，按字符串保存，全部排除在备份导入导出之外。游客域仍由 `visitor_only_hosts` 管理，最多 10 个 FQDN。启用要求 `is_public=true` 且 `mode=static`。
+
+|后缀|默认值|约束|
+|---|---|---|
+|enabled|false|true / false|
+|mode|worker|worker / static|
+|provider|r2|r2 / http_put|
+|r2_bucket|cfsmx-static-visitor|3 至 63 位小写字母、数字和连字符，首尾为字母或数字|
+|r2_jurisdiction|空|空 / eu / us|
+|put_base_url|空|HTTP(S)，移除尾斜杠，禁内嵌凭据、查询和片段。HTTP 仅供测试|
+|put_auth_header|Authorization|合法请求头名，不可覆盖传输头或对象键|
+|put_token|空|只写。首尾掩码和旧哨兵均保留原值，显式空串清除，include_secrets 也不返回明文|
+|refresh_sec|60|30 至 300，浏览器轮询间隔|
+|edge_ttl_sec|30|10 至 300，快照边缘 TTL|
+|history_enabled|true|true / false|
+|history_batch_size|4|1 至 8，每分钟轮转量|
+|last_config_hash|空|内部 SHA-256，实际随独立状态持久化，客户端不可写|
+
+`cf_token_check` 原有六项决定 `allPassed` 和 `missingKeys`。附加项均为 `optional: true`，只读结果不保证写权限。使用 `staticR2Ready`、`staticR2MissingKeys`、`r2NotEnabled` 单独显示。未配置 Token 为 missing_token，缺少目标为 skipped，权限不足为 missing，未开 R2 为 not_enabled，其余为 ok 或 error。
+
+|capabilities 键|requiredKey|目标|
+|---|---|---|
+|r2|workers_r2_storage:edit|Account 的桶列表，单页 1 项|
+|cache_rules|cache_rules:edit|目标 Zone 的 http_request_cache_settings|
+|transform_rules|zone_transform_rules:edit|目标 Zone 的 http_request_transform|
+
+### 操作契约
+
+管理端 POST `/admin/api` 的 action 和参数同层，要求管理员或 full，响应为 `{success,...}`。REST 使用下表路径加 `/api/v1/static-visitor/` 前缀，status 允许 canRead，其他要求 canMutate。成功为 `{ok:true,data}`，失败为 `{ok:false,error:{code,message,...}}`。写动作记录操作者、动作及结果，不记录请求体和凭据。
+
+|action|REST|请求和响应|
+|---|---|---|
+|static_visitor_status|GET status|返回 enabled、mode、provider、bucket、hosts（逗号分隔）、buildHash、fileCount、status、monthlyWrites。按 30 天连续运行估算服务器和历史写入，不计手动同步与配置变更|
+|static_visitor_provision|POST provision|可选 dryRun、bucket、hosts（数组或逗号串）、edgeTtlSec。先传 dryRun=true，仅预检并返回 hosts、bucket、createBucket、zones、changes。确认后传 false 创建或复用桶、迁移访客路由并保存模式|
+|static_visitor_sync_assets|POST sync-assets|offset 从 0 开始，limit 默认 16 上限 20。返回 done、nextOffset、total、uploaded、buildHash。下批传回 buildHash 和 nextOffset，整个过程保持相同 force，true 跳过远端比对|
+|static_visitor_push_now|POST push|includeHistory 默认 true，historyBatchSize 可选。全局关闭历史时不推分片。返回最新状态|
+|static_visitor_rollback|POST rollback|restoreWorkerMode 默认 false。解绑自定义域，清除静态规则并保存 worker、false。传 true 重建代理 AAAA、路由和游客 WAF。返回域名和 Zone 摘要|
+|static_visitor_test_put|仅管理端|http_put 写入并读回 snapshot/.cfsmx-health.json 的随机值，成功 verified=true|
+
+R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目精确路由及旧占位 AAAA。旧 Worker 游客白名单会阻止快照，迁移时由静态白名单接管。其他用户规则保序，整表写前复读检查变更。常规 WAF 同步在 static 模式允许快照、封锁 API，拒绝创建 Worker 游客路由。根路径改写到首页。快照浏览器 TTL 为边缘值与 15 秒的较小值，首页边缘 60 秒、浏览器 30 秒，资源均为 86400 秒。外部 API 无跨区事务，中途失败应先重新预览并核对已写入的域名。缩减已绑定域名或换桶前先回退。
+
+HTTP PUT 接收端应支持 GET 和 PUT，保持斜杠分段，缺对象 GET 返回 404。Authorization 无方案时补 Bearer，自定义头原样发送，X-CFSMX-Key 为原始对象键。禁止跟随重定向。只使用可信接收端，变更地址时一并轮换令牌。
+
+### 静态消费者
+
+- 识别 meta `cfsmx-static-visitor=1` 和 `cfsmx-snapshot-base=/snapshot`。只读取同源快照，不启动登录、Turnstile、WebSocket 或动态 API。首页仅注入标题、图标和背景。最后一批同步写首页、snapshot/asset-manifest.json、配置和服务器列表。
+- `snapshot/config.json` 返回公开展示项、版本、站点标题、语言、主题偏好、三网面板数，以及 `{is_public:true,visitor_only:true,authorization:false,static_snapshot:true,static_refresh_sec:60,static_history_enabled:true,turnstile_enabled:false,turnstile_login_enabled:false,generatedAt}`。时间为 ISO 字符串，不计入配置哈希。Cron 配置不变时跳过上传，手动始终上传。
+- `snapshot/servers.json` 返回 `{servers,stats,regionStats,sysConfig,latestReportUpdates:[],generatedAt,staticMode:true,refreshSec,historyEnabled}`。最新内存样本已合并，ping 和 loss 沿用 20 点窗口。IP 仅为字符串 0 或 1。
+- `snapshot/history/<id>.json` 返回 `{id,hours:24,generatedAt,points}`。沿用 long_history_points 和空 loss 裁剪。按公开节点 ID 升序，从分钟序号乘批量对节点数取余处循环取样。首次轮转前可能 404，显示等待而不回源。32 台默认 8 分钟一轮。
+- `static_visitor_status` 独立存储 lastPushAt、lastAssetSyncAt、lastBuildHash、lastHistorySlot、lastError、lastErrorCode、consecutiveErrors、publishedHosts、assetCount、serversCount、historyPushedCount。首次、手动、新错误、恢复或相隔 15 分钟才落盘，时间和错误计数是最近持久化采样。Cron 每分钟写 1 份服务器、最多 1 份配置和 8 份历史，不按节点写 D1 游标。
+- 关停、隐藏节点或关闭历史仅阻止后续发布，不清理既有对象。涉及撤销公开访问时先解绑或关闭接收端，并清除历史对象与缓存。
+
+### 错误处理
+
+|错误码|处理|
+|---|---|
+|r2_not_enabled|显示 message 和 activationUrl，开通后复查，亦可切换 HTTP PUT|
+|missing_credentials、token_missing_r2_permission、permission_denied、zone_unavailable|核对账号、主令牌、目标 Zone 和写入权限|
+|bucket_not_found、domain_disabled、rollback_required|核对桶和绑定，必要时先回退|
+|route_conflict、dns_conflict、changed、partial_response、invalid_response|停止覆盖，人工核对归属或重新预览|
+|no_visitor_hosts、visitor_host_self_lockout、visitor_host_conflict、visitor_host_requires_public、static_requires_public_mode、static_mode_active|修正域名、公开开关或模式|
+|invalid_bucket、invalid_static_*、invalid_put_url、invalid_put_header、invalid_option、http_put_required、r2_required|修正字段或提供方|
+|invalid_cursor、build_changed、asset_missing、asset_hash_mismatch|检查构建完整性并从首批重新同步|
+|put_unauthorized、health_mismatch、invalid_object|核对接收端鉴权和读回缓存|
+|rate_limited、network_error、upstream_error、snapshot_failed、static_action_failed|退避后重试并检查最近状态，避免循环点击|

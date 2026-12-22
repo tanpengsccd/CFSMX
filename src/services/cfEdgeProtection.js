@@ -3,7 +3,7 @@ import { hostname } from '../shared/securitySettings.js';
 import { isSecretMaskSentinel } from '../shared/secretMask.js';
 import { parseVisitorOnlyHosts } from '../shared/visitorHost.js';
 
-const managed = rule => String(rule.ref || '').startsWith('cfsmx_');
+const managed = rule => /^cfsmx_(?!static_)/.test(rule.ref || '');
 // Strip only Cloudflare Rulesets GET read-only metadata before whole-list PUT;
 // preserve id, ref, enabled, description, action_parameters, logging, ratelimit, etc.
 const writableRule = ({ version, last_updated, categories, ...rest }) => rest;
@@ -318,8 +318,8 @@ async function synchronize(api, root, action, result, allowed) {
     const path = root + '/rulesets/phases/' + phase + '/entrypoint';
     const before = await readRules(api, path, phase);
     result.preflight[key] = true;
-    const preserved = before.filter(rule => !managed(rule));
     const after = remove ? [] : result.rules[key];
+    const preserved = before.filter(rule => !managed(rule) && !after.some(next => next.ref === rule.ref));
     const skip = key === 'rate' && preserved.length && !remove;
     result[key] = describe(before, skip ? before.filter(managed) : after);
     if (skip) {
@@ -329,7 +329,7 @@ async function synchronize(api, root, action, result, allowed) {
     }
     if (after.length || before.some(managed)) plan.push({ key, phase, path, before, after, preserved });
   }
-  if (!remove && result.custom.count + result.rules.custom.length > 5) throw slotConflict(result, 'custom');
+  if (!remove && plan.some(p => p.key === 'custom' && p.preserved.length + p.after.length > 5)) throw slotConflict(result, 'custom');
   if (action === 'cf_waf_preview') return;
 
   for (const { key, phase, path, before, after, preserved } of plan) {
@@ -423,13 +423,14 @@ async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisi
 
 // Tier 3B 严格冻结：Workers Route 默认脚本名回退值保持 'cf-server-monitor'，与 wrangler.toml 的 Worker 名称对齐，防止破坏现网路由。
 export async function runEdgeAction(settings, panel, { action, script = 'cf-server-monitor', host = '', hosts = null }, fetcher = fetch) {
-  const normalizedAction = action === 'cf_waf_rollback' ? 'cf_waf_remove' : action;
+  const normalizedAction = action === 'cf_waf_rollback' ? 'cf_waf_remove' : action === 'cf_waf_sync' ? 'cf_waf_apply' : action;
   const route = normalizedAction === 'cf_ingest_route_provision';
   const visitorRoute = normalizedAction === 'cf_visitor_route_provision';
   const token = resolveEdgeToken(settings);
   const api = client(token, fetcher);
 
   if (visitorRoute) {
+    if (settings.static_visitor_mode === 'static') return { success: false, error: 'static_mode_active' };
     if (!token) {
       return {
         success: false,
@@ -503,3 +504,5 @@ export async function runEdgeAction(settings, panel, { action, script = 'cf-serv
   }
   return result;
 }
+
+export { client, readRules, resolveZoneByHostname, writableRule, provisionSingleHost };
