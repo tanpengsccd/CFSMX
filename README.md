@@ -24,7 +24,8 @@
 ## 核心功能
 
 - **自托管 CF 盾与三域隔离**。管理、游客、上报分域。游客域对后台与管理 API 返回 404，隐藏上报域支持高熵路径。Edge WAF 可预览、合并规则，按 IP 每 10 秒限流。流量突增时 Surge Shield 自动切换游客静态快照。
-- **一个用户级 Token 接通 Cloudflare**。向导预填 6 项权限，自动发现 Account ID 和 Zone，D1 缓存校验结果。无凭据时锁定依赖项。顶栏开关控制 DDNS 自动同步和 Turnstile，可同步纳入游客域，支持 11 种渠道并发告警。
+- **R2 静态游客站**。游客直达 CDN 与 R2，消耗 0 Workers / 0 DO / 0 D1。50 台默认每 120 秒更新首页，每 15 分钟轮完 5 片历史，月写约占免费额度 3.6%。
+- **一个用户级 Token 接通 Cloudflare**。向导预填 6 项基础权限，R2 扩展至 9 项，自动发现 Account ID 和 Zone，D1 缓存校验结果。无凭据时锁定依赖项。顶栏开关控制 DDNS 自动同步和 Turnstile，可同步纳入游客域，支持 11 种渠道并发告警。
 - **AI 直连与自动化**。Streamable HTTP MCP 提供 22 个 `cfsmx_*` 工具，支持 OAuth 2.1。REST API v1 提供 29 个端点及 OpenAPI 3.1 规范。令牌分只读与读写，密钥默认首尾脱敏，探针命令按需生成。
 - **官方 [uTools 插件](https://github.com/tanpengsccd/cfsm-utools-plugin)**。macOS、Windows、Linux 上的 uTools v7/v8 主框输入 `vps` 或 `sm` 即搜，支持预填只读或读写授权、一键 SSH、单机 DDNS 同步和 10 秒撤回删除。
 

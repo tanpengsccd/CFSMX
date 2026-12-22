@@ -8,13 +8,13 @@ export const permissions = {
   workers_routes: 'workers_routes:edit'
 }
 export const optionalPermissions = {
-  r2: 'workers_r2_storage:edit', cache_rules: 'cache_rules:edit', transform_rules: 'zone_transform_rules:edit'
+  r2: 'workers_r2:edit', cache_rules: 'cache_settings:edit', transform_rules: 'zone_transform_rules:edit'
 }
 export const optionalFeatures = Object.keys(optionalPermissions)
 export const consoleGroups = {
   r2: ['Account', 'Workers R2 Storage', 'Edit'],
-  cache_rules: ['Zone', 'Cache Rules', 'Edit'],
-  transform_rules: ['Zone', 'Transform Rules', 'Edit'],
+  cache_rules: ['Zone', 'Cache Settings (Cache Rules)', 'Edit'],
+  transform_rules: ['Zone', 'Zone Transform Rules', 'Edit'],
   zones: ['Zone', 'Zone', 'Read'],
   analytics: ['Account', 'Account Analytics', 'Read'],
   dns: ['Zone', 'DNS', 'Edit'],
@@ -47,7 +47,11 @@ export function templateKeys({ features: selected, permissions: extra } = {}) {
   }
   for (const item of extra || []) {
     const raw = typeof item === 'string' ? item : item.key + ':' + item.type
-    wanted.add(raw === 'turnstile:edit' ? permissions.turnstile : raw)
+    wanted.add(({
+      'turnstile:edit': permissions.turnstile,
+      'workers_r2_storage:edit': optionalPermissions.r2,
+      'cache_rules:edit': optionalPermissions.cache_rules
+    })[raw] || raw)
   }
   return Object.values({ ...permissions, ...optionalPermissions }).filter(key => wanted.has(key))
 }

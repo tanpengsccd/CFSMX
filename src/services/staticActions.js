@@ -1,7 +1,6 @@
 import { loadSiteSettings } from '../utils/settings.js';
 import { recordAuditLog } from './harnessStorage.js';
-import { fail } from '../shared/staticVisitor.js';
-import { createStaticPublisher } from './staticPublisher.js';
+import { fail, estimateStaticWrites } from '../shared/staticVisitor.js';
 import {
   visitorManifest,
   readStaticStatus,
@@ -17,7 +16,7 @@ export const staticPaths = {
   '/static-visitor/push': 'static_visitor_push_now',
   '/static-visitor/rollback': 'static_visitor_rollback',
 };
-export const staticActions = [...Object.values(staticPaths), 'static_visitor_test_put'];
+export const staticActions = Object.values(staticPaths);
 async function execute(env, sys, action, data, currentHost) {
   const {
     offset,
@@ -30,7 +29,6 @@ async function execute(env, sys, action, data, currentHost) {
     edgeTtlSec,
     restoreWorkerMode,
     includeHistory,
-    historyBatchSize,
   } = data;
   if (
     [force, dryRun, restoreWorkerMode, includeHistory].some((v) => v !== undefined && typeof v !== 'boolean')
@@ -40,20 +38,17 @@ async function execute(env, sys, action, data, currentHost) {
     case 'static_visitor_status': {
       const manifest = await visitorManifest(env);
       const status = await readStaticStatus(env.DB);
-      const history =
-        sys.static_visitor_history_enabled === 'true'
-          ? Math.min(+sys.static_visitor_history_batch_size, status.lastPushAt ? status.serversCount : 8)
-          : 0;
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM servers WHERE is_hidden = '0'").first();
       return {
         enabled: sys.static_visitor_enabled === 'true',
         mode: sys.static_visitor_mode,
-        provider: sys.static_visitor_provider,
         bucket: sys.static_visitor_r2_bucket,
         hosts: sys.visitor_only_hosts,
         buildHash: manifest.buildHash,
         fileCount: manifest.files.length,
         status,
-        monthlyWrites: 43200 * (1 + history),
+        monthlyWrites: estimateStaticWrites(sys, count.n),
+        baseline50Writes: estimateStaticWrites(sys),
       };
     }
     case 'static_visitor_provision':
@@ -63,16 +58,7 @@ async function execute(env, sys, action, data, currentHost) {
     case 'static_visitor_sync_assets':
       return syncStaticVisitorAssets(env, sys, { offset, limit, force, buildHash });
     case 'static_visitor_push_now':
-      return pushStaticSnapshot(env, sys, { includeHistory, historyBatchSize });
-    case 'static_visitor_test_put': {
-      if (sys.static_visitor_provider !== 'http_put') fail('http_put_required');
-      const pub = createStaticPublisher(sys),
-        key = 'snapshot/.cfsmx-health.json',
-        nonce = crypto.randomUUID();
-      await pub.putObject(key, JSON.stringify({ nonce }));
-      if ((await pub.getObject(key))?.nonce !== nonce) fail('health_mismatch');
-      return { verified: true };
-    }
+      return pushStaticSnapshot(env, sys, { includeHistory });
     default:
       fail('unknown_action');
   }

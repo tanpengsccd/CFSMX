@@ -1,8 +1,8 @@
 import { r2Disabled, r2Message } from '../shared/staticVisitor.js';
 export const CF_STATIC_R2_CAPABILITY_ORDER = Object.freeze(['r2', 'cache_rules', 'transform_rules']);
 export const CF_STATIC_KEYS = Object.freeze({
-  r2: 'workers_r2_storage:edit',
-  cache_rules: 'cache_rules:edit',
+  r2: 'workers_r2:edit',
+  cache_rules: 'cache_settings:edit',
   transform_rules: 'zone_transform_rules:edit',
 });
 async function staticChecks(token, account, zone, opts) {

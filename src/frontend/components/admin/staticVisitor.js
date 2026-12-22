@@ -1,5 +1,4 @@
 import { STATIC_VISITOR_DEFAULTS } from '../../../shared/staticVisitor.js'
-import { maskSecretPreview } from '../../../shared/secretMask.js'
 
 export function visitorSettings(settings) {
   const fields = Object.keys(STATIC_VISITOR_DEFAULTS).filter(
@@ -8,7 +7,6 @@ export function visitorSettings(settings) {
   const values = Object.fromEntries(
     fields.map((key) => [key, String(settings[key] ?? STATIC_VISITOR_DEFAULTS[key])])
   )
-  values.static_visitor_put_token = maskSecretPreview(values.static_visitor_put_token)
   return values
 }
 
@@ -46,9 +44,8 @@ const errors = {
   svConflict: 'route_conflict dns_conflict changed partial_response invalid_response',
   svPolicy:
     'no_visitor_hosts visitor_host_self_lockout visitor_host_conflict visitor_host_requires_public static_requires_public_mode static_mode_active',
-  svInvalid: 'invalid_bucket invalid_put_url invalid_put_header invalid_option http_put_required r2_required',
+  svInvalid: 'invalid_bucket invalid_option invalid_object',
   svBuild: 'invalid_cursor build_changed asset_missing asset_hash_mismatch',
-  svReceiver: 'put_unauthorized health_mismatch invalid_object',
   svFailure: 'rate_limited network_error upstream_error snapshot_failed static_action_failed'
 }
 export function staticError(code) {

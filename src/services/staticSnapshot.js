@@ -8,7 +8,12 @@ import {
 } from '../utils/historyFields.js';
 import { CURRENT_VERSION } from '../utils/config.js';
 import { loadAppearanceOptions } from '../utils/settings.js';
-import { fail, STATIC_VISITOR_DEFAULTS } from '../shared/staticVisitor.js';
+import {
+  fail,
+  STATIC_VISITOR_DEFAULTS,
+  estimateStaticWrites,
+  STATIC_HISTORY_SHARD_SIZE,
+} from '../shared/staticVisitor.js';
 import { createStaticPublisher } from './staticPublisher.js';
 
 const publicFields = new Set([
@@ -67,90 +72,120 @@ export async function saveStaticStatus(db, state) {
     .bind(JSON.stringify({ ...state, savedAt: Date.now() }))
     .run();
 }
-export function historyBatch(servers, slot, size) {
-  const rows = [...servers].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return rows.slice(0, size).map((_, i) => rows[(slot * size + i) % rows.length]);
-}
-const recentConfig = new WeakMap();
 export async function pushStaticSnapshot(env, settings, options = {}) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
   if (sys.is_public !== 'true') fail('visitor_host_requires_public');
+  const now = options.nowMs ?? Date.now();
+  const generatedAt = new Date(now).toISOString();
+  const slot = Math.floor(now / 60000);
+  const manual = !options.scheduled;
+  const pushIntervalSec = +sys.static_visitor_push_interval_sec;
+  const historyCycleMin = +sys.static_visitor_history_cycle_min;
+  const historyEnabled = sys.static_visitor_history_enabled === 'true';
+  const home = manual || slot % Math.max(1, Math.round(pushIntervalSec / 60)) === 0;
+  if (!home && !historyEnabled) return;
   const old = await readStaticStatus(env.DB);
-  const now = Date.now(),
-    generatedAt = new Date(now).toISOString(),
-    slot = Math.floor(now / 60000);
-  const due = !options.scheduled || (!old.lastPushAt && !old.lastErrorCode) || !old.savedAt || now - old.savedAt >= 900000;
+  const due =
+    !options.scheduled ||
+    (!old.lastPushAt && !old.lastErrorCode) ||
+    !old.savedAt ||
+    now - old.savedAt >= 900000;
   try {
+    const rows = (
+      await env.DB.prepare(
+        "SELECT id, history_partition_id, timestamp FROM servers WHERE is_hidden = '0' ORDER BY id ASC",
+      ).all()
+    ).results;
+    const { shardCount, intervalMin } = estimateStaticWrites(sys, rows.length);
+    const history =
+      historyEnabled &&
+      options.includeHistory !== false &&
+      rows.length &&
+      (manual || slot % intervalMin === 0);
+    if (!home && !history) return;
     const publisher = options.publisher || createStaticPublisher(sys);
-    const appearance = await loadAppearanceOptions(env.DB);
-    const data = await buildDashboard(env, { ...sys, ...appearance }, false, false, false, true);
-    const refreshSec = +sys.static_visitor_refresh_sec,
-      historyEnabled = sys.static_visitor_history_enabled === 'true';
-    const { site_title, display_mode, preferred_theme, default_language } = appearance;
-    const config = {
-      ...data.sysConfig,
-      site_title,
-      display_mode,
-      preferred_theme,
-      default_language,
-      version: CURRENT_VERSION,
-      theme_options: { three_net_panel_count: data.sysConfig.three_net_panel_count },
-      is_public: true,
-      visitor_only: true,
-      authorization: false,
-      static_snapshot: true,
-      static_refresh_sec: refreshSec,
-      static_history_enabled: historyEnabled,
-      turnstile_enabled: false,
-      turnstile_login_enabled: false,
-    };
-    const configHash = await hash(new TextEncoder().encode(JSON.stringify(config)));
-    const target = await hash(
-      new TextEncoder().encode(
-        JSON.stringify([
-          sys.static_visitor_provider,
-          sys.cloudflare_account_id,
-          sys.static_visitor_r2_bucket,
-          sys.static_visitor_r2_jurisdiction,
-          sys.static_visitor_put_base_url,
-        ]),
-      ),
-    );
-    const cached = recentConfig.get(env.DB);
-    const prior = cached && cached.savedAt === old.savedAt ? cached : old;
-    const changed = prior.static_visitor_last_config_hash !== configHash || prior.target !== target;
     const put = (key, value) => publisher.putObject('snapshot/' + key + '.json', JSON.stringify(value));
-    if (!options.scheduled || changed) await put('config', { ...config, generatedAt });
-    const servers = data.servers.filter((s) => !Number(s.is_hidden));
-    await put('servers', {
-      ...data,
-      servers: servers.map((s) => pick(s, publicFields)),
-      latestReportUpdates: [],
-      generatedAt,
-      staticMode: true,
-      refreshSec,
-      historyEnabled,
-    });
-    let historyPushedCount = 0;
-    if (historyEnabled && options.includeHistory !== false) {
-      const size = Math.max(
-        1,
-        Math.min(8, Math.floor(Number(options.historyBatchSize) || +sys.static_visitor_history_batch_size)),
+    let { target, static_visitor_last_config_hash: configHash } = old;
+    let changed = false;
+    if (home) {
+      const appearance = await loadAppearanceOptions(env.DB);
+      const data = await buildDashboard(env, { ...sys, ...appearance }, false, false, false, true);
+      const refreshSec = +sys.static_visitor_refresh_sec;
+      const { site_title, display_mode, preferred_theme, default_language } = appearance;
+      const config = {
+        ...data.sysConfig,
+        site_title,
+        display_mode,
+        preferred_theme,
+        default_language,
+        version: CURRENT_VERSION,
+        theme_options: { three_net_panel_count: data.sysConfig.three_net_panel_count },
+        is_public: true,
+        visitor_only: true,
+        authorization: false,
+        static_snapshot: true,
+        static_refresh_sec: refreshSec,
+        static_history_enabled: historyEnabled,
+        turnstile_enabled: false,
+        turnstile_login_enabled: false,
+      };
+      configHash = await hash(new TextEncoder().encode(JSON.stringify(config)));
+      target = await hash(
+        new TextEncoder().encode(
+          JSON.stringify([
+            sys.cloudflare_account_id,
+            sys.static_visitor_r2_bucket,
+            sys.static_visitor_r2_jurisdiction,
+          ]),
+        ),
       );
-      for (const server of historyBatch(servers, slot, size)) {
-        const points = await getMetricsHistory(
-          env.DB,
-          server.id,
-          24,
-          HISTORY_ALL_QUERY_COLUMNS.join(', '),
-          server,
-          data.sysConfig.long_history_points,
-        );
-        await put('history/' + server.id, {
-          id: server.id,
+      changed = old.static_visitor_last_config_hash !== configHash || old.target !== target;
+      if (manual || changed) await put('config', { ...config, generatedAt });
+      const indices = new Map(rows.map((row, i) => [row.id, Math.floor(i / STATIC_HISTORY_SHARD_SIZE)]));
+      const servers = data.servers
+        .filter((s) => indices.has(s.id))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      await put('servers', {
+        ...data,
+        servers: servers.map((s) => ({ ...pick(s, publicFields), historyShard: indices.get(s.id) })),
+        latestReportUpdates: [],
+        generatedAt,
+        staticMode: true,
+        pushIntervalSec,
+        refreshSec,
+        historyEnabled,
+        historyShardSize: STATIC_HISTORY_SHARD_SIZE,
+        historyShardCount: rows.length ? shardCount : 0,
+        historyCycleMin,
+      });
+    }
+    let historyPushedCount = 0;
+    // 配置变更与历史撞期时优先刷新配置和首页，定时任务最多写两次。
+    if (history && (manual || !changed)) {
+      const count = manual ? (shardCount > 10 ? 8 : shardCount) : 1;
+      const start = manual && shardCount <= 10 ? 0 : Math.floor(slot / intervalMin) % shardCount;
+      for (let i = 0; i < count; i++) {
+        const shard = (start + i) % shardCount;
+        const offset = shard * STATIC_HISTORY_SHARD_SIZE;
+        const servers = Object.create(null);
+        for (const server of rows.slice(offset, offset + STATIC_HISTORY_SHARD_SIZE)) {
+          const points = await getMetricsHistory(
+            env.DB,
+            server.id,
+            24,
+            HISTORY_ALL_QUERY_COLUMNS.join(', '),
+            server,
+            sys.long_history_points,
+          );
+          servers[server.id] = points.map(omitNullLossProbeFields);
+        }
+        await put('history/s' + shard, {
+          shard,
+          shardCount,
+          shardSize: STATIC_HISTORY_SHARD_SIZE,
           hours: 24,
           generatedAt,
-          points: points.map(omitNullLossProbeFields),
+          servers,
         });
         historyPushedCount++;
       }
@@ -161,15 +196,14 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       target,
       static_visitor_last_config_hash: configHash,
       lastPushAt: generatedAt,
-      lastHistorySlot: slot,
+      lastHistorySlot: historyPushedCount ? slot : old.lastHistorySlot,
       lastError: '',
       lastErrorCode: '',
       consecutiveErrors: 0,
-      serversCount: servers.length,
+      serversCount: rows.length,
       historyPushedCount,
     };
-    if (due || old.lastErrorCode) await saveStaticStatus(env.DB, state);
-    else recentConfig.set(env.DB, state);
+    if (due || changed || old.lastErrorCode) await saveStaticStatus(env.DB, state);
     return state;
   } catch (e) {
     const code = e.code || 'snapshot_failed';

@@ -24,7 +24,8 @@ Your own edge shield · Automatic DDNS and Turnstile setup · 22 MCP tools · uT
 ## Highlights
 
 - **Three hosts, one shield.** Isolate admin routes, return 404 on the public host and randomize the ingest path. Preview and merge Edge WAF rules, set per-IP 10-second limits and serve Surge Shield snapshots on spikes.
-- **One Cloudflare user token.** Preset six permissions, discover account and zone IDs and cache checks in D1. Unlock DDNS and Turnstile switches, include public hosts and send alerts in parallel across 11 channels.
+- **Static visitor site on R2.** Visitors use zero Worker, DO or D1 requests. For 50 servers, dashboard updates every 120 seconds and five history shards every 15 minutes use about 3.6% of free monthly writes.
+- **One Cloudflare user token.** Preset six core permissions (nine with R2), discover account and zone IDs and cache checks in D1. Unlock DDNS and Turnstile switches, include public hosts and send alerts in parallel across 11 channels.
 - **AI and automation.** Use 22 `cfsmx_*` tools via Streamable HTTP MCP and OAuth 2.1 or 29 REST v1 endpoints with OpenAPI 3.1. Get read or full access, masked secrets and on-demand agent commands.
 - **Official [uTools plugin](https://github.com/tanpengsccd/cfsm-utools-plugin).** Search with `vps` or `sm` in v7/v8 on macOS, Windows or Linux. Prefill read or full access, launch SSH, sync DDNS per host and undo deletion within 10 seconds.
 

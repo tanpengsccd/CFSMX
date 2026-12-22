@@ -6,11 +6,14 @@ import worker from '../src/index.js';
 import { initDatabase, saveMetricsHistory } from '../src/database/schema.js';
 import { clearAllCaches } from '../src/utils/cache.js';
 import { saveSiteOptions, loadSiteSettings, IMPORTABLE_SITE_FIELDS } from '../src/utils/settings.js';
-import { STATIC_VISITOR_FIELDS, validateStaticPatch } from '../src/shared/staticVisitor.js';
+import {
+  estimateStaticWrites,
+  STATIC_VISITOR_FIELDS,
+  validateStaticPatch,
+} from '../src/shared/staticVisitor.js';
 import { createStaticPublisher } from '../src/services/staticPublisher.js';
 import {
   pushStaticSnapshot,
-  historyBatch,
   syncStaticVisitorAssets,
   readStaticStatus,
 } from '../src/services/staticSnapshot.js';
@@ -27,13 +30,6 @@ const sys = {
   cloudflare_token: token,
   visitor_only_hosts: 'status.example.com,monitor.example.org',
 };
-const http = {
-  ...sys,
-  static_visitor_provider: 'http_put',
-  static_visitor_put_token: token,
-  static_visitor_put_base_url: 'https://example.com/upload/',
-};
-
 const mf = new Miniflare({
   modules: true,
   script: 'export default {fetch(){return new Response()}}',
@@ -51,14 +47,14 @@ async function fixture() {
 test('对象路径、请求头、校验、备份排除与错误码', async () => {
   assert.ok(STATIC_VISITOR_FIELDS.every((k) => !IMPORTABLE_SITE_FIELDS.includes(k)));
   for (const patch of [
-    { static_visitor_put_auth_header: 'Bad\nName' },
     { static_visitor_refresh_sec: '10' },
-    { static_visitor_put_base_url: 'file:///bad' },
     { static_visitor_r2_bucket: 'Bad' },
-    { static_visitor_history_batch_size: 9 },
+    { static_visitor_push_interval_sec: '90' },
+    { static_visitor_history_cycle_min: '5' },
   ])
     assert.throws(() => validateStaticPatch(patch, sys));
-  for (const cfg of [sys, http, { ...http, static_visitor_put_auth_header: 'X-Token' }]) {
+  {
+    const cfg = sys;
     let captured;
     const pub = createStaticPublisher(cfg, async (url, init) => {
       captured = { url, ...init };
@@ -66,10 +62,7 @@ test('对象路径、请求头、校验、备份排除与错误码', async () =>
     });
     await pub.putObject('snapshot/history/demo name.json', '{}');
     assert.match(captured.url, /\/snapshot\/history\/demo%20name.json$/);
-    assert.equal(
-      captured.headers[cfg.static_visitor_put_auth_header || 'Authorization'],
-      cfg.static_visitor_put_auth_header ? token : 'Bearer ' + token,
-    );
+    assert.equal(captured.headers.Authorization, 'Bearer ' + token);
     assert.equal(await pub.getObject('missing'), null);
   }
   for (const [status, code] of [
@@ -119,7 +112,7 @@ test('公开快照合并 DO，保留窗口，轮转历史，增量同步与状�
       putObject: async (k, v) => writes.set(k, v),
       getObject: async () => ({ files: [{ path: 'static/a.js', sha256: sha }] }),
     };
-  const opts = { publisher, scheduled: true };
+  const opts = { publisher, nowMs: 1800000 };
   await pushStaticSnapshot(env, sys, opts);
   const servers = JSON.parse(writes.get('snapshot/servers.json'));
   assert.equal(servers.servers.length, 1);
@@ -129,7 +122,7 @@ test('公开快照合并 DO，保留窗口，轮转历史，增量同步与状�
   assert.equal(row.ping.length, 20);
   assert.equal(row.loss.length, 20);
   assert.deepEqual(servers.latestReportUpdates, []);
-  assert.ok(JSON.parse(writes.get('snapshot/history/demo.json')).points.length);
+  assert.ok(JSON.parse(writes.get('snapshot/history/s0.json')).servers.demo.length);
   assert.equal(JSON.parse(writes.get('snapshot/config.json')).authorization, false);
   assert.doesNotMatch(
     [...writes.values()].join(''),
@@ -137,11 +130,9 @@ test('公开快照合并 DO，保留窗口，轮转历史，增量同步与状�
   );
   const before = await readStaticStatus(db);
   writes.clear();
-  await pushStaticSnapshot(env, sys, opts);
+  await pushStaticSnapshot(env, sys, { ...opts, scheduled: true });
   assert.equal(writes.has('snapshot/config.json'), false);
   assert.deepEqual(await readStaticStatus(db), before);
-  const ids = Array.from({ length: 32 }, (_, id) => ({ id }));
-  assert.equal(new Set(Array.from({ length: 8 }, (_, i) => historyBatch(ids, i, 4)).flat()).size, 32);
   const sha = createHash('sha256').update('demo').digest('hex');
   const manifest = {
     buildHash: sha,
@@ -258,10 +249,22 @@ test('跨区预检、冲突硬拒绝、幂等、迁移与回退', async (t) => {
     assert.equal((await loadSiteSettings(env.DB)).static_visitor_mode, 'worker');
   }
 });
-test('管理和 REST 共享权限与探活，Cron 失败隔离、节流与恢复', async (t) => {
+test('管理和 REST 共享权限与旧设置兼容，Cron 失败隔离、节流与恢复', async (t) => {
   const env = await fixture(t);
   env.ASSETS = { fetch: async () => Response.json({ buildHash: 'demo', files: [] }) };
-  await saveSiteOptions(env.DB, { ...http, jwt_secret: crypto.randomUUID().repeat(2) });
+  await saveSiteOptions(env.DB, {
+    ...sys,
+    static_visitor_push_interval_sec: '60',
+    jwt_secret: crypto.randomUUID().repeat(2),
+  });
+  await env.DB.prepare(
+    `UPDATE settings SET value=json_set(value,'$.static_visitor_provider','http_put','$.static_visitor_put_token',?,'$.static_visitor_put_base_url','bad') WHERE key='site_options'`,
+  )
+    .bind(token)
+    .run();
+  const loaded = await loadSiteSettings(env.DB, { forceRefresh: true });
+  assert.equal(loaded.static_visitor_provider, undefined);
+  assert.equal(loaded.static_visitor_put_token, undefined);
   const jwt = await generateToken(env, await loadSiteSettings(env.DB));
   const call = (path, body, auth = true) =>
     worker.fetch(
@@ -276,24 +279,16 @@ test('管理和 REST 共享权限与探活，Cron 失败隔离、节流与恢复
   assert.equal((await call('/api/v1/static-visitor/status', null, false)).status, 401);
   const status = await call('/api/v1/static-visitor/status');
   assert.equal(status.status, 200, await status.clone().text());
-  assert.equal((await status.json()).data.buildHash, 'demo');
+  const info = (await status.json()).data;
+  assert.equal(info.buildHash, 'demo');
+  assert.equal(info.monthlyWrites.serverCount, 0);
+  assert.equal(info.baseline50Writes.total, 57600);
   const settings = await (await call('/api/v1/settings?include_secrets=true')).json();
-  assert.match(settings.data.settings.static_visitor_put_token, /••••/);
+  assert.equal(settings.data.settings.static_visitor_put_token, undefined);
   const spec = await (await call('/api/v1/openapi.json')).json();
   assert.equal(Object.keys(spec.paths).filter((p) => p.includes('/static-visitor/')).length, 5);
-  let health,
-    broken = false;
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (broken) return new Response(null, { status: 429 });
-    if (init.method === 'PUT') {
-      health = init.body;
-      return new Response(null);
-    }
-    return new Response(health);
-  });
-  const check = await call('/admin/api', { action: 'static_visitor_test_put' });
-  assert.equal((await check.json()).verified, true);
-  broken = true;
+  let broken = true;
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: broken ? 429 : 200 }));
   const tick = () => worker.scheduled({ cron: '*/1 * * * *' }, env, { waitUntil() {} });
   await tick();
   const failed = await readStaticStatus(env.DB);
@@ -303,4 +298,43 @@ test('管理和 REST 共享权限与探活，Cron 失败隔离、节流与恢复
   broken = false;
   await tick();
   assert.equal((await readStaticStatus(env.DB)).consecutiveErrors, 0);
+});
+
+test('50 台默认五片，按分钟轮转，无游标写入', async () => {
+  const env = await fixture();
+  const baseline = estimateStaticWrites({});
+  assert.deepEqual(
+    [baseline.serversWrites, baseline.historyWrites, baseline.total, baseline.pct],
+    [21600, 14400, 36000, 3.6],
+  );
+  assert.equal(estimateStaticWrites({ static_visitor_history_enabled: 'false' }).pct, 2.2);
+  assert.equal(estimateStaticWrites({ static_visitor_push_interval_sec: '60' }).pct, 5.8);
+  assert.equal(estimateStaticWrites({}, 0).historyWrites, 0);
+  await DB.batch(
+    Array.from({ length: 50 }, (_, i) =>
+      DB.prepare("INSERT INTO servers(id,name,history_partition_id,is_hidden) VALUES (?,?,?,'0')").bind(
+        'demo' + i,
+        'demo',
+        i + 1,
+      ),
+    ),
+  );
+  const writes = [];
+  const publisher = { putObject: async (key, value) => writes.push([key, JSON.parse(value)]) };
+  await pushStaticSnapshot(env, sys, { publisher });
+  assert.equal(writes.length, 7);
+  for (const [i, [key, data]] of writes.slice(2).entries()) {
+    assert.equal(key, 'snapshot/history/s' + i + '.json');
+    assert.equal(Object.keys(data.servers).length, 10);
+    assert.deepEqual(
+      Object.keys(data.servers),
+      writes[1][1].servers.filter((s) => s.historyShard === i).map((s) => s.id),
+    );
+  }
+  for (let minute = 1; minute <= 15; minute++) {
+    writes.length = 0;
+    await pushStaticSnapshot(env, sys, { publisher, scheduled: true, nowMs: minute * 60000 });
+    assert.equal(writes.length, Number(minute % 2 === 0) + Number(minute % 3 === 0));
+    if (minute % 3 === 0) assert.equal(writes.at(-1)[0], 'snapshot/history/s' + ((minute / 3) % 5) + '.json');
+  }
 });

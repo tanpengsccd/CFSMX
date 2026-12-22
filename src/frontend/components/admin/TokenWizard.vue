@@ -73,7 +73,9 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
               {{ consoleGroups[key].slice(1).join(' · ') }}
             </label>
           </fieldset>
-          <table class="w-full text-left" aria-live="polite">
+          <details open>
+            <summary class="cursor-pointer py-2 font-medium">{{ t('svTable') }} · {{ rows.length }}/9</summary>
+          <table class="w-full text-left wrap-anywhere" aria-live="polite">
             <thead class="bg-muted text-muted-foreground">
               <tr><th v-for="label in ['scopeColumn', 'groupColumn', 'levelColumn']" :key="label" class="p-2 font-medium">{{ t(label) }}</th></tr>
             </thead>
@@ -85,6 +87,7 @@ const url = computed(() => buildCloudflareTokenTemplateUrl({ features: selected.
               </tr>
             </tbody>
           </table>
+          </details>
           <p class="hint leading-5">{{ t('manualHint') }} {{ t('scopeHint') }}</p>
         </div>
       </div>

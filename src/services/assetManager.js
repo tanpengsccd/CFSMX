@@ -1673,7 +1673,6 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
     }
   }
 
-  if (wantSecrets) settings.static_visitor_put_token = maskSecretPreview(full.static_visitor_put_token);
   const rawApiSecret = String(env.API_SECRET || '').trim();
   const maskedApiSecret = maskSecretPreview(rawApiSecret);
   return {

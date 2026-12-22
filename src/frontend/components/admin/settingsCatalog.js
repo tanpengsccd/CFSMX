@@ -60,6 +60,7 @@ add('settings', 'cloudflare', [
   ['cf_dns_notify', 'cfDdnsNotifyGlobal', 'ddns notifications 变动 通知', 'switch'],
   ['sec_turnstile', 'secTurnstileSectionTitle', 'captcha site key secret key scope managed 一键配置 自动配置 校验 验证码 防护 范围', 'switch'],
   ['cf_visitor_route', 'visitorRoute', '游客专用域 DNS workers route'],
+  ['cf_static', 'svStatic', 'R2 静态 游客域 推流 快照 分片 static visitor snapshot history'],
   ['sec_edge', 'edgeTitle', 'rate limit 10s 限流 预览 规则 diff 撤销 合并 同步'],
   ['cf_waf_panel_hosts', 'protectedHosts', 'waf host 面板域名'],
   ['cf_ingest_route', 'routeTitle', 'dns workers route 脚本名 独立 隐藏 零 CT 建路'],

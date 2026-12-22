@@ -2,12 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRouter, createMemoryHistory } from 'vue-router'
-import {
-  visitorSettings,
-  syncAssets,
-  staticError,
-  activationLink
-} from '../src/frontend/components/admin/staticVisitor.js'
+import { syncAssets, staticError, activationLink } from '../src/frontend/components/admin/staticVisitor.js'
 import { upgradeFeatures, optionalPermissions } from '../src/frontend/components/admin/cloudflare.js'
 import { changedSettings } from '../src/frontend/components/admin/securitySettings.js'
 import { maskSecretPreview } from '../src/shared/secretMask.js'
@@ -34,7 +29,7 @@ test('静态站只读同源 JSON，保留三网样本，单机复用列表', asy
   assert.deepEqual(initConfig(), [location.origin])
   assert.deepEqual(
     [undefined, 12, 600].map((static_refresh_sec) => mode.refreshMs({ static_refresh_sec })),
-    [60000, 30000, 300000]
+    [120000, 30000, 300000]
   )
   const requests = []
   const samples = Array.from({ length: 20 }, (_, ct) => ({ ct }))
@@ -50,9 +45,14 @@ test('静态站只读同源 JSON，保留三网样本，单机复用列表', asy
     if (url.endsWith('servers.json'))
       return Response.json({
         generatedAt: new Date().toISOString(),
-        servers: [{ id: 'a/b', ping: samples, loss: samples }],
+        servers: [
+          { id: 'a/b', ping: samples, loss: samples },
+          { id: 'one', historyShard: 0 },
+          { id: 'two', historyShard: 0 }
+        ],
         sysConfig: { show_tf: true }
       })
+    if (url.endsWith('/s0.json')) return Response.json({ servers: { one: points, two: points.slice(0, 1) } })
     if (url.endsWith('/a%2Fb.json')) return Response.json({ points })
     return new Response(null, { status: 404 })
   })
@@ -81,11 +81,14 @@ test('静态站只读同源 JSON，保留三网样本，单机复用列表', asy
     requests,
     ['config', 'servers', 'history/a%2Fb', 'history/missing'].map((key) => '/data/snapshot/' + key + '.json')
   )
+  assert.equal((await api.fetchHistoryAll('one', 1)).rows.length, 7)
+  assert.equal((await api.fetchHistoryAll('two', 1)).rows.length, 1)
+  assert.equal(requests.filter((path) => path.endsWith('/s0.json')).length, 1)
   enabled = false
   api.resetConfigCache()
   await api.loadSiteConfigsOnce()
   assert.equal((await api.fetchHistoryAll('off', 1)).staticHistoryDisabled, true)
-  assert.equal(requests.length, 5)
+  assert.equal(requests.length, 6)
 })
 
 test('路由守卫在异步分包解析前拦截管理与登录路径', async () => {
@@ -127,15 +130,35 @@ test('六项核心与三项可选权限、R2 开通引导、错误处理和凭�
   assert.match(activationLink(''), /\?to=\/:account\/r2\/overview$/)
   const secret = 'demo_token_placeholder'
   const saved = {
-    cloudflare_token: maskSecretPreview(secret),
-    static_visitor_put_token: visitorSettings({ static_visitor_put_token: secret }).static_visitor_put_token
+    cloudflare_token: maskSecretPreview(secret)
   }
   for (const value of Object.values(saved)) assert.equal(value, 'demo••••lder')
   assert.deepEqual(changedSettings({}, saved), {})
-  assert.deepEqual(changedSettings(saved, { static_visitor_put_token: '' }), { static_visitor_put_token: '' })
   assert.match(source('components/admin/SecretField.vue'), /!stored && value && !writeOnly/)
-  for (const name of ['AdminSettingsView', 'StaticVisitorPanel'])
-    assert.match(source('components/admin/' + name + '.vue'), /<SecretField\s[^>]*write-only/)
+  const extras = ['workers_r2:edit', 'cache_settings:edit', 'zone_transform_rules:edit']
+  assert.deepEqual(keys(upgradeFeatures({}, 'static')).slice(6), extras)
+  const legacy = buildCloudflareTokenTemplateUrl({
+    permissions: ['workers_r2_storage:edit', 'cache_rules:edit']
+  })
+  assert.deepEqual(
+    JSON.parse(new URL(legacy).searchParams.get('permissionGroupKeys'))
+      .slice(-2)
+      .map((p) => p.key + ':' + p.type),
+    extras.slice(0, 2)
+  )
+  const view = source('components/admin/AdminSettingsView.vue')
+  const cf = view
+    .split("activeSettingsSection === 'cloudflare'")[1]
+    .split("activeSettingsSection === 'security'")[0]
+  assert.match(
+    cf,
+    /<CloudflareArchitectureDiagram[\s\S]*<LockedControlGuard :locked="locked"[\s\S]*<StaticVisitorPanel[\s\S]*<\/LockedControlGuard>/
+  )
+  assert.equal(view.match(/v-model="form.visitor_only_hosts"/g).length, 2)
+  assert.doesNotMatch(view + source('components/admin/StaticVisitorPanel.vue'), /FieldHelpTip/)
+  const diagram = source('components/admin/CloudflareArchitectureDiagram.vue')
+  assert.match(diagram, /<svg/)
+  assert.doesNotMatch(diagram, /https?:|href=/)
 })
 
 test('分批同步固定 force 和构建，游标停滞或构建漂移立即停止', async () => {
@@ -157,7 +180,7 @@ test('分批同步固定 force 和构建，游标停滞或构建漂移立即停�
   )
   await assert.rejects(
     syncAssets(
-      async () => ({ nextOffset: 0, buildHash: "demo", total: 2, done: false }),
+      async () => ({ nextOffset: 0, buildHash: 'demo', total: 2, done: false }),
       false,
       () => {}
     ),
@@ -165,18 +188,15 @@ test('分批同步固定 force 和构建，游标停滞或构建漂移立即停�
   )
   await assert.rejects(
     syncAssets(
-      async (_, args) => ({ nextOffset: args.offset + 1, buildHash: "build" + args.offset, total: 2, done: args.offset === 1 }),
+      async (_, args) => ({
+        nextOffset: args.offset + 1,
+        buildHash: 'build' + args.offset,
+        total: 2,
+        done: args.offset === 1
+      }),
       false,
       () => {}
     ),
     /build_changed/
   )
-})
-
-test('发布目标保留可见标题、双语名称与等高触屏选项', () => {
-  const panel = source('components/admin/StaticVisitorPanel.vue')
-  assert.match(panel, /<p[^>]*>{{ t\('svProvider'\) }}<\/p>\s*<SegmentedControl/)
-  assert.deepEqual([zh.svProvider, en.svProvider], ['发布目标', 'Publish target'])
-  assert.match(panel, /align-items: stretch/)
-  assert.doesNotMatch(panel, /FieldHelpTip/)
 })

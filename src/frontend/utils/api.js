@@ -1,4 +1,4 @@
-import { staticMode, snapshot } from './staticMode.js'
+import { staticMode, snapshot, historyFile } from './staticMode.js'
 import { subscriptionFrame } from '../../utils/liveSubscription.js'
 import { safeStorage } from './safeStorage.js'
 import { observeShield, shieldEpoch, shields } from './shieldMonitor.js'
@@ -362,15 +362,16 @@ export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiInde
     if (cachedSiteConfigs?.[0]?.data?.static_history_enabled === false) {
       return { rows: [], points: [], staticHistoryDisabled: true }
     }
-    const key = 'snapshot:' + id
+    const file = historyFile(id)
+    const key = 'snapshot:' + file
     let entry = historyCache.get(key)
     if (force || !entry || Date.now() - entry.at >= HISTORY_CACHE_TTL_MS) {
       if (!historyInFlight.has(key)) {
         const generation = historyGeneration
-        const pending = snapshot('history/' + encodeURIComponent(id)).then(result => {
+        const pending = snapshot(file).then(result => {
           const staticHistoryPending = result.status === 404
           if (result.error && !staticHistoryPending) throw new Error(result.error)
-          const value = { points: result.data?.points || [], staticHistoryPending, at: Date.now() }
+          const value = { data: result.data, staticHistoryPending, at: Date.now() }
           if (generation === historyGeneration) {
             historyCache.set(key, value)
             if (historyCache.size > 30) historyCache.delete(historyCache.keys().next().value)
@@ -381,10 +382,12 @@ export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiInde
       }
       entry = await historyInFlight.get(key)
     }
-    const latest = entry.points.reduce((max, p) => Math.max(max, normalizeTimestamp(p.timestamp, 0)), 0)
+    const raw = entry.data?.servers ? entry.data.servers[id] : entry.data?.points
+    const rows = Array.isArray(raw) ? raw : []
+    const latest = rows.reduce((max, p) => Math.max(max, normalizeTimestamp(p.timestamp, 0)), 0)
     const since = (latest || Date.now()) - Math.min(hours, 24) * 3600000
-    const points = entry.points.filter(p => normalizeTimestamp(p.timestamp, 0) >= since)
-    return { ...entry, points, rows: points }
+    const points = rows.filter(p => normalizeTimestamp(p.timestamp, 0) >= since)
+    return { staticHistoryPending: entry.staticHistoryPending || !Array.isArray(raw), points, rows: points }
   }
   // 旧接口不支持 72 小时。复用 96 小时缓存，裁剪副本供两张图共享。
   if (hours === 72) {

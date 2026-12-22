@@ -14,7 +14,7 @@ export const snapshotRevision = ref(0)
 export const refreshSnapshot = ref(null)
 export const staticRedirect = (path) => staticMode && /^\/(admin|login)/i.test(path)
 export const refreshMs = (config) =>
-  1000 * Math.min(300, Math.max(30, Number(config?.static_refresh_sec) || 60))
+  1000 * Math.min(300, Math.max(30, Number(config?.static_refresh_sec) || 120))
 
 let recent
 export async function snapshot(file, reuse = false) {
@@ -38,4 +38,9 @@ export async function snapshot(file, reuse = false) {
   } catch (err) {
     return { error: err.message, apiIndex: 0, baseUrl }
   }
+}
+
+export function historyFile(id) {
+  const shard = recent?.data?.servers?.find(server => String(server.id) === String(id))?.historyShard
+  return 'history/' + (Number.isSafeInteger(shard) && shard >= 0 ? 's' + shard : encodeURIComponent(id))
 }

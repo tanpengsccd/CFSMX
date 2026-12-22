@@ -14,7 +14,6 @@ import { readStaticStatus, saveStaticStatus } from './staticSnapshot.js';
 
 async function orchestrate(env, settings, options, rollback, fetcher) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
-  if (!rollback && sys.static_visitor_provider !== 'r2') fail('r2_required');
   const previous = await readStaticStatus(env.DB);
   const patch = {
     static_visitor_r2_bucket: rollback && previous.bucket ? previous.bucket : options.bucket ?? sys.static_visitor_r2_bucket,
@@ -63,13 +62,13 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
         .catch(() => null);
       if (!r2Disabled(detail?.errors)) return null;
     }
-    if (!res.ok) await upstreamError(res, true);
+    if (!res.ok) await upstreamError(res);
     if (res.status === 204) return true;
     const json = await res
       .clone()
       .json()
       .catch(() => null);
-    if (!json?.success) await upstreamError(res, true);
+    if (!json?.success) await upstreamError(res);
     return json.result;
   }
   const exists = rollback || (await r2(root));

@@ -1,4 +1,5 @@
 <script setup>
+import CloudflareArchitectureDiagram from './CloudflareArchitectureDiagram.vue'
 import StaticVisitorPanel from './StaticVisitorPanel.vue'
 import { activationLink, visitorSettings, staticError } from './staticVisitor.js'
 import { optionalFeatures, consoleGroups } from './cloudflare.js'
@@ -56,12 +57,10 @@ const { activeAdminTab, activeSettingsSection, adminGlobalDdnsEnabled, highlight
 
 const baseline = shallowRef(null)
 const publication = reactive(visitorSettings({}))
-const showStatic = ref(false)
 function applyPublicationMode(enabled) {
   const patch = { static_visitor_mode: enabled ? 'static' : 'worker', static_visitor_enabled: String(enabled) }
   Object.assign(publication, patch)
   baseline.value = { ...baseline.value, ...patch }
-  showStatic.value = enabled
 }
 const security = reactive(securityForm({}))
 const panel = new URL(getApiBaseByIndex(props.apiIndex) || (typeof window !== 'undefined' ? window.location.origin : 'https://localhost')).hostname
@@ -300,7 +299,6 @@ const loadSettings = async () => {
     }
     const s = res.data.settings
     Object.assign(publication, visitorSettings(s))
-    if (!baseline.value || publication.static_visitor_mode === 'static') showStatic.value = publication.static_visitor_mode === 'static'
     Object.assign(security, securityForm(s))
     form.site_title = s.site_title || ''
     form.preferred_theme = s.preferred_theme || 'auto'
@@ -521,12 +519,12 @@ const saveAllSettings = async () => {
   if (visitorDraft.value.trim()) {
     if (visitorTags.value?.commitDraft()) await nextTick()
     if (visitorDraft.value.trim()) {
-      jumpToSetting('visitor_only_hosts', 'security')
+      jumpToSetting('visitor_only_hosts', activeSettingsSection.value === 'cloudflare' ? 'cloudflare' : 'security')
       return showAdminToast(t('invalid_visitor_only_host'), 'error')
     }
   }
   if (!visitorPolicy.value.ok) {
-    jumpToSetting('visitor_only_hosts', 'security')
+    jumpToSetting('visitor_only_hosts', activeSettingsSection.value === 'cloudflare' ? 'cloudflare' : 'security')
     return showAdminToast(t(visitorPolicy.value.code), 'error')
   }
   if (hostDraft.value.trim()) {
@@ -544,11 +542,6 @@ const saveAllSettings = async () => {
   saving.value = true
   try {
     const settings = changedSettings(baseline.value, serializeSettings(), panel)
-    if (settings.static_visitor_put_base_url !== undefined && baseline.value.static_visitor_put_token &&
-        settings.static_visitor_put_token === undefined) {
-      jumpToSetting('visitor_only_hosts', 'security')
-      return showAdminToast(t('svURLHint'), 'error')
-    }
     const invalid = settings.notification_channels?.find(ch => ch.enabled && !checkChannelDraft(ch).valid)
     if (invalid) {
       jumpToSetting('notif_channels', 'notifications')
@@ -603,12 +596,12 @@ const saveAllSettings = async () => {
     if (res.error || !res.data || res.data.success === false || res.data.error) {
       const code = res.data?.code || res.data?.error || (typeof res.code === 'string' ? res.code : res.error)
       if (staticError(code) && !code.startsWith('visitor_host_')) {
-        jumpToSetting('visitor_only_hosts', 'security')
+        jumpToSetting('cf_static', 'cloudflare')
         return showAdminToast(t(staticError(code)) + ' · ' + code, 'error')
       }
       if (['invalid_visitor_only_host', 'visitor_host_self_lockout', 'visitor_host_conflict', 'visitor_host_requires_public'].includes(code)) {
         visitorServerError.value = code
-        jumpToSetting('visitor_only_hosts', 'security')
+        jumpToSetting('visitor_only_hosts', activeSettingsSection.value === 'cloudflare' ? 'cloudflare' : 'security')
         return showAdminToast(t(code), 'error')
       }
       const field = res.data?.field || res.field
@@ -945,6 +938,7 @@ onMounted(() => {
             <h1 class="text-xl font-bold tracking-tight">{{ t('navSettingsCloudflare') }}</h1>
             <p class="mt-1 text-xs text-muted-foreground">{{ t('cfSectionSubtitle') }}</p>
           </div>
+          <CloudflareArchitectureDiagram />
           <CollapsibleSection id="cf_token_template" default-open icon="tabler:key" :title="t('cfUnifiedCredTitle')"
             :badge="report ? matrix.matrix.filter(item => item.ok).length + '/6' : t(savedToken ? 'status_unchecked' : 'apiMissing')"
             :tone="matrix.matrix.every(item => item.ok) ? 'on' : 'warning'">
@@ -1100,6 +1094,20 @@ onMounted(() => {
                 <EdgeProtection :static-mode="baseline?.static_visitor_mode === 'static'" ref="edge" :form="security" :api-index="apiIndex" :panel="panel" :dirty="dirty" :saving="saving"
                   :waf-gate="gate('waf')" :route-gate="gate('workers_routes')" :checking="locked" :legacy="legacy"
                   :waf="report?.capabilities?.waf" :visitors="visitorHosts" v-model:draft="hostDraft" />
+                <CollapsibleSection id="cf_static" default-open icon="tabler:cloud" :title="t('svStatic')"
+                  :badge="baseline?.static_visitor_mode === 'static' ? 'R2' : 'Worker'">
+                  <div data-setting-id="visitor_only_hosts">
+                    <DdnsDomainTagInput ref="visitorTags" v-model="form.visitor_only_hosts" v-model:draft="visitorDraft"
+                      :validate="normalizeFqdnHost" :label="t('visitorHosts')" placeholder="status.example.com" :hint="t('visitorHint')" />
+                    <div v-if="visitorError" role="alert" class="notice space-y-2">
+                      <p>{{ t(visitorError) }}</p>
+                      <button v-if="visitorError === 'visitor_host_requires_public'" type="button" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">{{ t('enablePublic') }} ↗</button>
+                    </div>
+                  </div>
+                  <StaticVisitorPanel v-if="baseline" :config="publication" :form="form" :baseline="baseline"
+                    :report="report" :dirty="dirty" :locked="locked" :api-index="apiIndex" :checking="checking" :failure="failure"
+                    @wizard="openStaticWizard" @check="verify()" @mode="applyPublicationMode" />
+                </CollapsibleSection>
               </div>
             </LockedControlGuard>
           </section>
@@ -1116,13 +1124,11 @@ onMounted(() => {
               <p>{{ t(visitorError) }}</p>
               <button v-if="visitorError === 'visitor_host_requires_public'" type="button" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">{{ t('enablePublic') }} ↗</button>
             </div>
-            <div v-else-if="!showStatic && !locked && visitorHosts.length && baseline.visitor_only_hosts === form.visitor_only_hosts" class="flex flex-wrap gap-2">
-              <button type="button" class="action" @click="jumpToSetting('cf_visitor_route', 'cloudflare')">{{ t('visitorRoute') }} ↗</button>
-              <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
+            <div class="flex flex-wrap items-center gap-2 rounded-lg p-2 text-xs"
+              :class="baseline?.static_visitor_mode === 'static' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-200' : 'text-muted-foreground'">
+              {{ t(baseline?.static_visitor_mode === 'static' ? 'svHosted' : 'svWorkerHint') }}
+              <button type="button" class="action" @click="jumpToSetting('cf_static', 'cloudflare')">{{ t(baseline?.static_visitor_mode === 'static' ? 'svManage' : 'svPromote') }} ↗</button>
             </div>
-            <StaticVisitorPanel v-if="baseline" v-model:open="showStatic" :config="publication" :form="form" :baseline="baseline"
-              :report="report" :dirty="dirty" :locked="locked" :api-index="apiIndex" :checking="checking" :failure="failure"
-              @wizard="openStaticWizard" @check="verify()" @mode="applyPublicationMode" />
           </CollapsibleSection>
           <SecurityCenter :form="security" :is-public="form.is_public" :baseline="baseline" :integrated="!!savedToken || legacy" v-model:ua="form.ua" :api-index="apiIndex" :panel="panel" />
           <CollapsibleSection id="auto_discovery" :title="t('discoveryTitle')" :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')" :tone="form.auto_discovery ? 'on' : 'neutral'">
