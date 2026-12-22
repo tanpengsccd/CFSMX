@@ -313,11 +313,12 @@ export async function handleServersAPI(request, env, sys, access = {}) {
 // result or a live sample. Query strings and unknown IDs cannot create entries.
 async function staticResponse(env, sys, shield, id) {
   const local = isolateShield(env);
+  const permanent = shield.reason === 'always_static';
   let snapshot = local.snapshot;
-  if (!snapshot || snapshot.expires <= Date.now() || snapshot.revision !== getServerRevision() ||
+  if (!snapshot || snapshot.permanent !== permanent || snapshot.expires <= Date.now() || snapshot.revision !== getServerRevision() ||
       snapshot.ttl !== shield.snapshotTtlSec) {
-    snapshot = local.snapshot = { ttl: shield.snapshotTtlSec, revision: getServerRevision(), expires: Infinity };
-    snapshot.loading = buildDashboard(env, sys, false, false, true).then(data => {
+    snapshot = local.snapshot = { permanent, ttl: shield.snapshotTtlSec, revision: getServerRevision(), expires: Infinity };
+    snapshot.loading = buildDashboard(env, sys, false, false, true, false, { skipLatency: !permanent }).then(data => {
       snapshot.expires = Date.now() + snapshot.ttl * 1000;
       snapshot.byId = new Map(data.servers.map(server => [server.id, server]));
       return data;
@@ -334,7 +335,7 @@ async function staticResponse(env, sys, shield, id) {
   return createSuccessResponse({ ...server, sysConfig: data.sysConfig, latestReportUpdates: [], shield }, headers);
 }
 
-export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, frozen, snapshot = false) {
+export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, frozen, snapshot = false, { skipLatency = frozen } = {}) {
   // 公开发布必须重新确认可见性，D1 故障时禁止使用旧列表。
   const rows = snapshot
     ? (await env.DB.prepare("SELECT * FROM servers WHERE is_hidden = '0' ORDER BY sort_order ASC").all()).results
@@ -346,7 +347,7 @@ export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, froze
   const [metricsSource, realtimeState, latencyHistory] = await Promise.all([
     getLatestMetricsForAllServers(env.DB, frozen || snapshot ? { servers: results } : {}),
     frozen ? { latestReportUpdates: [] } : getRealtimeStateForServers(env, serverIds, sys),
-    !frozen && (snapshot || sysConfig.show_three_net_details)
+    !skipLatency && (frozen || snapshot || sysConfig.show_three_net_details)
       ? getDashboardLatencyHistory(env.DB, results)
       : Promise.resolve(new Map())
   ]);

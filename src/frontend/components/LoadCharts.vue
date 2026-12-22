@@ -57,14 +57,13 @@ const makeBaseOption = (series, yAxisExtra = {}, tooltipFormatter = null) => ({
     axisLabel: { color: themeColors.value.muted, fontSize: 10 },
     ...yAxisExtra
   },
-  series
+  series: series.map(line => ({ ...line, showSymbol: line.data.filter(v => v != null).length <= 3, symbolSize: 5 }))
 })
 
 const cpuOption = computed(() => makeBaseOption([
   {
     name: 'CPU %',
     type: 'line',
-    showSymbol: false,
     smooth: 0.25,
     data: props.rows.map(r => Number.isFinite(Number(r.cpu)) ? Number(Number(r.cpu).toFixed(1)) : null),
     itemStyle: { color: '#10b981' },
@@ -73,7 +72,6 @@ const cpuOption = computed(() => makeBaseOption([
   {
     name: 'Load 1m',
     type: 'line',
-    showSymbol: false,
     smooth: 0.25,
     yAxisIndex: 1,
     data: props.rows.map(r => parseLoadAvg(r.load_avg ?? r.load).load1),
@@ -112,7 +110,6 @@ const memOption = computed(() => {
     {
       name: 'RAM %',
       type: 'line',
-      showSymbol: false,
       smooth: 0.25,
       data: props.rows.map((r) => {
         const total = Number(r.ram_total) || ramTotal
@@ -128,7 +125,6 @@ const memOption = computed(() => {
     series.push({
       name: 'Swap %',
       type: 'line',
-      showSymbol: false,
       smooth: 0.25,
       data: props.rows.map((r) => {
         const total = Number(r.swap_total) || swapTotal
@@ -165,7 +161,6 @@ const netOption = computed(() => {
     {
       name: t('realtimeUp'),
       type: 'line',
-      showSymbol: false,
       smooth: 0.2,
       data: upPoints,
       itemStyle: { color: '#10b981' },
@@ -174,7 +169,6 @@ const netOption = computed(() => {
     {
       name: t('realtimeDown'),
       type: 'line',
-      showSymbol: false,
       smooth: 0.2,
       data: downPoints,
       itemStyle: { color: '#0ea5e9' },
@@ -207,7 +201,6 @@ const diskIoOption = computed(() => {
     {
       name: 'Read',
       type: 'line',
-      showSymbol: false,
       smooth: 0.2,
       data: readPoints,
       itemStyle: { color: '#14b8a6' }
@@ -215,7 +208,6 @@ const diskIoOption = computed(() => {
     {
       name: 'Write',
       type: 'line',
-      showSymbol: false,
       smooth: 0.2,
       data: writePoints,
       itemStyle: { color: '#f97316' }
@@ -263,7 +255,6 @@ const gpuOption = computed(() => {
   const series = gpuNames.value.map(([id, name], idx) => ({
     name,
     type: 'line',
-    showSymbol: false,
     smooth: 0.2,
     itemStyle: { color: palette[idx % palette.length] },
     data: props.rows.map((r) => {

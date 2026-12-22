@@ -18,7 +18,7 @@ const { isDark } = useTheme()
 const { perf } = usePerformanceSettings()
 
 const probeSeries = computed(() => extractHistoryProbeSeries(props.rows, props.sysConfig))
-const timestamps = computed(() => props.rows.map(r => formatChartTime(r.timestamp, props.hours)))
+const timestamps = computed(() => props.rows.map(r => r.day ? (props.hours > 1095 * 24 ? r.day.slice(0, 7) : r.day.slice(5)) : formatChartTime(r.timestamp, props.hours)))
 
 const themeColors = computed(() => ({
   text: isDark.value ? 'rgba(244,244,245,0.84)' : 'rgba(24,24,27,0.84)',
@@ -26,6 +26,19 @@ const themeColors = computed(() => ({
   split: isDark.value ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.07)',
   tooltipBg: isDark.value ? 'rgba(24,24,27,0.95)' : 'rgba(255,255,255,0.96)'
 }))
+
+function archiveTooltip(row) {
+  const lines = [row.day]
+  for (const s of probeSeries.value) {
+    const { ping, loss } = probeAt(row, s.key)
+    if (loss.state === 'disabled') continue
+    const peak = row['ping_' + s.key + '_max']
+    const name = String(s.label).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    lines.push(name + ' · ' + pingLabel(ping, t('timeout')) + ' · ' + t('archivePeak') + ' ' +
+      (peak ? peak + 'ms' : '—') + ' · ' + t('loss') + ' ' + loss.value + '%')
+  }
+  return lines.join('<br/>')
+}
 
 const pingOption = computed(() => ({
   animation: perf.enableChartAnimation,
@@ -38,6 +51,7 @@ const pingOption = computed(() => ({
       if (!params || !params.length) return ''
       const idx = params[0].dataIndex
       const row = props.rows[idx] || {}
+      if (row.day) return archiveTooltip(row)
       const lines = [`<strong>${params[0].axisValue}</strong>`]
       for (const s of probeSeries.value) {
         const def = PROBE_DEFS.find(d => d.key === s.key)
@@ -76,7 +90,8 @@ const pingOption = computed(() => ({
   series: probeSeries.value.map(s => ({
     name: s.label,
     type: 'line',
-    showSymbol: false,
+    showSymbol: s.pingPoints.filter(v => v != null).length <= 3,
+    symbolSize: 5,
     connectNulls: false,
     smooth: 0.2,
     itemStyle: { color: s.color },
@@ -95,6 +110,7 @@ const lossOption = computed(() => ({
       if (!params || !params.length) return ''
       const idx = params[0].dataIndex
       const row = props.rows[idx] || {}
+      if (row.day) return archiveTooltip(row)
       const lines = [`<strong>${params[0].axisValue}</strong>`]
       for (const s of probeSeries.value) {
         const def = PROBE_DEFS.find(d => d.key === s.key)
@@ -133,7 +149,8 @@ const lossOption = computed(() => ({
   series: probeSeries.value.map(s => ({
     name: s.label,
     type: 'line',
-    showSymbol: false,
+    showSymbol: s.lossPoints.filter(v => v != null).length <= 3,
+    symbolSize: 5,
     connectNulls: false,
     itemStyle: { color: s.color },
     data: s.lossPoints

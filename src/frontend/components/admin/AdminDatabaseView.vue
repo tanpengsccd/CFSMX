@@ -6,6 +6,7 @@ import { formatServerBackup, buildServerBackupFilename, parseServerBackup } from
 import { adminDbAction, adminPost } from '../../utils/adminApi.js'
 import { t } from './i18n.js'
 
+import ArchiveMaintenance from './ArchiveMaintenance.vue'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 import { getApiBaseByIndex } from '../../utils/config.js'
 
@@ -99,6 +100,7 @@ const clearHistory = async () => {
 <template>
   <div class="mx-auto w-full max-w-[880px] space-y-5 px-4 py-6 sm:px-6 text-xs">
     <h1 class="text-xl font-bold tracking-tight text-foreground">{{ t('navDatabase') }}</h1>
+    <ArchiveMaintenance :key="apiIndex" :api-index="apiIndex" />
 
     <section class="rounded-xl border border-border bg-card p-6 space-y-4">
       <div>

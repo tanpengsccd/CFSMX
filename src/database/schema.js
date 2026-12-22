@@ -170,13 +170,30 @@ function buildHistorySourceQuery(tableName, columns) {
   `;
 }
 
+// 同片共用一次旧表探测与一次 D1 往返。命中缓存时直接返回已有行。
+export async function getShardHistory(db, servers, columns, points, oldTableExists) {
+  const queries = await Promise.all(servers.map(server => getMetricsHistory(
+    db, server.id, 24, columns, server, points, { oldTableExists }
+  )));
+  const pending = queries.filter(item => !Array.isArray(item));
+  const results = pending.length ? await db.batch(pending) : [];
+  let index = 0;
+  return queries.map(item => {
+    if (Array.isArray(item)) return item;
+    return results[index++].results.filter(row => row.sample_json).map(row =>
+      attachDiskMetricsObject(normalizeProbeMetricRow(JSON.parse(row.sample_json)))
+    ).sort((a,b) => a.timestamp - b.timestamp);
+  });
+}
+
 export async function getMetricsHistory(
   db,
   serverId,
   hours,
   columns,
   server = null,
-  longHistoryPoints = DEFAULT_LONG_HISTORY_POINTS
+  longHistoryPoints = DEFAULT_LONG_HISTORY_POINTS,
+  batch = null
 ) {
   const now = Date.now();
   const cacheDuration = getCacheDuration(hours);
@@ -204,9 +221,9 @@ export async function getMetricsHistory(
   const thisSunday = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - day));
   const needOldTable = queryStart < thisSunday.getTime();
   
-  const oldTableExists = needOldTable && !!await db.prepare(
+  const oldTableExists = needOldTable && (batch ? batch.oldTableExists : !!await db.prepare(
     `SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history_old'`
-  ).first();
+  ).first());
 
   if (!historyInfo.partitionId) {
     throw new Error('Invalid history partition id');
@@ -267,7 +284,9 @@ export async function getMetricsHistory(
     });
 
     debug('[History] SPARSE ID SAMPLING:', sparseQuery.bindValues.length, 'bind values');
-    const sparseResult = await db.prepare(sparseQuery.sql).bind(...sparseQuery.bindValues).all();
+    const statement = db.prepare(sparseQuery.sql).bind(...sparseQuery.bindValues);
+    if (batch) return statement;
+    const sparseResult = await statement.all();
     rawResult = {
       ...sparseResult,
       results: sparseResult.results

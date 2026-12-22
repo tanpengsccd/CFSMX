@@ -281,12 +281,20 @@ test('管理和 REST 共享权限与旧设置兼容，Cron 失败隔离、节流
   assert.equal(status.status, 200, await status.clone().text());
   const info = (await status.json()).data;
   assert.equal(info.buildHash, 'demo');
+  assert.equal(info.d1Storage.limitBytes, 524288000);
+  const maintenance = '/api/v1/maintenance/latency-archive/';
+  assert.equal((await call(maintenance + 'status', null, false)).status, 401);
+  assert.equal((await call(maintenance + 'status')).status, 200);
+  assert.equal((await call(maintenance + 'run', { dryRun: true })).status, 200);
+  assert.equal((await call(maintenance + 'prune', { retainYears: 2 })).status, 422);
   assert.equal(info.monthlyWrites.serverCount, 0);
   assert.equal(info.baseline50Writes.total, 57600);
   const settings = await (await call('/api/v1/settings?include_secrets=true')).json();
   assert.equal(settings.data.settings.static_visitor_put_token, undefined);
   const spec = await (await call('/api/v1/openapi.json')).json();
   assert.equal(Object.keys(spec.paths).filter((p) => p.includes('/static-visitor/')).length, 5);
+  assert.equal(spec.paths[maintenance + 'status'].get.operationId, 'latency_archive_status');
+  assert.deepEqual(spec.paths[maintenance + 'prune'].post.requestBody.content['application/json'].schema.properties.retainYears.enum, [1,3,5,10]);
   let broken = true;
   t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: broken ? 429 : 200 }));
   const tick = () => worker.scheduled({ cron: '*/1 * * * *' }, env, { waitUntil() {} });
@@ -322,13 +330,16 @@ test('50 台默认五片，按分钟轮转，无游标写入', async () => {
   const writes = [];
   const publisher = { putObject: async (key, value) => writes.push([key, JSON.parse(value)]) };
   await pushStaticSnapshot(env, sys, { publisher });
-  assert.equal(writes.length, 7);
-  for (const [i, [key, data]] of writes.slice(2).entries()) {
+  assert.equal(writes.length, 12);
+  assert.equal(writes[1][1].servers[2].id, 'demo2');
+  assert.equal(writes[7][0], 'snapshot/archive/s0.json');
+  assert.equal(Object.keys(writes[7][1].servers).length, 10);
+  for (const [i, [key, data]] of writes.slice(2,7).entries()) {
     assert.equal(key, 'snapshot/history/s' + i + '.json');
     assert.equal(Object.keys(data.servers).length, 10);
     assert.deepEqual(
       Object.keys(data.servers),
-      writes[1][1].servers.filter((s) => s.historyShard === i).map((s) => s.id),
+      writes[1][1].servers.filter((s) => s.historyShard === i).map((s) => s.id).sort(),
     );
   }
   for (let minute = 1; minute <= 15; minute++) {

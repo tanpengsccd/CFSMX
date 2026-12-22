@@ -5,7 +5,7 @@ import { alertTone } from '../utils/metricCatalog.js'
 import ThreeNetSparkline from './ThreeNetSparkline.vue'
 import ProgressBar from './ui/ProgressBar.vue'
 
-const props = defineProps({ server: { type: Object, required: true } })
+const props = defineProps({ latencyWindow: String, server: { type: Object, required: true } })
 const emit = defineEmits(['open-ping'])
 const m = computed(() => props.server._metrics)
 </script>
@@ -34,7 +34,7 @@ const m = computed(() => props.server._metrics)
       <span>{{ m.forecast.status === 'exhausted' ? m.trafficInline.forecastBadge : m.trafficInline.remainText }}</span>
       <span>{{ t('resetShort', { day: m.forecast.resetDay }) }}</span>
     </div>
-    <ThreeNetSparkline v-if="m.online" :server="server" :probes="m.summary" @open-ping="emit('open-ping', $event)" />
+    <ThreeNetSparkline v-if="m.online" :server="server" :probes="m.summary" :latency-window="latencyWindow" @open-ping="emit('open-ping', $event)" />
     <div v-if="m.faults.length > m.summary.length || m.priceText || m.expireInfo.configured || m.tags.length"
       class="flex min-w-0 flex-wrap items-center gap-1">
       <span v-if="m.faults.length > m.summary.length" class="cf-status" :data-tone="m.faults[0].tone">

@@ -1,3 +1,4 @@
+import { ensureLatencyArchiveTable } from '../services/latencyArchive.js';
 import { debug } from '../utils/settings.js';
 import {
   detectBillingCycle,
@@ -14,6 +15,7 @@ export async function updateDatabase(db) {
   const results = [];
   
   try {
+    await ensureLatencyArchiveTable(db);
     const serversCols = await addServerColumns(db);
     results.push({ name: 'servers 表列更新', ...serversCols });
     

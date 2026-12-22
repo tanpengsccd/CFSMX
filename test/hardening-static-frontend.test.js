@@ -200,3 +200,26 @@ test('分批同步固定 force 和构建，游标停滞或构建漂移立即停�
     /build_changed/
   )
 })
+
+test('静态时钟固定于六分钟前的快照，长期归档复用同片', async t => {
+  api.resetConfigCache()
+  const now = Date.now()
+  const generatedAt = new Date(now - 360000).toISOString()
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('servers.json')) return Response.json({generatedAt,servers:[{id:'a',historyShard:2},{id:'b',historyShard:2}]})
+    assert.equal(url, '/data/snapshot/archive/s2.json')
+    calls++
+    const rows = [[generatedAt.slice(0,10),1,{ct:[15,20,10]}]]
+    return Response.json({servers:{a:rows,b:rows}})
+  })
+  await mode.snapshot('servers')
+  const {sourceClock} = await import('../src/frontend/composables/useFleetConnection.js')
+  assert.equal(sourceClock({connected:true}, now), now-360000)
+  const { hostState } = await import('../src/frontend/utils/metricCatalog.js')
+  const server = { last_updated: now - 365000 }
+  assert.equal(hostState(server, now), 'offline')
+  assert.equal(hostState(server, sourceClock({}, now)), 'online')
+  for(const id of ['a','b']) assert.equal((await api.fetchHistoryAll(id,720)).rows[0].ping_ct_max,20)
+  assert.equal(calls,1)
+})

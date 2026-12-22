@@ -1,3 +1,5 @@
+import { readState, runDailyLatencyArchive, pruneArchive } from './latencyArchive.js';
+import { inspectD1Storage } from './d1StorageGuard.js';
 import { loadSiteSettings } from '../utils/settings.js';
 import { recordAuditLog } from './harnessStorage.js';
 import { fail, estimateStaticWrites } from '../shared/staticVisitor.js';
@@ -10,6 +12,9 @@ import {
 import { provisionStaticVisitorR2, rollbackStaticVisitorR2 } from './cfStaticProvision.js';
 
 export const staticPaths = {
+  '/maintenance/latency-archive/status': 'latency_archive_status',
+  '/maintenance/latency-archive/run': 'latency_archive_run',
+  '/maintenance/latency-archive/prune': 'latency_archive_prune',
   '/static-visitor/status': 'static_visitor_status',
   '/static-visitor/provision': 'static_visitor_provision',
   '/static-visitor/sync-assets': 'static_visitor_sync_assets',
@@ -31,15 +36,23 @@ async function execute(env, sys, action, data, currentHost) {
     includeHistory,
   } = data;
   if (
-    [force, dryRun, restoreWorkerMode, includeHistory].some((v) => v !== undefined && typeof v !== 'boolean')
+    [force, dryRun, restoreWorkerMode, includeHistory, data.includeArchive].some((v) => v !== undefined && typeof v !== 'boolean')
   )
     fail('invalid_option');
   switch (action) {
+    case 'latency_archive_status':
+      return { d1Storage: await inspectD1Storage(env.DB), archiveState: await readState(env.DB, 'latency_archive_state') };
+    case 'latency_archive_run':
+      if (dryRun) return { dryRun, d1Storage: await inspectD1Storage(env.DB) };
+      return { archiveState: await runDailyLatencyArchive(env, sys, new Date(), true) };
+    case 'latency_archive_prune':
+      return pruneArchive(env.DB, data.retainYears, dryRun);
     case 'static_visitor_status': {
       const manifest = await visitorManifest(env);
       const status = await readStaticStatus(env.DB);
       const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM servers WHERE is_hidden = '0'").first();
       return {
+        d1Storage: await inspectD1Storage(env.DB),
         enabled: sys.static_visitor_enabled === 'true',
         mode: sys.static_visitor_mode,
         bucket: sys.static_visitor_r2_bucket,
@@ -58,7 +71,7 @@ async function execute(env, sys, action, data, currentHost) {
     case 'static_visitor_sync_assets':
       return syncStaticVisitorAssets(env, sys, { offset, limit, force, buildHash });
     case 'static_visitor_push_now':
-      return pushStaticSnapshot(env, sys, { includeHistory });
+      return pushStaticSnapshot(env, sys, { includeHistory, includeArchive: data.includeArchive, offset });
     default:
       fail('unknown_action');
   }
@@ -85,7 +98,7 @@ export async function staticAction(env, principal, action, data, currentHost) {
       action,
       targetType: 'security',
       targetId: 'global',
-      summary: (data.dryRun ? 'preview ' : '') + (result.error || 'ok'),
+      summary: (data.dryRun ? 'preview ' : '') + (result.error || 'ok') + (action === 'latency_archive_prune' && result.success ? ' before ' + result.before + ' rows ' + result.removed : ''),
     });
   return result;
 }

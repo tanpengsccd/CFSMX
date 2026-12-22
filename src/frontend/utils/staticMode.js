@@ -9,6 +9,7 @@ export const staticMode = meta('cfsmx-static-visitor') === '1'
 const path = meta('cfsmx-snapshot-base')?.replace(/\/+$/, '')
 export const snapshotBase =
   !/^\/(api|admin)(?:\/|$)/i.test(path) && /^\/[\w-]+(?:\/[\w-]+)*$/.test(path) ? path : '/snapshot'
+export const snapshotGeneratedAt = ref(0)
 export const snapshotTime = ref('')
 export const snapshotRevision = ref(0)
 export const refreshSnapshot = ref(null)
@@ -30,6 +31,7 @@ export async function snapshot(file, reuse = false) {
     const data = await res.json()
     const result = { data, status: res.status, apiIndex: 0, baseUrl, at: Date.now() }
     if (file === 'servers') {
+      snapshotGeneratedAt.value = Date.parse(data.generatedAt) || 0
       recent = result
       snapshotRevision.value++
       snapshotTime.value = new Date(data.generatedAt).toLocaleTimeString([], { hour12: false })

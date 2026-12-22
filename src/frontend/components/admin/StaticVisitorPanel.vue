@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
+import StorageMeter from './StorageMeter.vue'
 import { adminPost } from '../../utils/adminApi.js'
 import { estimateStaticWrites } from '../../../shared/staticVisitor.js'
 import { t } from './i18n.js'
@@ -112,7 +113,16 @@ async function run(name) {
       await syncAssets(call, force.value, (batch) => {
         progress.value = batch
       })
-    } else await call(name)
+    }
+    if (['provision', 'sync_assets', 'push_now'].includes(name)) {
+      busy.value = 'push_now'
+      let offset = 0
+      do {
+        const batch = await call('push_now', { includeHistory: true, includeArchive: true, offset })
+        if (batch.nextOffset != null && !(Number.isSafeInteger(batch.nextOffset) && batch.nextOffset > offset)) throw new Error('invalid_cursor')
+        offset = batch.nextOffset
+      } while (offset != null)
+    }
     completed.value = name
     await readStatus()
   } catch (err) {
@@ -150,6 +160,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
 
 <template>
   <section class="min-w-0 space-y-3 border-t border-border pt-4 text-xs leading-5 wrap-anywhere">
+    <StorageMeter v-if="info.d1Storage" :info="info.d1Storage" compact @manage="jumpToSetting('archive', '', 'database')" />
     <fieldset class="min-w-0 space-y-2" :disabled="!!busy">
       <p class="hint">{{ t('svTraffic') }}</p>
       <aside
@@ -310,7 +321,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       </fieldset>
     </LockedControlGuard>
     <div v-if="busy" role="status">
-      {{ t(busy === 'sync_assets' ? 'svSyncing' : 'loading') }} {{ progress?.nextOffset ?? '' }}
+      {{ t(busy === 'push_now' ? 'svPushHistory' : busy === 'sync_assets' ? 'svSyncing' : 'loading') }} {{ progress?.nextOffset ?? '' }}
       {{ progress ? '/ ' + progress.total : '' }}…
       <div v-if="progress" class="h-1 overflow-hidden rounded bg-muted">
         <div

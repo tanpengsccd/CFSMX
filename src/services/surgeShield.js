@@ -1,6 +1,6 @@
 import { SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
 
-export const SHIELD_PATHS = new Set(['/api/servers', '/api/server', '/api/history/all', '/api/ws', '/api/config', '/theme']);
+export const SHIELD_PATHS = new Set(['/api/servers', '/api/server', '/api/history/all', '/api/history/archive', '/api/ws', '/api/config', '/theme']);
 const fields = SECURITY_FIELDS.filter(key => key.startsWith('surge_shield_'));
 
 export function shieldConfig(sys = {}) {

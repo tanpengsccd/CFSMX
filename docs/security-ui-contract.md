@@ -653,7 +653,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 管理员会话、X-App-Password 和有效的 API 凭据不计入游客峰值。认证标记由 Worker 生成，客户端不能自行声明。访客仍受私有站点、隐藏节点、Turnstile 和历史时间范围限制。App 和 API 实时连接不获得管理员专属 IP 字段。
 
 - `GET /api/config`、`GET /api/servers`、`GET /api/server?id=...` 在静态态为原对象追加顶层 `shield`。列表和详情共享公开快照，不传实时回放，列表不扫描探测历史。仅冷启动、失效或到期时构建快照，使用缓存的站点与外观配置。已有设置缓存按自身 TTL 刷新。
-- `GET /api/history/all?id=...&hours=1` 正常返回数组。保护期间返回下方对象，只有内存已知节点公开且历史仍热时返回缓存数组并设置 `shieldDegraded:false`，否则返回空数据。主题应显示“历史暂缓”，避免反复补查。
+- `GET /api/history/all?id=...&hours=1` 正常返回数组。always_static 对公开节点仍允许查询 24 小时内历史并使用原缓存，跳过 DO，保留首页延迟。自动熔断期间返回下方对象，只有内存已知节点公开且历史仍热时返回缓存数组并设置 `shieldDegraded:false`，否则返回空数据。主题应显示“历史暂缓”，避免反复补查。
 - `GET /api/ws` 握手暂停返回 HTTP 503，`Retry-After` 值与 `shield.retryAfterSec` 相同。已连接的游客先收到 JSON 文本帧再收到关闭码 **4008**。原有 4002 表示连接时长到期，保持原逻辑。
 
 ```json
@@ -867,7 +867,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 
 - 复用 `loadReportSettings(env)`（120s Isolate singleflight 缓存，零额外 D1 读；保存 `site_options` 立即失效缓存）。
 - 命中 `isVisitorOnlyHost(url.hostname, policy)` 时：
-  - **严格仅放行**：`GET /`、`GET /static/*`、`GET /assets/*`（不含 `/admin/assets/*`）、`GET /flags/*`、`GET /os-icons/*`、`GET /favicon.ico`、`GET /manifest.json`、`GET /api/config`、`GET /theme`、`GET /api/server`、`GET /api/servers`、`GET /api/ws`、`GET /api/history/all`（以及静态资源/首页的 `HEAD` 和白名单路径的 `OPTIONS`）。
+  - **严格仅放行**：`GET /`、`GET /static/*`、`GET /assets/*`（不含 `/admin/assets/*`）、`GET /flags/*`、`GET /os-icons/*`、`GET /favicon.ico`、`GET /manifest.json`、`GET /api/config`、`GET /theme`、`GET /api/server`、`GET /api/servers`、`GET /api/ws`、`GET /api/history/all`、`GET /api/history/archive`（以及静态资源/首页的 `HEAD` 和白名单路径的 `OPTIONS`）。
   - **其余全部路径一律返回空 `404`**：`/admin`、`/admin/`、`/admin/*`、`/admin/api`、`/admin/assets/*`、`/api/v1*`、`/mcp*`、`/api/mcp*`、`/.well-known/oauth-*`、`/.well-known/openid-*`、`/oauth/*`、`/__do/health`、`/install-agent.sh`、`/install-agent.ps1`、`/api/theme_options`、`/updateDatabase`、`/clearHistory`、`/update` 与动态 `agent_report_path`。
   - 构建时将两个公开安装包装脚本作为纯文本存放在静态目录。根路径安装入口须经过 Worker 的 Host 校验，避免 Static Assets 优先命中。
   - **强制剥离一切认证态**：无视管理员 Cookie、`Authorization: Bearer ...`、`X-API-Key`、`X-App-Password` 或 WS `?token=`；`GET /api/config` 强制返回 `visitor_only: true` 与 `authorization: false`；隐藏节点绝不返回；`hours > 24` 历史返回 `401`；WS 转发至 DO 前删除 `?token=` 及鉴权头，固定 `X-CFSMX-View: public`、`X-CFSMX-Authenticated: 0`；开启全局 Turnstile 时无法通过管理员会话或 App 口令绕过。
@@ -907,7 +907,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 
 #### 收紧 Edge WAF 规则与跨 Zone 分组同步
 
-- 同 Zone 下的 `visitor_only_hosts` 与面板域完全分离，新增独立规则 `cfsmx_visitor_path_allowlist`（仅放行 `/`、`/favicon.ico`、`/manifest.json`、`/api/config`、`/theme`、`/api/server`、`/api/servers`、`/api/ws`、`/api/history/all` 及 `/static/`、`/assets/`、`/flags/`、`/os-icons/`、`/cdn-cgi/` 前缀，边缘即拦 `/admin*`、`/api/v1*`、`/mcp*`、`/oauth*`、`/install-agent*`、`/update*`），并纳入 `cfsmx_block_dangerous_and_invalid_ws` 与 `cfsmx_edge_rate_limit`（绝不波及同 Zone 无关域名）。
+- 同 Zone 下的 `visitor_only_hosts` 与面板域完全分离，新增独立规则 `cfsmx_visitor_path_allowlist`（仅放行 `/`、`/favicon.ico`、`/manifest.json`、`/api/config`、`/theme`、`/api/server`、`/api/servers`、`/api/ws`、`/api/history/all`、`/api/history/archive` 及 `/static/`、`/assets/`、`/flags/`、`/os-icons/`、`/cdn-cgi/` 前缀，边缘即拦 `/admin*`、`/api/v1*`、`/mcp*`、`/oauth*`、`/install-agent*`、`/update*`），并纳入 `cfsmx_block_dangerous_and_invalid_ws` 与 `cfsmx_edge_rate_limit`（绝不波及同 Zone 无关域名）。
 - 跨 Zone 的 `visitor_only_hosts` 在 `cf_waf_preview` / `cf_waf_apply` / `cf_waf_remove`（兼容别名 `cf_waf_rollback`）中按 Zone 自动分组处理，结果附于响应 `visitorZones: [{ zoneId, zoneName, hosts, success, error?, preflight, rules, custom, rate, written, warnings }]`，绝不触发主面板 Zone `zone_mismatch` 报错。
 
 ### 3. Cloudflare Account ID 自动发现 + `cf_token_check` 持久化校验
@@ -1107,7 +1107,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 |static_visitor_status|GET status|返回 enabled、mode、bucket、hosts（逗号分隔）、buildHash、fileCount、status、monthlyWrites（实际公开节点）、baseline50Writes（50 台），两项估算均含 serverCount、shardCount、intervalMin、serversWrites、historyWrites、total、pct。按 30 天连续运行估算服务器和历史写入，不计手动同步与配置变更|
 |static_visitor_provision|POST provision|可选 dryRun、bucket、hosts（数组或逗号串）、edgeTtlSec。先传 dryRun=true，仅预检并返回 hosts、bucket、createBucket、zones、changes。确认后传 false 创建或复用桶、迁移访客路由并保存模式|
 |static_visitor_sync_assets|POST sync-assets|offset 从 0 开始，limit 默认 16 上限 20。返回 done、nextOffset、total、uploaded、buildHash。下批传回 buildHash 和 nextOffset，整个过程保持相同 force，true 跳过远端比对|
-|static_visitor_push_now|POST push|includeHistory 默认 true。至多 10 片时推全部，超过时从当前片起推 8 片。全局关闭历史时不推分片。返回最新状态|
+|static_visitor_push_now|POST push|includeHistory 和 includeArchive 默认 true。每批至多 9 组分片，加首页和配置共至多 20 写。传 offset 续推至 nextOffset 为空。关闭历史时不推分片|
 |static_visitor_rollback|POST rollback|restoreWorkerMode 默认 false。解绑自定义域，清除静态规则并保存 worker、false。传 true 重建代理 AAAA、路由和游客 WAF。返回域名和 Zone 摘要|
 
 R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目精确路由及旧占位 AAAA。旧 Worker 游客白名单会阻止快照，迁移时由静态白名单接管。其他用户规则保序，整表写前复读检查变更。常规 WAF 同步在 static 模式允许快照、封锁 API，拒绝创建 Worker 游客路由。根路径改写到首页。快照浏览器 TTL 为边缘值与 15 秒的较小值，首页边缘 60 秒、浏览器 30 秒，资源均为 86400 秒。外部 API 无跨区事务，中途失败应先重新预览并核对已写入的域名。缩减已绑定域名或换桶前先回退。
@@ -1115,10 +1115,10 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目�
 
 ### 静态消费者
 
-- 识别 meta `cfsmx-static-visitor=1` 和 `cfsmx-snapshot-base=/snapshot`。只读取同源快照，不启动登录、Turnstile、WebSocket 或动态 API。首页仅注入标题、图标和背景。最后一批同步写首页、snapshot/asset-manifest.json、配置和服务器列表。
+- 识别 meta `cfsmx-static-visitor=1` 和 `cfsmx-snapshot-base=/snapshot`。只读取同源快照，不启动登录、Turnstile、WebSocket 或动态 API。首页仅注入标题、图标和背景。最后一批同步写首页、snapshot/asset-manifest.json、配置和服务器列表。浏览器随后独立请求推送短期与长期分片。首页以服务器快照 generatedAt 计算在线状态和延迟窗口。
 - `snapshot/config.json` 返回公开展示项、版本、站点标题、语言、主题偏好、三网面板数，以及 `{is_public:true,visitor_only:true,authorization:false,static_snapshot:true,static_refresh_sec:120,static_history_enabled:true,turnstile_enabled:false,turnstile_login_enabled:false,generatedAt}`。时间为 ISO 字符串，不计入配置哈希。Cron 配置不变时跳过上传，手动始终上传。
 - `snapshot/servers.json` 返回 `{servers,stats,regionStats,sysConfig,latestReportUpdates:[],generatedAt,staticMode:true,pushIntervalSec,refreshSec,historyEnabled,historyShardSize:10,historyShardCount,historyCycleMin}`。最新内存样本已合并，ping 和 loss 沿用 20 点窗口。IP 仅为字符串 0 或 1。
-- 公开节点按 ID 升序，每 10 台一片，节点携带 historyShard。分片 `snapshot/history/s{shard}.json` 返回 `{shard,shardCount,shardSize:10,hours:24,generatedAt,servers:{id:points}}`。同片复用缓存，在本地裁剪时间窗。旧快照缺少分片号时读单机文件，404 安静等待，不回源。
+- 列表保留 sort_order 升序，只有分片编号按公开节点 ID 升序，每 10 台一片，节点携带 historyShard。分片 `snapshot/history/s{shard}.json` 返回 `{shard,shardCount,shardSize:10,hours:24,generatedAt,servers:{id:points}}`。同片复用缓存，在本地裁剪时间窗。旧快照缺少分片号时读单机文件，404 安静等待，不回源。
 - 每分钟按 Unix 分钟数取模，首页按推流周期发布。历史间隔取全轮分钟数除以片数向下取整，最少一分钟，片号取分钟数除以间隔向下取整后对片数取余。无公开节点不推历史。50 台默认 5 片，每 3 分钟一片，30 天首页 21,600 次加历史 14,400 次，共 36,000 次，占免费写入 3.6%。关闭历史为 2.2%，首页改 60 秒并保留历史为 5.8%。
 - `static_visitor_status` 独立存储 lastPushAt、lastAssetSyncAt、lastBuildHash、lastHistorySlot、lastError、lastErrorCode、consecutiveErrors、publishedHosts、assetCount、serversCount、historyPushedCount。首次、手动、新错误、恢复或相隔 15 分钟才落盘，时间和错误计数是最近持久化采样。配置哈希变化时同步持久化。Cron 每分钟最多两次写入，配置变化撞期时优先配置及首页，该历史片等下一轮。无需 D1 游标。
 - 关停、隐藏节点或关闭历史仅阻止后续发布，不清理既有对象。涉及撤销公开访问时先解绑，并清除历史对象与缓存。
@@ -1134,3 +1134,13 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目�
 |no_visitor_hosts、visitor_host_self_lockout、visitor_host_conflict、visitor_host_requires_public、static_requires_public_mode、static_mode_active|修正域名、公开开关或模式|
 |invalid_cursor、build_changed、asset_missing、asset_hash_mismatch|检查构建完整性并从首批重新同步|
 |rate_limited、network_error、upstream_error、snapshot_failed、static_action_failed|退避后重试并检查最近状态，避免循环点击|
+
+### 阶段 8 延迟归档
+
+|入口|前置条件|行为|
+|---|---|---|
+|GET /api/history/archive|公开可见节点或已认证，游客域忽略凭证|仅查日表，30/90/365/1095/1825/3650 天，按日、ISO 周、半月、月聚合|
+|整点任务|历史分区已分配|先回填最早日期，再轮换。首次每批最多七天，未完成或聚合失败推迟轮换。清短期历史不动日表|
+|静态发布|公开、静态模式、开启历史|按 ID 分片，列表保持后台顺序。50 台每日五片，30 天额外 150 写。关闭发布或裁剪不删除既有对象|
+|维护接口 /api/v1/maintenance/latency-archive/|管理权限|GET status、POST run、POST prune 对应 latency_archive_status/run/prune，要求 canMutate 并审计。裁剪仅允许保留 1、3、5、10 年，支持 dryRun 预览|
+|容量告警|每日归档后|500 MB 基线，70% 或归档 80 MB 或 30 万行预警，85% 高危。同级 24 小时冷却，恢复复位|

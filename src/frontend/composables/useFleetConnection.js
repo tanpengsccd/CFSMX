@@ -1,3 +1,4 @@
+import { staticMode, snapshotGeneratedAt } from '../utils/staticMode.js'
 import { computed, ref, shallowRef } from 'vue'
 
 // One mounted dashboard publishes its sources to the header (or embedded toolbar).
@@ -17,5 +18,6 @@ export function observeSource(site, connected, now) {
 }
 
 export function sourceClock(site, now) {
+  if (staticMode && snapshotGeneratedAt.value) return snapshotGeneratedAt.value
   return site?.connected || !site?.snapshotAt ? now : site.snapshotAt
 }

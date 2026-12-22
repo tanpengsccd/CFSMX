@@ -1,4 +1,5 @@
-import { staticMode, snapshot, historyFile } from './staticMode.js'
+import { aggregateArchive } from '../../shared/latencyArchiveRollup.js'
+import { staticMode, snapshot, historyFile, snapshotGeneratedAt } from './staticMode.js'
 import { subscriptionFrame } from '../../utils/liveSubscription.js'
 import { safeStorage } from './safeStorage.js'
 import { observeShield, shieldEpoch, shields } from './shieldMonitor.js'
@@ -28,13 +29,14 @@ import {
 
 /**
  * STRICT COMPLIANCE WITH theme-ai-prompt.md:
- * This module ONLY calls the 6 approved public endpoints:
+ * This module ONLY calls the 7 approved public endpoints:
  *   1. GET  /api/config        (fetched ONCE per page lifecycle, cached in memory)
  *   2. GET  /api/servers       (entry, visibility restore, Shield snapshots and handshake probes)
  *   3. GET  /api/server?id=    (standalone /#/server/:id detail page only)
  *   4. GET  /api/history/all   (shared dedup cache across LoadCharts + PingLossChart)
  *   5. WSS  /api/ws            (subscribe=all on Dashboard, subscribe=<id> on ServerDetail)
- *   6. POST /api/theme_options (logged-in theme_options write only)
+ *   6. GET  /api/history/archive (长期延迟日归档)
+ *   7. POST /api/theme_options (logged-in theme_options write only)
  */
 
 const listConfig = new Map()
@@ -86,7 +88,7 @@ export const normalizeAllowedHours = (hours) => {
   return DEFAULT_HISTORY_HOURS
 }
 
-export const isServerOnline = (server, now = Date.now()) => {
+export const isServerOnline = (server, now = snapshotGeneratedAt.value || Date.now()) => {
   const lastUpdated = normalizeTimestamp(server?.report_timestamp ?? server?.last_updated, 0)
   return lastUpdated > 0 && ((server?.snapshotAt ?? now) - lastUpdated) < TIME.ONLINE_THRESHOLD_MS
 }
@@ -362,10 +364,11 @@ export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiInde
     if (cachedSiteConfigs?.[0]?.data?.static_history_enabled === false) {
       return { rows: [], points: [], staticHistoryDisabled: true }
     }
-    const file = historyFile(id)
+    const archive = hours >= 720
+    const file = archive ? historyFile(id).replace('history/', 'archive/') : historyFile(id)
     const key = 'snapshot:' + file
     let entry = historyCache.get(key)
-    if (force || !entry || Date.now() - entry.at >= HISTORY_CACHE_TTL_MS) {
+    if (force || !entry || Date.now() - entry.at >= (archive && !entry.staticHistoryPending ? 1800000 : HISTORY_CACHE_TTL_MS)) {
       if (!historyInFlight.has(key)) {
         const generation = historyGeneration
         const pending = snapshot(file).then(result => {
@@ -384,10 +387,20 @@ export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiInde
     }
     const raw = entry.data?.servers ? entry.data.servers[id] : entry.data?.points
     const rows = Array.isArray(raw) ? raw : []
+    if (archive) {
+      const meta = aggregateArchive(id, hours / 24, rows, snapshotGeneratedAt.value || Date.now())
+      return { rows: meta.points, meta, staticHistoryPending: entry.staticHistoryPending || !Array.isArray(raw) }
+    }
     const latest = rows.reduce((max, p) => Math.max(max, normalizeTimestamp(p.timestamp, 0)), 0)
     const since = (latest || Date.now()) - Math.min(hours, 24) * 3600000
     const points = rows.filter(p => normalizeTimestamp(p.timestamp, 0) >= since)
     return { staticHistoryPending: entry.staticHistoryPending || !Array.isArray(raw), points, rows: points }
+  }
+  if (hours >= 720) {
+    const result = await http.getByIndex('/api/history/archive?id=' + encodeURIComponent(id) + '&days=' + hours / 24,
+      apiIndex, { includeAuth: true, autoRedirect: false })
+    if (result.error) throw new Error(result.message || result.error)
+    return { rows: result.data.points, meta: result.data, degraded: result.data.shieldDegraded }
   }
   // 旧接口不支持 72 小时。复用 96 小时缓存，裁剪副本供两张图共享。
   if (hours === 72) {

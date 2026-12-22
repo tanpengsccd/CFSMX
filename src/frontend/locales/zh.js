@@ -1,4 +1,13 @@
 export default {
+  archiveTitle: "长期归档",
+  archive_day: "按日",
+  archive_week: "按周",
+  archive_biweek: "按半月",
+  archive_month: "按月",
+  archiveDays: "天 · 始于",
+  archivePending: "长期归档等待同步。",
+  archivePeak: "峰值",
+  archiveHint: "30 天及以上仅展示延迟与丢包归档，查看 CPU 和内存请切换至短周期。",
   snapshotLabel: "静态快照",
   snapshotRefresh: "刷新静态快照",
   snapshotUpdated: "更新于",

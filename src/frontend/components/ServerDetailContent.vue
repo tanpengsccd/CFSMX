@@ -53,10 +53,14 @@ const RANGE_OPTIONS = [
 ]
 
 const { visitorOnly } = inject('appState')
-const staticRanges = [1 / 6, 0.5, 1, 6, 12, 24].map(hours => ({ hours, label: hours < 1 ? hours * 60 + 'm' : hours + 'h' }))
+const staticRanges = [1, 6, 12, 24].map(hours => ({ hours, label: hours + 'h' }))
 const historyNotice = ref('')
-const historyRanges = computed(() => staticMode ? staticRanges : visitorOnly.value ? RANGE_OPTIONS.filter(item => item.hours <= 24) : RANGE_OPTIONS)
-const selectedHours = ref(DEFAULT_HISTORY_HOURS)
+const longRanges = [[30,'30d'], [365,'1y'], [1095,'3y'], [3650,'10y']].map(([days,label]) => ({hours:days*24,label}))
+const historyRanges = computed(() => [...(staticMode ? staticRanges : visitorOnly.value ? RANGE_OPTIONS.filter(item => item.hours <= 24) : RANGE_OPTIONS), ...longRanges])
+const initialHours = staticMode ? 6 : DEFAULT_HISTORY_HOURS
+const archiveMeta = ref(null)
+const longRange = computed(() => selectedHours.value >= 720)
+const selectedHours = ref(initialHours)
 const historyRows = ref([])
 const historyDeferred = ref(false)
 const historyLoading = ref(false)
@@ -67,7 +71,7 @@ let requestSeq = 0
 
 const loadHistory = async (hours = selectedHours.value) => {
   if (!props.server?.id) return
-  if (hours > 24 && !props.isLoggedIn) {
+  if (hours > 24 && hours < 720 && !props.isLoggedIn) {
     guestBlocked.value = true
     return
   }
@@ -76,9 +80,10 @@ const loadHistory = async (hours = selectedHours.value) => {
   historyLoading.value = true
   historyError.value = ''
   try {
-    const { rows, degraded, staticHistoryPending, staticHistoryDisabled } = await fetchHistoryAll(props.server.id, hours, props.server.apiIndex || 0)
+    const { rows, meta, degraded, staticHistoryPending, staticHistoryDisabled } = await fetchHistoryAll(props.server.id, hours, props.server.apiIndex || 0)
     if (seq !== requestSeq) return
-    historyNotice.value = staticHistoryPending ? 'snapshotPending' : staticHistoryDisabled ? 'snapshotDisabled' : ''
+    archiveMeta.value = meta
+    historyNotice.value = staticHistoryPending && hours >= 720 ? 'archivePending' : staticHistoryPending ? 'snapshotPending' : staticHistoryDisabled ? 'snapshotDisabled' : ''
     historyDeferred.value = degraded
     historyRows.value = rows
   } catch (err) {
@@ -98,7 +103,7 @@ watch(snapshotRevision, () => {
   if (staticMode && !document.hidden && !historyLoading.value) loadHistory()
 })
 const selectRange = (hours) => {
-  if (hours > 24 && !props.isLoggedIn) {
+  if (hours > 24 && hours < 720 && !props.isLoggedIn) {
     if (visitorOnly.value) return
     guestBlocked.value = true
     showAdminToast(t('guestLongHistoryTip'), 'error')
@@ -113,9 +118,9 @@ const selectRange = (hours) => {
 watch(
   () => `${props.server?.apiIndex || 0}:${props.server?.id || ''}`,
   () => {
-    selectedHours.value = DEFAULT_HISTORY_HOURS
+    selectedHours.value = initialHours
     guestBlocked.value = false
-    loadHistory(DEFAULT_HISTORY_HOURS)
+    loadHistory(initialHours)
   },
   { immediate: true }
 )
@@ -441,20 +446,20 @@ const handleCopyIp = async (ip) => {
       <div class="flex min-w-0 max-w-full gap-0.5 overflow-x-auto rounded-lg border border-border/70 bg-muted/40 p-0.5">
         <button
           v-for="item in historyRanges"
-          :key="item.hours"
+          :key="item.hours" :data-first="item.hours === 720 || undefined"
           type="button"
-          :title="item.hours > 24 && !isLoggedIn ? t('guestLongHistoryTip') : undefined"
-          :aria-label="item.hours > 24 && !isLoggedIn ? `${item.label} - ${t('guestLongHistoryTip')}` : item.label"
-          class="min-w-11 shrink-0 cursor-pointer rounded-md px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2"
+          :title="item.hours > 24 && item.hours < 720 && !isLoggedIn ? t('guestLongHistoryTip') : undefined"
+          :aria-label="item.hours > 24 && item.hours < 720 && !isLoggedIn ? `${item.label} - ${t('guestLongHistoryTip')}` : item.label"
+          class="min-w-11 shrink-0 data-first:ml-1 data-first:border-l data-first:border-border cursor-pointer rounded-md px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2"
           :class="selectedHours === item.hours
             ? 'bg-emerald-500 text-white shadow-xs'
-            : item.hours > 24 && !isLoggedIn
+            : item.hours > 24 && item.hours < 720 && !isLoggedIn
               ? 'text-muted-foreground/75 hover:bg-amber-500/10 hover:text-amber-600 dark:hover:text-amber-300'
               : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'"
           @click="selectRange(item.hours)"
         >
           {{ item.label }}
-          <Icon v-if="item.hours > 24 && !isLoggedIn" icon="tabler:lock" width="11" height="11" class="ml-0.5 inline opacity-70" />
+          <Icon v-if="item.hours > 24 && item.hours < 720 && !isLoggedIn" icon="tabler:lock" width="11" height="11" class="ml-0.5 inline opacity-70" />
         </button>
       </div>
     </div>
@@ -497,8 +502,12 @@ const handleCopyIp = async (ip) => {
     </div>
 
     <template v-else>
-      <LoadCharts v-if="!pingOnly" :server="server" :rows="historyRows" :hours="selectedHours" />
-      <PingLossChart v-if="sysConfig.show_three_net_details" :rows="historyRows" :sys-config="sysConfig" :hours="selectedHours" />
+      <div v-if="longRange" class="space-y-1 text-xs text-muted-foreground">
+        <p v-if="archiveMeta?.totalDays">{{ t('archiveTitle') }} · {{ t('archive_' + archiveMeta.granularity) }} · {{ archiveMeta.totalDays }} {{ t('archiveDays') }} {{ archiveMeta.sinceDay }}</p>
+        <p v-if="!pingOnly">{{ t('archiveHint') }}</p>
+      </div>
+      <LoadCharts v-else-if="!pingOnly" :server="server" :rows="historyRows" :hours="selectedHours" />
+      <PingLossChart v-if="longRange || sysConfig.show_three_net_details" :rows="historyRows" :sys-config="sysConfig" :hours="selectedHours" />
     </template>
   </div>
 </template>

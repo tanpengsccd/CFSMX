@@ -186,7 +186,7 @@ test('备份导入按风险确认，取消、切站和未知格式均不写入',
   const script = compileScript(parse(component('AdminDatabaseView')).descriptor, { id: 'import-test' }).content
   const createView = new Function('deps', `
     const { ref, parseServerBackup, formatServerBackup, buildServerBackupFilename, adminPost } = deps
-    const Icon = {}, DangerConfirmModal = {}, t = key => key, adminDbAction = () => {}
+    const Icon = {}, ArchiveMaintenance = {}, DangerConfirmModal = {}, t = key => key, adminDbAction = () => {}
     const getApiBaseByIndex = () => window.location.origin, showAdminToast = () => {}
     ${script.replace(/^import .* from ['"].*['"]\s*$/gm, '').replace('export default', 'return')}
   `)

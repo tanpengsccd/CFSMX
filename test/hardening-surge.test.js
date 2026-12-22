@@ -56,6 +56,7 @@ test('frozen anonymous list, detail, WS and hot/cold history do not reach D1 or 
   assert.equal(first.servers[0].ip_v4, '1');
   const warm = reads;
   for (const id of ['visible', 'hidden']) setMetricsHistoryCache(id, 1, HISTORY_ALL_QUERY_COLUMNS.join(', '), [{ cpu: 10 }]);
+  setMetricsHistoryCache('visible', 24, HISTORY_ALL_QUERY_COLUMNS.join(', '), [], 120);
   for (let i = 0; i < 30; i++) {
     const ws = await call('/api/ws', { Upgrade: 'websocket', 'X-CFSM-Authenticated': '1' });
     assert.equal(ws.status, 503);
@@ -65,7 +66,7 @@ test('frozen anonymous list, detail, WS and hot/cold history do not reach D1 or 
     assert.equal((await (await call('/api/server?id=visible')).json()).id, 'visible');
     assert.equal((await call('/api/server?id=hidden')).status, 404);
     assert.equal((await (await call('/api/history/all?id=visible&hours=1')).json()).data[0].cpu, 10);
-    assert.equal((await (await call('/api/history/all?id=hidden&hours=1')).json()).shieldDegraded, true);
+    assert.equal((await call('/api/history/all?id=hidden&hours=1')).status, 404);
     assert.deepEqual((await (await call('/api/history/all?id=visible')).json()).data, []);
   }
   assert.equal(reads, warm);

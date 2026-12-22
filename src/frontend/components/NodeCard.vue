@@ -30,7 +30,7 @@ const m = computed(() => props.server._metrics)
         <span v-if="!m.online && m.report" class="mt-1 block">{{ t('lastSeenMinutes', { n: m.age }) }}</span>
       </div>
     </div>
-    <NodeMetrics :server="server" @open-ping="emit('open-ping', server)" />
+    <NodeMetrics :latency-window="latencyWindow" :server="server" @open-ping="emit('open-ping', server)" />
     <div class="cf-card-actions flex flex-wrap items-center justify-between gap-1 border-t border-border">
       <button type="button" data-host @click="emit('select-node', server)">{{ t('rowDetail') }} ↗</button>
       <button v-if="isLoggedIn" type="button" @click="emit('edit-server', server)">{{ t('editNode') }}</button>

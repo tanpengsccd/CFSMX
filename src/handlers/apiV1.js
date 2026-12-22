@@ -210,7 +210,7 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     if (Object.hasOwn(staticPaths, subPath)) {
       const action = staticPaths[subPath];
       const read = action === 'static_visitor_status';
-      if (method !== (read ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
+      if (method !== ((read || action === 'latency_archive_status') ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
       if (!(read ? principal.canRead : principal.canMutate)) return errResponse('forbidden', 'Insufficient scope', 403);
       const body = read ? {} : await readOptionalJsonBody(request, { allowEmpty: true });
       const result = await staticAction(env, principal, action, body, url.hostname);

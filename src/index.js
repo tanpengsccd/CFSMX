@@ -1,3 +1,6 @@
+import { archiveDays, utcDay } from './shared/latencyArchiveRollup.js';
+import { queryArchive, runDailyLatencyArchive, readState } from './services/latencyArchive.js';
+import { checkAndNotifyD1Storage } from './services/d1StorageGuard.js';
 import { runScheduledStaticSnapshotPush } from './services/staticSnapshot.js';
 import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
@@ -93,7 +96,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null, ac
     : null;
 
   const cached = getMetricsHistoryCache(id, clampedHours, columns, longHistoryPoints);
-  if (!canViewPrivate && access.shield) {
+  if (!canViewPrivate && access.shield && access.shield.reason !== 'always_static') {
     // A cached admin history is usable only if current visibility is known without I/O.
     const hit = isCachedPublicServer(id) && Array.isArray(cached?.data);
     return createSuccessResponse({ data: hit ? cached.data.map(omitNullLossProbeFields) : [],
@@ -101,11 +104,14 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null, ac
   }
   const server = await getDashboardServer(env.DB, id, canViewPrivate);
   if (!server) return createNotFoundResponse();
+  const historyResponse = (data, hit) => createSuccessResponse(
+    access.shield ? { data, shield: access.shield, shieldDegraded: false } : data,
+    { 'X-Cache': hit ? 'HIT' : 'MISS' });
   if (cached && Date.now() - cached.timestamp < cacheDuration) {
     const cachedData = Array.isArray(cached.data)
       ? cached.data.map(omitNullLossProbeFields)
       : cached.data;
-    return createSuccessResponse(cachedData, { 'X-Cache': 'HIT' });
+    return historyResponse(cachedData, true);
   }
   
   let data;
@@ -146,7 +152,7 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null, ac
     : data;
   setMetricsHistoryCache(id, clampedHours, columns, sanitizedData, longHistoryPoints);
   
-  return createSuccessResponse(sanitizedData, { 'X-Cache': 'MISS' });
+  return historyResponse(sanitizedData, false);
 }
 
 async function runHistoryRotation(db, now) {
@@ -430,6 +436,18 @@ async function dispatch(request, env, ctx, url) {
       }},
       { method: 'GET', path: '/api/ws', handler: async () => handleWebSocketUpgrade(request, env, access) },
 
+      { method: 'GET', path: '/api/history/archive', handler: async () => {
+        await ensureSiteSettings();
+        const id = url.searchParams.get('id');
+        const days = Number(url.searchParams.get('days'));
+        if (!id || !archiveDays.includes(days)) return createBadRequestResponse('invalid_archive_query');
+        const privateAccess = !access.visitorOnly && access.authenticated;
+        if (!privateAccess && sys.is_public !== 'true') return simpleAuthResponse();
+        if (!privateAccess && access.shield && access.shield.reason !== 'always_static')
+          return createSuccessResponse({ points: [], shieldDegraded: true });
+        if (!await getDashboardServer(env.DB, id, privateAccess)) return createNotFoundResponse();
+        return createSuccessResponse(await queryArchive(env.DB, id, days), { 'Cache-Control': 'private, no-store' });
+      }},
       { method: 'GET', path: '/api/history/all', handler: async () => {
         await ensureSiteSettings();
         const id = url.searchParams.get('id');
@@ -576,7 +594,16 @@ export default {
         }
       }
     } else if (cron === '0 * * * *') {
-      if (day === 0 && hour === 0) {
+      let archived = false;
+      try {
+        const sys = await loadSettings(env.DB);
+        const previous = await readState(env.DB, 'latency_archive_state');
+        const state = await runDailyLatencyArchive(env, sys, now);
+        archived = state.backfilled;
+        if (!previous.lastRunAt || utcDay(previous.lastRunAt) !== utcDay(now))
+          await checkAndNotifyD1Storage(env, sys, now);
+      } catch { console.error('[Cron] 延迟归档或容量检查失败'); }
+      if (day === 0 && archived && (hour === 0 || !(await readState(env.DB, 'history_rotation:' + utcDay(now))))) {
         debug('[Cron] 开始执行每周数据清理任务（表轮换）');
         await runHistoryRotation(env.DB, now);
       }
@@ -585,7 +612,8 @@ export default {
     }else if(env.DEBUG == 1){
       if (cron === '0 0 * * 0') {
         debug('[Cron DEBUG] 开始执行每周数据清理任务（表轮换）');
-        await runHistoryRotation(env.DB, now);
+        const state = await runDailyLatencyArchive(env, await loadSettings(env.DB), now);
+        if (state.backfilled) await runHistoryRotation(env.DB, now);
       } else if (cron === '0 12 * * *') {
         debug('[Cron DEBUG] 开始执行服务器到期检测');
         await checkExpiringServers(env.DB);

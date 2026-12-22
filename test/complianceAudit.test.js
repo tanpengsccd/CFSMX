@@ -23,6 +23,7 @@ const ALLOWED_VISITOR_API_PATHS = new Set([
   '/api/servers',
   '/api/server',
   '/api/history/all',
+  '/api/history/archive',
   '/api/ws',
   '/api/theme_options'
 ])

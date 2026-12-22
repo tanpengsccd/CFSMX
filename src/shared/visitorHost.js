@@ -15,7 +15,7 @@ export const VISITOR_ALLOWED_EXACT_PATHS = Object.freeze([
   '/api/server',
   '/api/servers',
   '/api/ws',
-  '/api/history/all'
+  '/api/history/all', '/api/history/archive'
 ]);
 
 const VISITOR_ALLOWED_EXACT_SET = new Set(VISITOR_ALLOWED_EXACT_PATHS);

@@ -1,4 +1,13 @@
 export default {
+  archiveTitle: "Latency archive",
+  archive_day: "Daily",
+  archive_week: "Weekly",
+  archive_biweek: "Half-monthly",
+  archive_month: "Monthly",
+  archiveDays: "days · since",
+  archivePending: "Waiting for archive sync.",
+  archivePeak: "Peak",
+  archiveHint: "Ranges of 30 days or more show latency and loss only. Select a shorter range for CPU and memory.",
   snapshotLabel: "Snapshot",
   snapshotRefresh: "Refresh snapshot",
   snapshotUpdated: "Updated",

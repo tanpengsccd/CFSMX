@@ -1,6 +1,7 @@
+import { pushArchive } from './latencyArchive.js';
 import { buildDashboard, omitNullLossProbeFields } from '../handlers/dashboard.js';
 import { injectAppearanceSettings } from '../handlers/frontend.js';
-import { getMetricsHistory } from '../database/schema.js';
+import { getShardHistory } from '../database/schema.js';
 import {
   HISTORY_ALL_QUERY_COLUMNS,
   NUMERIC_METRIC_FIELDS,
@@ -97,6 +98,8 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       ).all()
     ).results;
     const { shardCount, intervalMin } = estimateStaticWrites(sys, rows.length);
+    const cursor = options.offset ?? 0;
+    if (!Number.isSafeInteger(cursor) || cursor < 0) fail('invalid_cursor');
     const history =
       historyEnabled &&
       options.includeHistory !== false &&
@@ -143,8 +146,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       if (manual || changed) await put('config', { ...config, generatedAt });
       const indices = new Map(rows.map((row, i) => [row.id, Math.floor(i / STATIC_HISTORY_SHARD_SIZE)]));
       const servers = data.servers
-        .filter((s) => indices.has(s.id))
-        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        .filter((s) => indices.has(s.id));
       await put('servers', {
         ...data,
         servers: servers.map((s) => ({ ...pick(s, publicFields), historyShard: indices.get(s.id) })),
@@ -159,26 +161,25 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
         historyCycleMin,
       });
     }
+    const batchSize = Math.max(0, Math.min(9, shardCount - cursor));
     let historyPushedCount = 0;
     // 配置变更与历史撞期时优先刷新配置和首页，定时任务最多写两次。
     if (history && (manual || !changed)) {
-      const count = manual ? (shardCount > 10 ? 8 : shardCount) : 1;
-      const start = manual && shardCount <= 10 ? 0 : Math.floor(slot / intervalMin) % shardCount;
+      const oldTableExists = !!await env.DB.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history_old'"
+      ).first();
+      const count = manual ? batchSize : 1;
+      const start = manual ? cursor : Math.floor(slot / intervalMin) % shardCount;
       for (let i = 0; i < count; i++) {
         const shard = (start + i) % shardCount;
         const offset = shard * STATIC_HISTORY_SHARD_SIZE;
         const servers = Object.create(null);
-        for (const server of rows.slice(offset, offset + STATIC_HISTORY_SHARD_SIZE)) {
-          const points = await getMetricsHistory(
-            env.DB,
-            server.id,
-            24,
-            HISTORY_ALL_QUERY_COLUMNS.join(', '),
-            server,
-            sys.long_history_points,
-          );
-          servers[server.id] = points.map(omitNullLossProbeFields);
-        }
+        const slice = rows.slice(offset, offset + STATIC_HISTORY_SHARD_SIZE);
+        const histories = await getShardHistory(env.DB, slice, HISTORY_ALL_QUERY_COLUMNS.join(', '),
+          sys.long_history_points, oldTableExists);
+        slice.forEach((server, i) => {
+          servers[server.id] = histories[i].map(omitNullLossProbeFields);
+        });
         await put('history/s' + shard, {
           shard,
           shardCount,
@@ -190,6 +191,8 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
         historyPushedCount++;
       }
     }
+    const archive = manual && historyEnabled && options.includeArchive !== false;
+    if (archive) await pushArchive(env.DB, publisher, rows, now, batchSize, cursor);
     const state = {
       ...old,
       ...options.sync,
@@ -204,7 +207,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       historyPushedCount,
     };
     if (due || changed || old.lastErrorCode) await saveStaticStatus(env.DB, state);
-    return state;
+    return { ...state, nextOffset: manual && (history || archive) && cursor + batchSize < shardCount ? cursor + batchSize : null };
   } catch (e) {
     const code = e.code || 'snapshot_failed';
     if (due || old.lastErrorCode !== code)
@@ -257,7 +260,7 @@ export async function syncStaticVisitorAssets(
     await publisher.putObject('index.html', html, 'text/html; charset=utf-8');
     await publisher.putObject('snapshot/asset-manifest.json', JSON.stringify(manifest));
     await pushStaticSnapshot(env, sys, {
-      includeHistory: false,
+      includeHistory: false, includeArchive: false,
       publisher,
       sync: {
         lastBuildHash: manifest.buildHash,
