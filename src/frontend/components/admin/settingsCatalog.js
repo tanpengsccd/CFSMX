@@ -19,7 +19,7 @@ function add(tab, section, entries) {
 
 for (const [tab, label] of Object.entries(adminTabs)) {
   const aliases = {
-    servers: '节点 域名 批量 排序 node ddns batch sort',
+    servers: '节点 域名 批量 排序 node batch sort',
     settings: 'settings preferences 配置',
     account: '登录 账户 account sign in credentials',
     apiMcp: 'oauth api tokens audit log openapi 令牌 审计',
@@ -49,7 +49,7 @@ add('settings', 'notifications', [
   ['resource_alert_rules', 'resourceTitle', 'cpu ram disk tcp udp 内存 磁盘 带宽 连接']
 ])
 add('settings', 'cloudflare', [
-  ['cf_access_scope','Access · Scope','Zero Trust 保护范围 whole host admin_path'],
+  ['cf_access_scope','Access · Scope','保护范围 whole host admin_path'],
   ['cf_access_emails','Access · Email','允许管理员邮箱'],
   ['cf_access_team_domain','Access · Team','团队域'],
   ['cf_access_skip_password','Access · SSO','免密 skip password'],
@@ -64,7 +64,7 @@ add('settings', 'cloudflare', [
   ['visitor_turnstile','Visitor Turnstile','游客 3 秒盾'],
   ['agent_host_mode','Agent Host','探针 上报 独立 跟随'],
   ['agent_waf_enabled','Agent WAF','上报 UA Path'],
-  ['waf_backups','WAF · JSON','历史 备份 恢复 restore backup'],
+  ['waf_backups','WAF · JSON','历史 规则备份 恢复 restore backup'],
   ['cf_token_template', 'cfUnifiedCredTitle', '凭证 创建 模板 权限 template cfsmx cfsm'],
   ['manual_account', 'manualAccount', '选择 Cloudflare 账户 账号 Account ID'],
   ['cloudflare_token', 'Cloudflare API Token', '主令牌 凭据'],

@@ -498,3 +498,25 @@ test('导航所有图标由管理端离线包提供', async () => {
     assert.ok(bundle.includes(JSON.stringify(name) + ':'), key)
   }
 })
+
+test('域名绑定与 Access 写操作均挂载危险确认弹窗', async () => {
+  for (const props of [{side: 'visitor'}, {enabled: true, managed: true}]) {
+    const html = await render('CloudflareAction', props)
+    assert.match(html, /<dialog\b/)
+    assert.match(html, /<button\b/)
+  }
+})
+
+test('防护命令关键词直达功能，避免误选页面或子字段', () => {
+  for (const [term, id] of [['规则备份', 'waf_backups'], ['ddns', 'cf_dns_enabled'], ['zero trust', 'cf_access_enabled']]) {
+    const first = settingsCatalog.find(item => [item.titleZh, item.titleEn, item.keywords].join(' ').toLowerCase().includes(term))
+    assert.equal(first?.id, id)
+  }
+})
+
+test('吸顶定位在首帧直接读取页头高度，滚动整个目标卡片', () => {
+  const code = readFileSync(new URL('../src/frontend/components/admin/settingFocus.js', import.meta.url), 'utf8')
+  assert.match(code, /header\?\.getBoundingClientRect\(\)\.height/)
+  assert.match(code, /el\.style\.scrollMarginTop/)
+  assert.match(code, /scrollTarget = bar \? el : anchor/)
+})

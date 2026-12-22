@@ -61,6 +61,7 @@ async function run(action, dryRun = false) {
 </script>
 <template>
   <div class="space-y-2">
+    <DangerConfirmModal ref="modal" />
     <div class="flex flex-wrap gap-2" :inert="busy">
       <button v-if="side" class="action" @click="run('cf_worker_domain_bind')">
         {{ zh ? '应用到 Worker' : 'Bind to Worker' }}

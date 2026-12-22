@@ -123,6 +123,8 @@ const consumeTokenPrefill = () => {
 }
 
 const syncSessionToQuery = () => {
+  // 等旧入口携带 focus 的重定向完成，避免挂载时的同步覆盖目标。
+  if (legacySecurity(route.query.section, route.hash)) return
   if (tokenPrefill.value && activeAdminTab.value === 'apiMcp') return
   if (syncingFromRoute || !isLoggedIn.value || route.path !== '/admin') return
   const nextQuery = buildAdminRouteQuery(route.query, {

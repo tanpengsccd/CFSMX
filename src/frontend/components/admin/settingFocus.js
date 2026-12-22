@@ -55,10 +55,14 @@ export function useSettingFocus(loading) {
     anchor.focus({ preventScroll: true })
     const bar = document.querySelector('[data-topology]')
     if (bar) {
-      anchor.style.scrollMarginTop = (bar.offsetHeight + parseFloat(getComputedStyle(bar).top) + 14) + 'px'
+      // 首次深链跳转可能早于拓扑的 ResizeObserver 回调。
+      const header = document.querySelector('[data-app-header]')
+      const top = header?.getBoundingClientRect().height ?? parseFloat(getComputedStyle(bar).top)
+      el.style.scrollMarginTop = (bar.offsetHeight + top + 14) + 'px'
       flash(el,'cfsmx-flash-target')
     }
-    anchor.scrollIntoView({ block: bar ? 'start' : 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    const scrollTarget = bar ? el : anchor
+    scrollTarget.scrollIntoView({ block: bar ? 'start' : 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
     highlightSetting(locked?.dataset.settingId || target.id)
     anchor.classList.add('setting-highlight')
     setTimeout(() => anchor.classList.remove('setting-highlight'), 2600)

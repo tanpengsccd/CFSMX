@@ -7,6 +7,15 @@
 export function resolveNormalizedAdminEntryTarget(pathname = '', search = '', hash = '') {
   if (!isAdminPath(pathname)) return null
   const rawHash = String(hash || '')
+  // 旧书签可能仅包含安全页锚点，保留外层的账号索引。
+  const security = /^#(?:\/?admin#|\/)?security(?:#([\w-]+))?$/.exec(rawHash)
+  if (security) {
+    const query = new URLSearchParams(search)
+    query.set('tab', 'settings')
+    query.set('section', 'cloudflare')
+    query.set('focus', security[1] || 'sec_report')
+    return `${ADMIN_ENTRY_URL}?${query}`
+  }
   const isEmptyOrRootHash =
     rawHash === '' ||
     rawHash === '#' ||

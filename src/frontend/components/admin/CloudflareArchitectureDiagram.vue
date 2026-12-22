@@ -62,7 +62,8 @@ const graph = computed(() => {
     agent = 'agent_host_mode'
   const follow = label('跟随管理侧 ↗', 'Follow Admin ↗'),
     own = label('独立 Host ☆', 'Dedicated ☆')
-  const host = (raw, empty) => (raw ? raw.split(',')[0].replace(/^(.{6}).{6,}(.{5})$/, '$1…$2') : empty)
+  const host = (raw, fallback) =>
+    (raw || fallback || '—').split(',')[0].replace(/^(.{4}).{3,}(.{4})$/, '$1…$2')
   node(0, 6, 63, 122, label('管理员', 'Admin'), 'Login', admin)
   node(1, 6, 223, 122, label('游客', 'Visitor'), s.is_public === 'true' ? 'Public' : 'Private', visitor)
   node(2, 6, 380, 122, (props.count ?? '—') + ' VPS', label('探针', 'Agents'), agent)
@@ -278,8 +279,19 @@ watch(
                 :stroke-dasharray="!e.on || e.push ? '6 4' : null"
                 marker-end="url(#cf-tip)"
               />
-              <text v-if="e.text" :x="e.x" :y="e.y" class="wire">{{ e.text }}</text>
             </g>
+            <!-- 文字置于全部线路上层，避免交叉分支遮挡或截获点击。 -->
+            <text
+              v-for="e in graph.edges.filter(edge => edge.text)"
+              :key="'label-' + e.d"
+              :x="e.x"
+              :y="e.y"
+              class="wire"
+              :data-side="e.side"
+              :class="{ off: !e.on, amber: !e.push && e.on }"
+              aria-hidden="true"
+              @click="jumpToSetting(e.id)"
+            >{{ e.text }}</text>
             <g
               v-for="n in graph.nodes"
               :data-target="n.id"
@@ -357,7 +369,9 @@ text {
   font-weight: 750;
   font-size: 16px;
 }
-.wire {
+.wire[data-side] {
+  cursor: pointer;
+  stroke-dasharray: none;
   stroke: var(--card);
   stroke-width: 4;
   paint-order: stroke;

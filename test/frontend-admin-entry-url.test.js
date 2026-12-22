@@ -127,3 +127,11 @@ test('非浏览器环境调用 normalizeAdminEntryUrl 不抛错', () => {
   assert.equal(resolveAdminEntryUrl({ pathname: '/admin' }), ADMIN_ENTRY_URL)
   assert.doesNotThrow(() => normalizeAdminEntryUrl())
 })
+
+test('旧安全入口保留账号索引并定位到合并后的防护区块', () => {
+  for (const [hash, focus] of [['#security', 'sec_report'], ['#security#auto_discovery', 'auto_discovery'], ['#/admin#security#sec_report', 'sec_report']]) {
+    assert.equal(resolveAdminEntryUrl({ pathname: '/admin', search: '?apiIndex=2', hash }),
+      `${ADMIN_ENTRY_URL}?apiIndex=2&tab=settings&section=cloudflare&focus=${focus}`)
+    assert.equal(resolveAdminEntryUrl({ pathname: '/', hash }), null)
+  }
+})
