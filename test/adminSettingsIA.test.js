@@ -520,3 +520,24 @@ test('吸顶定位在首帧直接读取页头高度，滚动整个目标卡片',
   assert.match(code, /el\.style\.scrollMarginTop/)
   assert.match(code, /scrollTarget = bar \? el : anchor/)
 })
+
+test('防护确认和额度异常使用可读名称，未知指标不泄露内部键', async () => {
+  for (const key of ['cf_worker_domain_bind', 'cf_access_sync', 'cf_access_remove', 'cf_waf_apply', 'cf_waf_remove', 'cf_waf_restore']) {
+    assert.match(settingsZh[key], /[\u4e00-\u9fff]/)
+    assert.match(settingsEn[key], /^[A-Z][^_]+$/)
+  }
+  const keys = ['workersRequests', 'rowsRead', 'rowsWritten', 'd1Bytes', 'durableObjectsRequests', 'durableObjectsDuration', 'classA', 'futureMetric']
+  const html = await render('CloudflareQuotaPanel', { draft: {}, usage: { actualServerCount: 7, anomalies: keys.map(key => ({ key, ratio: 3 })) } })
+  for (const key of keys) assert.ok(!html.includes(key))
+  assert.match(html, /Workers 请求|Workers requests/)
+  assert.match(html, /资源用量|Resource usage/)
+})
+
+test('已填邮箱继续使用邮箱提示，备份上传隐藏原生文件框', async () => {
+  const tags = await render('DdnsDomainTagInput', { modelValue: 'demo@example.com', morePlaceholder: 'Add admin email…' })
+  assert.match(tags, /placeholder="Add admin email…"/)
+  const rules = await render('RulesSummaryPanel')
+  assert.match(rules, /上传本地 JSON 恢复|Upload backup JSON/)
+  assert.match(rules, /type="file"[^>]*hidden/)
+  assert.doesNotMatch(component('SecurityCenter'), /t\('go(?:Edge|Route)'\)/)
+})

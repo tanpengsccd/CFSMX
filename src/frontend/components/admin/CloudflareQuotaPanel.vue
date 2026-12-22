@@ -16,6 +16,20 @@ const estimate = computed(() => {
     : null
 })
 const format = (n) => (Number.isFinite(n) ? n.toLocaleString() : '—')
+const metrics = {
+  workersRequests: ['Workers 请求', 'Workers requests'],
+  rowsRead: ['D1 行读取', 'D1 rows read'],
+  rowsWritten: ['D1 行写入', 'D1 rows written'],
+  d1Bytes: ['D1 存储', 'D1 storage'],
+  durableObjectsRequests: ['Durable Objects 请求', 'Durable Objects requests'],
+  durableObjectsDuration: ['Durable Objects 运行时长', 'Durable Objects duration'],
+  classA: ['R2 A 类操作', 'R2 Class A operations'],
+  classB: ['R2 B 类操作', 'R2 Class B operations'],
+  r2Bytes: ['R2 存储', 'R2 storage']
+}
+const metricName = key => Object.hasOwn(metrics, key)
+  ? metrics[key][zh.value ? 0 : 1]
+  : zh.value ? '资源用量' : 'Resource usage'
 const rows = computed(() => {
   const u = props.usage,
     d = u?.today,
@@ -49,7 +63,7 @@ const value = (n, k) => (k.endsWith('Bytes') && Number.isFinite(n) ? (n / 104857
       :key="a.key"
       :class="a.level === 'critical' ? 'text-rose-700 dark:text-rose-300' : 'notice'"
     >
-      ⚠ {{ a.key }} ·
+      ⚠ {{ metricName(a.key) }} ·
       {{
         a.reason === 'above_estimate'
           ? zh

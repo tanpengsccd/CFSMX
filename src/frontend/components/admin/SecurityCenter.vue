@@ -53,10 +53,7 @@ const generate = () => {
       <input id="agent-ua" class="setting-input" v-model.trim="ua">
       <p class="hint">{{ t('helpUA') }}</p>
     </CollapsibleSection>
-    <div v-if="reportChanged" class="notice space-y-2">
-      <p>{{ t('reportChanged') }}</p>
-      <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
-    </div>
+    <p v-if="reportChanged" class="notice">{{ t('reportChanged') }}</p>
     <div class="divide-y divide-border">
       <div v-for="[key, title, hint] in switches" :key="key" :data-setting-id="key" class="py-2">
         <div class="flex items-center gap-1">
@@ -80,9 +77,5 @@ const generate = () => {
           <li>{{ zh ? '全部稳定后仅允许独立域，关闭旧路径。确认握手兼容性，保存后重新预览并同步。' : 'Once stable, enable host-only and retire the old path. Verify handshake support, save, preview and sync again.' }}</li>
         </ol>
     </CollapsibleSection>
-    <div class="flex flex-wrap gap-2">
-      <button type="button" class="action" @click="jumpToSetting('cf_ingest_route', 'cloudflare')">{{ t('goRoute') }} ↗</button>
-      <button type="button" class="action" @click="jumpToSetting('sec_edge', 'cloudflare')">{{ t('goEdge') }} ↗</button>
-    </div>
   </CollapsibleSection>
 </template>

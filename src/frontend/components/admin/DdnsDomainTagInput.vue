@@ -7,6 +7,7 @@ import { t } from '../../utils/i18n.js'
 const props = defineProps({
   modelValue: { type: String, default: '' },
   placeholder: { type: String, default: '' },
+  morePlaceholder: String,
   validateList: Function, invalidLabel: String,
   validate: { type: Function, default: isValidFqdn },
   label: String,
@@ -115,7 +116,7 @@ defineExpose({
         v-model="draft"
         type="text"
         :disabled="disabled"
-        :placeholder="domains.length === 0 ? (placeholder || t('ddnsMultiDomainPlaceholder')) : t('ddnsMultiDomainMorePlaceholder')"
+        :placeholder="domains.length === 0 ? (placeholder || t('ddnsMultiDomainPlaceholder')) : (morePlaceholder || t('ddnsMultiDomainMorePlaceholder'))"
         class="min-w-0 max-w-full flex-[1_1_14rem] bg-transparent py-0.5 font-mono text-xs text-foreground placeholder:font-sans placeholder:text-muted-foreground/75 focus:outline-none"
         :aria-label="label"
         :aria-invalid="Boolean(invalidHint)"

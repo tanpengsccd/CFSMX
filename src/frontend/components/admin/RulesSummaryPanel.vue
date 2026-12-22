@@ -10,6 +10,7 @@ const modal = ref(),
   busy = ref(false),
   result = ref(),
   history = ref([]),
+  backupFile = ref(),
   text = ref(''),
   confirmed = ref(false),
   message = ref(''),
@@ -58,7 +59,7 @@ async function run(action, args = {}) {
     if (!canApply.value || (action === 'cf_waf_apply' && text.value && !confirmed.value)) return
     if (
       !(await modal.value.confirm(
-        action,
+        t(action),
         zones.value.map((z) => z.zoneName).join(', '),
         zh.value
           ? '将修改线上规则。全量替换可能移除非托管规则，请核对 Diff。'
@@ -78,7 +79,7 @@ async function run(action, args = {}) {
     backups.forEach(download)
     if (version !== revision) return
     message.value = [
-      data.success ? '✓' : data.error || res.error,
+      !data.success && (data.error || res.error),
       data.message,
       data.auditWarning,
       data.details && JSON.stringify(data.details),
@@ -86,7 +87,7 @@ async function run(action, args = {}) {
       ...(data.written || []),
       backups.length ? (zh.value ? '已发起下载备份' : 'Backup downloads started') + ' × ' + backups.length : ''
     ]
-      .filter(Boolean)
+      .filter(part => part && String(part).trim())
       .join(' · ')
     if (action === 'cf_waf_backup_list') history.value = data.backups || []
     else if (action !== 'cf_waf_backup_download') {
@@ -222,10 +223,15 @@ async function copy() {
       </details>
       <details data-setting-id="waf_backups">
         <summary>{{ zh ? '历史 WAF 备份与一键恢复' : 'WAF backup history & restore' }}</summary>
-        <button class="action" @click="run('cf_waf_backup_list')">
-          {{ zh ? '读取历史快照' : 'Load backups' }}
-        </button>
-        <input type="file" accept=".json" class="max-w-full" @change="upload" />
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="action" @click="run('cf_waf_backup_list')">
+            {{ zh ? '读取历史快照' : 'Load backups' }}
+          </button>
+          <button type="button" class="action" @click="backupFile.click()">
+            {{ zh ? '上传本地 JSON 恢复' : 'Upload backup JSON' }}
+          </button>
+          <input ref="backupFile" type="file" accept=".json" hidden @change="upload" />
+        </div>
         <div v-for="b in history" :key="b.id" class="flex flex-wrap items-center gap-2">
           {{ b.zoneName }} · {{ new Date(b.createdAt).toLocaleString() }}
           <button class="action" @click="run('cf_waf_backup_download', { backupId: b.id })">↓ JSON</button>

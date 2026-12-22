@@ -584,6 +584,7 @@ const saveAllSettings = async () => {
 const route = useRoute()
 const router = useRouter()
 const zh = computed(() => currentLang.value === 'zh')
+const emailPlaceholder = computed(() => zh.value ? '继续添加管理员邮箱…' : 'Add admin email…')
 const counts = ref(null)
 const agentTags = ref(),
   agentDraft = ref(''),
@@ -1212,7 +1213,8 @@ onMounted(loadSettings)
                     :invalid-label="zh ? '邮箱无效或超过 20 个' : 'Invalid email or over 20 entries'"
                     :label="zh ? '管理员邮箱' : 'Admin emails'"
                     :hint="zh ? '最多 20 个有效邮箱' : 'Up to 20 valid emails'"
-                    placeholder="admin@example.com"
+                    :placeholder="emailPlaceholder"
+                    :more-placeholder="emailPlaceholder"
                   />
                   <p v-if="emailDraft && !validEmail(emailDraft)" class="notice">
                     {{ zh ? '邮箱无效或超过 20 个' : 'Invalid email or over 20 entries' }}
@@ -1226,14 +1228,15 @@ onMounted(loadSettings)
                       { value: 'whole_host', label: zh ? '整个管理 Host' : 'Whole Host' }
                     ]"
                   />
-                  <label
-                    >{{ zh ? '团队域' : 'Team domain'
-                    }}<input
+                  <label class="grid gap-1.5">
+                    <span>{{ zh ? '团队域' : 'Team domain' }}</span>
+                    <input
                       data-setting-id="cf_access_team_domain"
                       class="setting-input"
                       v-model.trim="security.cf_access_team_domain"
                       placeholder="team.cloudflareaccess.com"
-                  /></label>
+                    />
+                  </label>
                   <label
                     ><input data-setting-id="cf_access_skip_password" type="checkbox" v-model="security.cf_access_skip_password" />
                     {{ zh ? '通过 Access 后免重输密码' : 'Skip password after Access' }}</label
