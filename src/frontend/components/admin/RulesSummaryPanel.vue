@@ -1,4 +1,6 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
+import StitchCheckbox from './StitchCheckbox.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { adminPost, copyTextToClipboard } from '../../utils/adminApi.js'
 import { currentLang, t } from './i18n.js'
@@ -96,7 +98,7 @@ async function run(action, args = {}) {
       if (args.dryRun) restore.value = args
       reviewed.value = !write && data.success
       if (!args.customRulesOverride) prompt.value = data.aiMergePrompt || ''
-      if (data.slotStatus?.overflow && ai.value) ai.value.open = true
+      if (data.slotStatus?.overflow && ai.value) ai.value.expand()
       if (write) history.value = []
     }
   } finally {
@@ -128,8 +130,8 @@ async function copy() {
     <p class="hint">
       {{
         zh
-          ? '按已保存配置预览。写入前自动备份，跨 Zone 分别下载。静态规则由 R2 面板部署。'
-          : 'Preview saved settings. Automatic per-zone backup downloads before changes. Deploy static rules via R2.'
+          ? '免费套餐每个主域名最多 5 条自定义防火墙规则。按已保存配置预览，写入前将原规则备份到数据库并下载各区域的 JSON，可从历史备份恢复。'
+          : 'Free zones allow 5 custom firewall rules each. Preview saved settings. Before writing, we save existing rules in the database and download JSON per zone for restore.'
       }}
     </p>
     <p v-if="message || busy" class="notice" role="status">{{ busy ? t('loading') : message }}</p>
@@ -161,8 +163,7 @@ async function copy() {
         <p v-if="z.compressionApplied || z.slotStatus?.compressed" class="notice">
           {{ zh ? '项目拦截规则已压缩为 1 条' : 'Project blocks compressed into one rule' }}
         </p>
-        <details :open="!!restore || !!z.fullZoneOverride">
-          <summary>{{ zh ? '预览规则与 Diff' : 'Preview & diff' }}</summary>
+        <CollapsibleSection :id="'preview-' + i" :key="String(!!restore || !!z.fullZoneOverride)" :default-open="!!restore || !!z.fullZoneOverride" :title="zh ? '预览规则与 Diff' : 'Preview & diff'">
           <p
             v-for="rule in [...(z.rules?.custom || []), ...(z.rules?.rate || []), ...(z.staticRules || [])]"
             :key="rule.ref"
@@ -180,9 +181,8 @@ async function copy() {
               </div>
             </div>
           </div>
-        </details>
-        <details>
-          <summary>{{ zh ? '合并后最终规则集' : 'Final rules' }}</summary>
+        </CollapsibleSection>
+        <CollapsibleSection :id="'final-' + i" :title="zh ? '合并后最终规则集' : 'Final rules'">
           <p v-for="r in [...(z.custom?.summary || []), ...(z.rate?.summary || [])]" :key="r.ref">
             {{ zh ? '保留' : 'Keep' }} · {{ r.description || r.ref }}
           </p>
@@ -192,10 +192,9 @@ async function copy() {
             >{{ r.ref }} · {{ r.charCount ?? r.expression.length }} / 4096
 {{ r.expression }}</pre
           >
-        </details>
+        </CollapsibleSection>
       </div>
-      <details ref="ai" data-setting-id="waf_manual">
-        <summary>AI · {{ zh ? '主 Zone 全量合并' : 'Replace primary zone rules' }}</summary>
+      <CollapsibleSection ref="ai" id="waf_manual" :title="'AI · ' + (zh ? '主 Zone 全量合并' : 'Replace primary zone rules')">
         <p class="hint">
           {{
             zh
@@ -208,11 +207,11 @@ async function copy() {
         <textarea
           v-model.trim="text"
           aria-label="Custom rules JSON"
-          class="setting-input"
+          class="setting-input min-h-32"
           rows="5"
           placeholder="JSON · 1–5 rules"
         />
-        <p v-if="text && !override" role="alert">Invalid JSON · ref / description / expression / action</p>
+        <p v-if="text && !override" role="alert">{{ zh ? '规则格式有误，请检查 JSON 和以下字段' : 'Check the JSON format and these fields' }} · ref / description / expression / action</p>
         <button
           v-if="override"
           class="action"
@@ -220,9 +219,8 @@ async function copy() {
         >
           {{ zh ? '预检完整 Diff' : 'Preview full diff' }}
         </button>
-      </details>
-      <details data-setting-id="waf_backups">
-        <summary>{{ zh ? '历史 WAF 备份与一键恢复' : 'WAF backup history & restore' }}</summary>
+      </CollapsibleSection>
+      <CollapsibleSection id="waf_backups" :title="zh ? '历史 WAF 备份与一键恢复' : 'WAF backup history & restore'">
         <div class="flex flex-wrap gap-2">
           <button type="button" class="action" @click="run('cf_waf_backup_list')">
             {{ zh ? '读取历史快照' : 'Load backups' }}
@@ -239,14 +237,14 @@ async function copy() {
             {{ zh ? '预览并恢复' : 'Preview restore' }}
           </button>
         </div>
-      </details>
+      </CollapsibleSection>
       <template v-if="canApply">
         <button v-if="restore" class="action" @click="run('cf_waf_restore', { ...restore, dryRun: false })">
           {{ zh ? '恢复完整快照' : 'Restore snapshot' }}
         </button>
         <div v-else class="flex flex-wrap gap-2">
           <label v-if="text"
-            ><input type="checkbox" v-model="confirmed" />
+            ><StitchCheckbox v-model="confirmed" />
             {{ zh ? '确认覆盖主 Zone 全部自定义规则' : 'Replace all custom rules in the primary zone' }}</label
           >
           <button
@@ -275,10 +273,5 @@ pre {
   padding: 0.75rem;
   margin-block: 0.5rem;
   border-radius: 0.5rem;
-}
-summary {
-  cursor: pointer;
-  padding-block: 0.7rem;
-  font-weight: 600;
 }
 </style>

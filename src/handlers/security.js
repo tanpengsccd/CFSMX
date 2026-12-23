@@ -115,6 +115,9 @@ export async function handleSecurityAction(request, env, sys, data, ctx, authent
       staticR2MissingKeys: result.staticR2MissingKeys,
       r2NotEnabled: result.r2NotEnabled,
       missingKeys: result.missingKeys || [],
+      allSixPassed: result.allSixPassed,
+      allNinePassed: result.allNinePassed,
+      allTwelvePassed: result.allTwelvePassed,
       allElevenPassed: result.allElevenPassed,
       allPassed: Boolean(result.allPassed)
     };
@@ -135,7 +138,7 @@ export async function handleSecurityAction(request, env, sys, data, ctx, authent
         targetId: 'global',
         summary: [
           'persisted',
-          result.allPassed ? 'all_ok' : `missing:${(result.missingKeys || []).join(',') || 'none'}`,
+          result.allTwelvePassed ? 'all_ok' : `missing:${(result.missingKeys || []).join(',') || 'none'}`,
           result.resolvedAccountId ? 'account_resolved' : 'no_account'
         ].join(' ')
       });

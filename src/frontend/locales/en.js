@@ -357,7 +357,7 @@ export default {
   assetMetaRenewalUrl: 'Renewal URL',
   assetMetaExtraJson: 'Extra JSON',
   copyCmdTitle: 'Agent Install Command',
-  autoDiscoveryDisabledWarn: "Enable and save agent auto-discovery in Domains & local protection first.",
+  autoDiscoveryDisabledWarn: "Enable and save agent auto-discovery in Cloudflare Routing & Security.",
   deleteServerTitle: 'Delete Server',
   deleteServerWarn: 'Permanently delete this node, its metrics history, and DDNS binding? This cannot be undone.',
   uninstallCmdLabel: 'Optional: Uninstall command on target server',

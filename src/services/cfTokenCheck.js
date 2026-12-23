@@ -15,14 +15,18 @@ async function accountChecks(token, account, opts, panelHost) {
   const list = Array.isArray(domains?.json?.result) ? domains.json.result : [];
   const service = list.find(d => d.hostname === normalizeHostCandidate(panelHost))?.service || 'cf-server-monitor';
   const inactive = [apps, org].some(r => inactiveAccess(r?.cfErrors) || r?.status === 404);
-  const capability = (requiredKey, ...responses) => {
+  const capability = (requiredKey, response) => {
     const status = !token ? 'missing_token' : !account ? 'skipped' :
-      responses.some(r => [401, 403].includes(r.status)) ? 'denied' :
-      responses.every(r => r.ok) ? 'ok' : responses.some(r => inactiveAccess(r.cfErrors) || r.status === 404) ? 'not_enabled' : 'error';
+      [401, 403].includes(response.status) ? 'denied' :
+      response.ok ? 'ok' : inactiveAccess(response.cfErrors) || response.status === 404 ? 'not_enabled' : 'error';
     return { requiredKey, status, optional: true, ok: status === 'ok', writeVerified: false };
   };
   return {
-    caps: { workersScripts: capability('workers_scripts:edit', domains), access: capability('access:edit', apps, org) },
+    caps: {
+      workersScripts: capability('workers_scripts:edit', domains),
+      access: capability('access:edit', apps),
+      accessOrg: { ...capability('access_acct:read', org), message: '自动识别 Zero Trust 团队域名。未授权时可手填 your-team.cloudflareaccess.com，不影响应用管理。' },
+    },
     discovery: { discoveredWorkerService: service, attachedWorkerDomains: list.filter(d => d.service === service).map(d => d.hostname),
       zeroTrustActivated: inactive ? false : org?.ok ? true : null, accessTeamDomain: org?.json?.result?.auth_domain || '' }
   };
@@ -918,7 +922,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
       discoveredAccounts: [],
       accountSelectionRequired: false,
       allPassed: false,
-      allElevenPassed: false,
+      allSixPassed: false, allNinePassed: false, allElevenPassed: false, allTwelvePassed: false,
       ...extra.summary,
       targetZone: null,
       zones: [],
@@ -1012,7 +1016,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     ? detectedTokenKind
     : (anyCapabilityOk ? 'user' : 'unknown');
 
-  const missingKeys = [...CF_TOKEN_CAPABILITY_ORDER, "workersScripts", "access"]
+  const missingKeys = [...CF_TOKEN_CAPABILITY_ORDER, "workersScripts", "access", "accessOrg"]
     .filter(name => capabilities[name]?.status === 'denied')
     .map(name => capabilities[name].requiredKey);
 
@@ -1027,7 +1031,10 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     discoveredAccounts,
     accountSelectionRequired,
     allPassed,
-    allElevenPassed: Object.values(capabilities).every(cap => cap.ok === true),
+    allSixPassed: allPassed,
+    allNinePassed: allPassed && extra.summary.staticR2Ready,
+    allElevenPassed: allPassed && extra.summary.staticR2Ready && capabilities.workersScripts.ok && capabilities.access.ok,
+    allTwelvePassed: Object.values(capabilities).every(cap => cap.ok === true),
     ...extra.summary,
     targetZone: zoneProbe.targetZone,
     zones: zoneProbe.zones,

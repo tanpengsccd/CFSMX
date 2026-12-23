@@ -9,6 +9,14 @@ import { permissionMatrix } from './cloudflare.js'
 // D1 仅存权限报告，不存实时响应的流程标志。
 export function restoreReport(cache) {
   if (!cache?.capabilities || cache.stale || cache.tokenInvalid || cache.success === false || cache.tokenConfigured === false) return null
+  // 旧缓存合并了应用和组织探测，拒绝原因不明确，等待重新体检。
+  if (cache.capabilities.access?.status === 'denied' && !cache.capabilities.accessOrg) {
+    cache = {
+      ...cache,
+      capabilities: { ...cache.capabilities, access: { status: 'unchecked', ok: false } },
+      missingKeys: (cache.missingKeys || []).filter(key => key !== 'access:edit')
+    }
+  }
   const discoveredAccounts = Array.isArray(cache.discoveredAccounts) ? cache.discoveredAccounts : []
   const accountId = cache.accountId || cache.resolvedAccountId || ''
   return {

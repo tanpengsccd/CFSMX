@@ -31,7 +31,6 @@ export function useSettingFocus(loading) {
       const fallback = {cf_waf_rate_limit_enabled:'admin_waf_enabled',cf_access_scope:'cf_access_enabled',cf_access_emails:'cf_access_enabled',cf_access_team_domain:'cf_access_enabled',cf_access_skip_password:'cf_access_enabled',visitor_only_hosts:'visitor_host_mode',visitor_turnstile:'visitor_host_mode',visitor_waf_enabled:'visitor_host_mode',agent_report_host:'agent_host_mode',agent_report_hosts:'agent_host_mode',cf_static:'visitor_host_mode',waf_manual:'sec_edge'}[target.id]
       if (fallback) el = document.querySelector(`[data-setting-id="${fallback}"]`)
     }
-    for(let p=el;p;p=p.parentElement) if(p.tagName==='DETAILS') p.open=true
     const group = el?.closest?.('[data-integration-locked="true"]')
     if (group) el = group.querySelector('[data-unlock]') || group
     if (target.id === 'cf_dns_notify' && el?.closest?.('[inert]')) {
@@ -41,7 +40,7 @@ export function useSettingFocus(loading) {
     if (!el) return
     el.dispatchEvent(new Event('reveal-setting', { bubbles: true }))
     await nextTick()
-    const field = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary'
+    const field = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button[role=switch]:not(:disabled)'
     const focus = el.matches(field) ? el : el.querySelector(field) || el.querySelector('button:not(:disabled)') || el
     const guard = el.closest?.('fieldset:disabled')?.parentElement.querySelector('[data-lock-trigger]')
     const locked = el.closest?.('[data-locked="true"]')

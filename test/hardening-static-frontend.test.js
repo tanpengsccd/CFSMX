@@ -115,12 +115,12 @@ test('路由守卫在异步分包解析前拦截管理与登录路径', async ()
   assert.match(source('router/index.js'), /beforeEach[\s\S]*staticRedirect\(to.path\)/)
 })
 
-test('十一项默认权限、R2 开通引导、错误处理和凭据只写', () => {
+test('十二项默认权限、R2 开通引导、错误处理和凭据只写', () => {
   const keys = (features) =>
     JSON.parse(
       new URL(buildCloudflareTokenTemplateUrl({ features })).searchParams.get('permissionGroupKeys')
     ).map((x) => x.key + ':' + x.type)
-  assert.equal(keys().length, 11)
+  assert.equal(keys().length, 12)
   assert.deepEqual(keys(upgradeFeatures({}, 'static')), keys())
   for (const locale of [zh, en]) {
     assert.match(locale.svPayment, /PayPal/)

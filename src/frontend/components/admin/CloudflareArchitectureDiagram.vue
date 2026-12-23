@@ -5,7 +5,7 @@ import { routePlan, allPermissions } from './cloudflare.js'
 import { flash, jumpToSetting } from './settingFocus.js'
 const props = defineProps({ draft: Object, saved: Object, report: Object, count: Number })
 const zh = computed(() => currentLang.value === 'zh')
-const small = window.matchMedia('(max-width:768px),(max-height:500px)')
+const small = window.matchMedia('(max-width:767px),(max-height:500px)')
 const open = ref(!small.matches),
   live = ref(false),
   bar = ref(),
@@ -33,6 +33,7 @@ const short = {
   workersScripts: 'Scripts',
   waf: 'Zone WAF',
   access: 'Access',
+  accessOrg: 'Org',
   turnstile: 'Turnstile',
   r2: 'R2',
   cache_rules: 'Cache',
@@ -53,29 +54,29 @@ const graph = computed(() => {
     { visitor: v, r2: r, agent: a } = plan.value
   const nodes = [],
     edges = []
-  const node = (side, x, y, w, title, sub, id, keys = [], on = true, h = 60) =>
+  const follow = label('跟随管理侧 ↗', 'Follow Admin ↗')
+  const node = (side, x, y, w, title, sub, id, keys = [], on = true, h = 38) =>
     nodes.push({ side, x, y, w, title, sub, id, keys, on, h })
   const line = (side, d, id, on = true, text = '', x = 0, y = 0, push = false) =>
-    edges.push({ side, d, id, on, text, x, y, push })
+    edges.push({ side, d, id, on, text, x, y, push, follow: text === follow })
   const admin = 'cf_waf_panel_hosts',
     visitor = 'visitor_host_mode',
     agent = 'agent_host_mode'
-  const follow = label('跟随管理侧 ↗', 'Follow Admin ↗'),
-    own = label('独立 Host ☆', 'Dedicated ☆')
+  const own = label('独立 Host ☆', 'Dedicated ☆')
   const host = (raw, fallback) =>
     (raw || fallback || '—').split(',')[0].replace(/^(.{4}).{3,}(.{4})$/, '$1…$2')
-  node(0, 6, 63, 122, label('管理员', 'Admin'), 'Login', admin)
-  node(1, 6, 223, 122, label('游客', 'Visitor'), s.is_public === 'true' ? 'Public' : 'Private', visitor)
-  node(2, 6, 380, 122, (props.count ?? '—') + ' VPS', label('探针', 'Agents'), agent)
-  line(0, 'M128 90 H322', admin)
-  line(1, 'M128 242 C190 242 193 105 322 105', visitor, !v, follow, 248, 161)
-  line(1, 'M128 264 H322', visitor, v, own, 255, 252)
-  line(2, 'M128 398 C271 398 279 118 322 118', agent, !a, follow, 251, 341)
-  line(2, 'M128 420 H322', agent, a, own, 255, 408)
+  node(0, 6, 20, 122, label('管理员', 'Admin'), 'Login', admin)
+  node(1, 6, 89, 122, label('游客', 'Visitor'), s.is_public === 'true' ? 'Public' : 'Private', visitor)
+  node(2, 6, 158, 122, (props.count ?? '—') + ' VPS', label('探针', 'Agents'), agent)
+  line(0, 'M128 39 H322', admin)
+  line(1, 'M128 99 C197 99 225 46 322 46', visitor, !v, follow, 229, 54)
+  line(1, 'M128 117 H322', visitor, v, own, 228, 107)
+  line(2, 'M128 166 C279 166 289 53 322 53', agent, !a, follow, 222, 135)
+  line(2, 'M128 186 H322', agent, a, own, 228, 178)
   node(
     0,
     326,
-    62,
+    20,
     144,
     'Admin Host',
     host(s.cf_waf_panel_hosts, s.panel),
@@ -85,7 +86,7 @@ const graph = computed(() => {
   node(
     0,
     490,
-    62,
+    20,
     144,
     'Edge WAF',
     s.cf_waf_rate_limit_enabled ? s.cf_waf_rate_limit_10s + ' / IP / 10s' : 'Custom',
@@ -96,23 +97,23 @@ const graph = computed(() => {
   node(
     0,
     654,
-    62,
+    20,
     144,
     'Zero Trust',
     s.cf_access_scope === 'whole_host' ? 'Host' : '/admin*',
     'cf_access_enabled',
-    ['access'],
+    ['access', 'accessOrg'],
     s.cf_access_enabled
   )
-  node(0, 818, 62, 144, 'Turnstile', 'Login', 'sec_turnstile', ['turnstile'], s.login)
+  node(0, 818, 20, 144, 'Turnstile', 'Login', 'sec_turnstile', ['turnstile'], s.login)
   ;['admin_waf_enabled', 'cf_access_enabled', 'sec_turnstile'].forEach((id, i) =>
-    line(0, 'M' + (470 + i * 164) + ' 92 h17', id)
+    line(0, 'M' + (470 + i * 164) + ' 39 h17', id)
   )
-  line(0, 'M962 92 H1020', 'sec_surge')
+  line(0, 'M962 39 H1020', 'sec_surge')
   node(
     1,
     326,
-    230,
+    89,
     144,
     'Visitor Host',
     host(s.visitor_only_hosts, '—'),
@@ -120,28 +121,28 @@ const graph = computed(() => {
     r ? ['dns', 'workers_routes'] : ['workersScripts'],
     v
   )
-  line(1, 'M470 245 Q492 182 536 182', 'cf_static', r, 'R2 ☆', 501, 170)
-  line(1, 'M470 275 Q492 330 536 330', visitor, v && !r, 'SSR', 503, 350)
-  node(1, 540, 152, 146, 'Transform', 'Headers', 'cf_static', ['transform_rules'], r)
-  node(1, 704, 152, 118, 'Cache', 'Edge TTL', 'cf_static', ['cache_rules'], r)
-  node(1, 840, 152, 122, 'R2', label('静态站点', 'Static'), 'cf_static', ['r2', 'waf'], r)
-  line(1, 'M686 182 h15', 'cf_static', r)
-  line(1, 'M822 182 h15', 'cf_static', r)
+  line(1, 'M470 101 Q492 85 536 85', 'cf_static', r, 'R2 ☆', 501, 79)
+  line(1, 'M470 116 Q492 131 536 131', visitor, v && !r, 'SSR', 503, 142)
+  node(1, 540, 66, 146, 'Transform', 'Headers', 'cf_static', ['transform_rules'], r)
+  node(1, 704, 66, 118, 'Cache', 'Edge TTL', 'cf_static', ['cache_rules'], r)
+  node(1, 840, 66, 122, 'R2', label('静态站点', 'Static'), 'cf_static', ['r2', 'waf'], r)
+  line(1, 'M686 85 h15', 'cf_static', r)
+  line(1, 'M822 85 h15', 'cf_static', r)
   if (r)
     line(
       1,
-      'M1024 182 H966',
+      'M1024 85 H966',
       'cf_static',
       true,
       (s.static_visitor_push_interval_sec || 120) + label('s 推', 's'),
       993,
-      169,
+      78,
       true
     )
   node(
     1,
     540,
-    298,
+    112,
     198,
     'Edge WAF',
     'Worker SSR',
@@ -149,18 +150,18 @@ const graph = computed(() => {
     ['waf'],
     v && !r && s.visitor_waf_enabled
   )
-  node(1, 760, 298, 202, 'Turnstile', 'Visitor', 'visitor_turnstile', ['turnstile'], !r && s.global)
-  line(1, 'M738 328 h19', 'visitor_turnstile', v && !r)
-  line(1, 'M962 328 Q996 328 1021 238', visitor, v && !r)
-  node(2, 326, 390, 174, 'Agent Host', host(s.agent_report_hosts, '—'), agent, ['workersScripts'], a)
-  node(2, 526, 390, 198, 'Path + UA', 'WS · HTTP', 'sec_report')
-  node(2, 750, 390, 212, 'Edge WAF', 'Path + UA', 'agent_waf_enabled', ['waf'], s.agent_waf_enabled)
-  line(2, 'M500 420 h23', 'sec_report', a)
-  line(2, 'M724 420 h23', 'agent_waf_enabled', a)
-  line(2, 'M962 420 H1021', agent, a)
-  node(0, 1024, 62, 150, 'CFSMX Worker', 'Surge Shield', 'sec_surge', [], s.surge_shield_mode !== 'off', 204)
-  node(2, 1024, 380, 150, 'DO → D1', label('聚合与归档', 'Archive'), 'cf_quota_test', ['analytics'], true, 80)
-  line(2, 'M1099 266 V377', 'cf_quota_test')
+  node(1, 760, 112, 202, 'Turnstile', 'Visitor', 'visitor_turnstile', ['turnstile'], !r && s.global)
+  line(1, 'M738 131 h19', 'visitor_turnstile', v && !r)
+  line(1, 'M962 131 Q996 131 1021 116', visitor, v && !r)
+  node(2, 326, 158, 174, 'Agent Host', host(s.agent_report_hosts, '—'), agent, ['workersScripts'], a)
+  node(2, 526, 158, 198, 'Path + UA', 'WS · HTTP', 'sec_report')
+  node(2, 750, 158, 212, 'Edge WAF', 'Path + UA', 'agent_waf_enabled', ['waf'], s.agent_waf_enabled)
+  line(2, 'M500 177 h23', 'sec_report', a)
+  line(2, 'M724 177 h23', 'agent_waf_enabled', a)
+  line(2, 'M962 177 H1021', agent, a)
+  node(0, 1024, 20, 150, 'CFSMX Worker', 'Surge Shield', 'sec_surge', [], s.surge_shield_mode !== 'off', 110)
+  node(2, 1024, 158, 150, 'DO → D1', label('聚合与归档', 'Archive'), 'cf_quota_test', ['analytics'], true, 38)
+  line(2, 'M1099 130 V155', 'cf_quota_test')
   return { nodes, edges }
 })
 watch(
@@ -207,26 +208,26 @@ watch(
     class="sticky z-30 rounded-xl border border-border bg-card shadow-md text-xs"
     :style="{ top: top + 'px' }"
   >
-    <div class="flex items-center gap-1 p-2">
+    <div class="flex items-center gap-1 py-1.5 px-3 text-[11px] whitespace-nowrap">
       <div class="flex flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap">
-        <span v-for="(item, i) in sides" :key="i" :data-side="i" class="rounded-md bg-muted px-2 py-1">{{
+        <span v-for="(item, i) in sides" :key="i" :data-side="i" class="h-6 rounded-full bg-muted px-2 py-1">{{
           item
         }}</span>
         <span class="px-1" :class="ready === plan.required.length ? 'green' : 'amber'"
           >{{ ready === plan.required.length ? '✓' : '+' }} {{ ready }}/{{ plan.required.length }}</span
         >
       </div>
-      <button v-if="dirty" class="rounded-full bg-muted px-2 py-1" :aria-pressed="live" @click="live = !live">
+      <button v-if="dirty" class="h-6 rounded-full bg-muted px-2" :aria-pressed="live" @click="live = !live">
         {{ live ? label('线上实态', 'Live') : label('草稿预览', 'Draft') }} ⇄
       </button>
-      <button class="font-semibold" :aria-expanded="open" @click="open = !open">
+      <button class="h-6 font-semibold" :aria-expanded="open" @click="open = !open">
         {{ open ? label('收起拓扑', 'Collapse') : label('展开拓扑', 'Expand') }} {{ open ? '⌃' : '⌄' }}
       </button>
     </div>
     <div class="cf-collapse-grid" :data-open="open" :inert="!open">
       <div class="cf-collapse-inner">
         <div class="viewport">
-          <svg viewBox="0 0 1180 478" role="group" :aria-label="label('路由拓扑', 'Routing')">
+          <svg viewBox="0 0 1180 202" preserveAspectRatio="xMidYMid meet" role="group" :aria-label="label('路由拓扑', 'Routing')">
             <defs>
               <marker
                 id="cf-tip"
@@ -240,11 +241,11 @@ watch(
                 <path d="M0 0L10 5L0 10Z" fill="context-stroke" />
               </marker>
             </defs>
-            <rect x="305" y="6" width="676" height="462" rx="15" class="cloud" />
-            <text x="324" y="37" text-anchor="start" class="heading">
+            <rect x="305" y="2" width="676" height="198" rx="15" class="cloud" />
+            <text x="324" y="14" text-anchor="start" class="heading">
               Cloudflare API · {{ label('托管能力', 'Managed services') }}
             </text>
-            <text x="959" y="37" text-anchor="end">
+            <text x="959" y="14" text-anchor="end">
               {{ label('当前路径', 'Required') }} · {{ ready }} / {{ plan.required.length }}
             </text>
             <g
@@ -253,10 +254,11 @@ watch(
               @click="jumpToSetting('cf_token_template')"
               @keydown.enter="jumpToSetting('cf_token_template')"
             >
-              <rect x="146" y="6" width="39" height="462" rx="12" fill="var(--muted)" />
-              <text transform="translate(170 157) rotate(-90)">{{ label('CF 原生层', 'CF Native') }}</text>
-              <text transform="translate(170 328) rotate(-90)">{{ label('DDoS 自动清洗', 'DDoS') }}</text>
-              <text transform="translate(170 49) rotate(-90)">{{ label('免 Token', 'No Token') }}</text>
+              <rect x="146" y="2" width="39" height="198" rx="12" fill="var(--muted)" />
+              <text transform="translate(163 67) rotate(-90)">{{ label('CF 原生层', 'CF Native') }}</text>
+              <text transform="translate(163 140) rotate(-90)">DDoS</text>
+              <text transform="translate(179 140) rotate(-90)">{{ label('自动清洗', 'Auto filter') }}</text>
+              <text transform="translate(179 67) rotate(-90)">{{ label('免 Token', 'No Token') }}</text>
             </g>
             <g
               v-for="e in graph.edges"
@@ -275,8 +277,8 @@ watch(
                 :d="e.d"
                 fill="none"
                 stroke="currentColor"
-                stroke-width="2.6"
-                :stroke-dasharray="!e.on || e.push ? '6 4' : null"
+                stroke-width="1.6"
+                :stroke-dasharray="!e.on || e.push || e.follow ? '6 4' : null"
                 marker-end="url(#cf-tip)"
               />
             </g>
@@ -317,9 +319,9 @@ watch(
                 stroke="currentColor"
                 stroke-width="1.7"
               />
-              <text y="-12" class="heading">{{ n.title }}</text>
-              <text y="5">{{ n.sub }}</text>
-              <text y="22" :class="n.keys.every(ok) ? 'green' : 'amber'">
+              <text y="-6" class="heading">{{ n.title }}</text>
+              <text y="4">{{ n.sub }}</text>
+              <text y="14" :class="n.keys.every(ok) ? 'green' : 'amber'">
                 {{
                   n.keys.length
                     ? n.keys.map((k) => (ok(k) ? '✓' : '+') + short[k]).join(' ')
@@ -335,18 +337,19 @@ watch(
 </template>
 <style scoped>
 .viewport {
-  max-height: 54dvh;
+  max-height: 196px;
   overflow: auto;
-  padding: 0 6px 6px;
+  padding: 0 4px 2px;
 }
 svg {
   display: block;
   margin: auto;
-  max-width: 130dvh;
+  max-width: 1120px;
+  max-height: 194px;
   width: 100%;
   min-width: 940px;
   text-anchor: middle;
-  font-size: 14px;
+  font-size: 8.5px;
   color: var(--foreground);
 }
 .cloud {
@@ -366,10 +369,11 @@ text {
   font-weight: 550;
 }
 .heading {
-  font-weight: 750;
-  font-size: 16px;
+  font-weight: 600;
+  font-size: 10.5px;
 }
 .wire[data-side] {
+  font-size: 8px;
   cursor: pointer;
   stroke-dasharray: none;
   stroke: var(--card);
@@ -397,7 +401,7 @@ text {
 :global(.dark) [data-topology] {
   color-scheme: dark;
 }
-@media (max-width: 768px), (max-height: 500px) {
+@media (max-width: 767px), (max-height: 500px) {
   .viewport {
     max-height: 36dvh;
   }

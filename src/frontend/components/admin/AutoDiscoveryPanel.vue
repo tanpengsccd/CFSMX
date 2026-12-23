@@ -1,4 +1,5 @@
 <script setup>
+import Switch from './Switch.vue'
 import { useAgentCommand } from './useAgentCommand.js'
 import { Icon } from '@iconify/vue'
 import { computed, ref } from 'vue'
@@ -49,6 +50,7 @@ const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAg
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">
       <strong>{{ t('autoDiscoveryBtn') }} · {{ t(enabled ? 'stateOn' : 'stateOff') }}</strong>
       <a class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" :href="adminSettingUrl(apiIndex, 'cloudflare', 'auto_discovery')">{{ t('manageDiscovery') }} ↗</a>
+      <p class="basis-full text-xs text-muted-foreground">{{ currentLang === 'zh' ? '新探针首次上报时会自动添加服务器。安装命令含注册凭据，请勿公开。' : 'The first report from a new agent adds the server automatically. Keep the installation command private because it contains registration credentials.' }}</p>
       <p v-if="!enabled" class="basis-full text-amber-900 dark:text-amber-200">{{ t('autoDiscoveryDisabledWarn') }}</p>
     </div>
     <div class="space-y-3">
@@ -75,7 +77,7 @@ const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAg
     </div>
 
     <label class="flex cursor-pointer items-center gap-2 text-foreground">
-      <input v-model="autoUpdate" type="checkbox" class="accent-emerald-600">
+      <Switch v-model="autoUpdate" />
       <span>{{ t('serverAutoUpdate') }}</span>
     </label>
 

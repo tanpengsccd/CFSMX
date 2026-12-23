@@ -86,6 +86,7 @@ const value = (n, k) => (k.endsWith('Bytes') && Number.isFinite(n) ? (n / 104857
         {{ busy ? t('loading') : zh ? '刷新实查' : 'Refresh usage' }}
       </button>
     </div>
+    <p class="hint">{{ zh ? '预估值按当前配置计算。点击刷新可读取 Cloudflare 统计，实际用量可能延迟显示。' : 'Estimates use your current settings. Refresh to read Cloudflare usage statistics, which may be delayed.' }}</p>
     <div v-for="issue in warnings" :key="issue.code" class="notice text-sm" role="status">
       {{ zh ? issue.zh : issue.en }}
       <button v-if="issue.code === 'denied'" type="button" class="action" @click="$emit('upgrade')">

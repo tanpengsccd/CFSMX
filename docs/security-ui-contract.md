@@ -47,11 +47,11 @@
 
 ### 令牌权限体检 cf_token_check
 
-六维无副作用只读体检，不执行任何 Cloudflare 写操作（不创建 Widget、不修改 DNS、不改写 Rulesets/Routes），不写审计日志。主入口为 `POST /admin/api`（`{"action":"cf_token_check", ...}`），要求管理员会话或 `full` API 凭据（匿名返回 HTTP 401，只读 Token 返回 HTTP 403 `{"error":"full_scope_required"}`）；REST 复用入口为 `POST /api/v1/cloudflare/token-check`（需 `full` scope，响应包在 `{"ok":true,"data":{...}}` 内）。
+十二项无副作用只读体检，不执行任何 Cloudflare 写操作（不创建 Widget、不修改 DNS、不改写 Rulesets/Routes），不写审计日志。主入口为 `POST /admin/api`（`{"action":"cf_token_check", ...}`），要求管理员会话或 `full` API 凭据（匿名返回 HTTP 401，只读 Token 返回 HTTP 403 `{"error":"full_scope_required"}`）；REST 复用入口为 `POST /api/v1/cloudflare/token-check`（需 `full` scope，响应包在 `{"ok":true,"data":{...}}` 内）。
 
 所有请求字段均可选，支持检测**未保存表单草稿**，未传的键自动回退 D1 最新保存的设置：
 
-- `cloudflare_token`：传入掩码 `"***configured***"` 或省略该键时自动回退 D1 已保存的 `cloudflare_token`；显式传入 `""` 视为清空未配置（返回 `tokenConfigured: false`，6 项能力均标 `missing_token`）；含非法空白或控制字符时返回 `{"success":false,"error":"invalid_token","message":"..."}`。
+- `cloudflare_token`：传入掩码 `"***configured***"` 或省略该键时自动回退 D1 已保存的 `cloudflare_token`；显式传入 `""` 视为清空未配置（返回 `tokenConfigured: false`，12 项能力均标 `missing_token`）；含非法空白或控制字符时返回 `{"success":false,"error":"invalid_token","message":"..."}`。
 - `cloudflare_account_id`：须为 32 位十六进制字符；缺失或格式无效时 `accountIdConfigured: false`，`analytics` 与 `turnstile` 标 `missing_account_id`。
 - `cf_dns_zone_id`（亦兼容 `cf_waf_zone_id`）：显式指定时调用 `GET /zones/{zoneId}`；为空时调用 `GET /zones?status=active&per_page=50`，按 `cf_waf_panel_hosts` → 当前请求 Host → 首个可用 Zone 顺序自动定位 `targetZone`。
 - `cf_waf_panel_hosts`：逗号分隔面板域名，辅助在未填 `cf_dns_zone_id` 时精准匹配所属 Zone。
@@ -125,8 +125,16 @@
       "ok": false,
       "requiredKey": "workers_routes:edit",
       "message": "缺少 Zone Workers Routes 权限（workers_routes:edit）"
-    }
+    },
+    "workersScripts": { "status": "ok", "ok": true, "optional": true, "requiredKey": "workers_scripts:edit" },
+    "access": { "status": "ok", "ok": true, "optional": true, "requiredKey": "access:edit" },
+    "accessOrg": { "status": "ok", "ok": true, "optional": true, "requiredKey": "access_acct:read" },
+    "r2": { "status": "ok", "ok": true, "optional": true, "requiredKey": "workers_r2:edit"
+    },
+    "cache_rules": { "status": "ok", "ok": true, "optional": true, "requiredKey": "cache_settings:edit" },
+    "transform_rules": { "status": "ok", "ok": true, "optional": true, "requiredKey": "zone_transform_rules:edit" }
   },
+  "allTwelvePassed": false,
   "missingKeys": [
     "challenge_widgets:edit",
     "zone_waf:edit",
@@ -137,9 +145,9 @@
 
 </details>
 
-即使部分或全部能力返回 `denied` / `missing_account_id` / `blocked_by_zone` / `invalid_zone` / `missing_token`，顶层 `success` 仍为 `true`，便于前端一次性渲染 6 枚状态芯片和 `missingKeys` 清单。顶层 `tokenKind`（`'account' | 'user' | 'unknown'`）为只读提示字段：以 `cfat_` 开头识别为 `'account'`（Cloudflare 官方账号级 Token 暂不支持 Turnstile API），以 `cfut_` 开头或探测通过的非 `cfat_` 令牌识别为 `'user'`，未配置或无法判别时为 `'unknown'`。仅参数非法（如 `invalid_token`）时顶层 `success` 为 `false`。
+即使部分或全部能力返回 `denied` / `missing_account_id` / `blocked_by_zone` / `invalid_zone` / `missing_token`，顶层 `success` 仍为 `true`，便于前端一次性渲染 12 张状态卡和 `missingKeys` 清单。顶层 `tokenKind`（`'account' | 'user' | 'unknown'`）为只读提示字段：以 `cfat_` 开头识别为 `'account'`（Cloudflare 官方账号级 Token 暂不支持 Turnstile API），以 `cfut_` 开头或探测通过的非 `cfat_` 令牌识别为 `'user'`，未配置或无法判别时为 `'unknown'`。仅参数非法（如 `invalid_token`）时顶层 `success` 为 `false`。
 
-#### 六维能力状态枚举与附加字段
+#### 基础六项能力状态枚举与附加字段
 
 | 能力键 | 只读探测端点 | 状态枚举 `status` | 附加字段与判定规则 |
 | --- | --- | --- | --- |
@@ -152,7 +160,7 @@
 
 #### `missingKeys` 与 Cloudflare 官方 `permissionGroupKeys` 映射
 
-`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端向导仅生成**用户级 API Token** 模板链接（`https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=...&accountId=%2A&zoneId=all&name=CFSMX`；因 Cloudflare 账号级 Token `cfat_` 官方不支持 Turnstile），按 `:` 拆分为 `{ key, type }`。6 项权限键（含 `challenge_widgets:edit` 与 `zone_waf:edit`）均已通过真实 Cloudflare 控制台验证，可在摘要页 6/6 自动预填；前端保留默认折叠的三栏手动对照表作为备用参考：
+`missingKeys` 按固定顺序收集所有 `status === "denied"` 项的 `requiredKey`。前端向导仅生成**用户级 API Token** 模板链接（[创建用户令牌](https://dash.cloudflare.com/profile/api-tokens)；因 Cloudflare 账号级 Token `cfat_` 官方不支持 Turnstile），按 `:` 拆分为 `{ key, type }`。12 项权限键（含 `challenge_widgets:edit` 与 `zone_waf:edit`）均已通过真实 Cloudflare 控制台验证，可在摘要页 12/12 自动预填；前端保留默认折叠的三栏手动对照表作为备用参考：
 
 | 能力键 | `requiredKey` | `permissionGroupKeys` 项 | Cloudflare 控制台权限项 | 对应功能 |
 | --- | --- | --- | --- | --- |
@@ -162,6 +170,12 @@
 | `turnstile` | `challenge_widgets:edit` | `{"key":"challenge_widgets","type":"edit"}` | Account → Turnstile Sites (Turnstile) → Edit | Turnstile Widget 一键自动配置（仅用户级 Token 支持） |
 | `waf` | `zone_waf:edit` | `{"key":"zone_waf","type":"edit"}` | Zone → Zone WAF → Edit | Edge WAF 自定义规则与 10s 限流同步 |
 | `workers_routes` | `workers_routes:edit` | `{"key":"workers_routes","type":"edit"}` | Zone → Workers Routes → Edit | 隐藏上报域零 CT Workers Route 自动建路 |
+| workersScripts | workers_scripts:edit | {"key":"workers_scripts","type":"edit"} | Account → Workers Scripts → Edit | 自定义域名 |
+| access | access:edit | {"key":"access","type":"edit"} | Account → Access Apps and Policies → Edit | 应用和邮箱策略 |
+| accessOrg | access_acct:read | {"key":"access_acct","type":"read"} | Account → Access Organizations, Identity Providers and Groups → Read | 团队域名自动识别，可手填 |
+| r2 | workers_r2:edit | {"key":"workers_r2","type":"edit"} | Account → Workers R2 Storage → Edit | 静态快照 |
+| cache_rules | cache_settings:edit | {"key":"cache_settings","type":"edit"} | Zone → Cache Rules → Edit | 边缘缓存 |
+| transform_rules | zone_transform_rules:edit | {"key":"zone_transform_rules","type":"edit"} | Zone → Transform Rules → Edit | 路径重写 |
 
 ### 预览 cf_waf_preview
 
@@ -1088,7 +1102,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 |history_cycle_min|15|10 / 15 / 30，目标全轮分钟数|
 |last_config_hash|空|内部 SHA-256，实际随独立状态持久化，客户端不可写|
 
-`cf_token_check` 原有六项决定 `allPassed` 和 `missingKeys`。附加项均为 `optional: true`，只读结果不保证写权限。使用 `staticR2Ready`、`staticR2MissingKeys`、`r2NotEnabled` 单独显示。未配置 Token 为 missing_token，缺少目标为 skipped，权限不足为 missing，未开 R2 为 not_enabled，其余为 ok 或 error。
+`cf_token_check` 原有六项决定 `allPassed`，`missingKeys` 另含脚本和两项 Access 的明确拒绝。附加项均为 `optional: true`，只读结果不保证写权限。使用 `staticR2Ready`、`staticR2MissingKeys`、`r2NotEnabled` 单独显示。未配置 Token 为 missing_token，缺少目标为 skipped，权限不足为 missing，未开 R2 为 not_enabled，其余为 ok 或 error。
 
 |capabilities 键|requiredKey|目标|
 |---|---|---|
@@ -1096,7 +1110,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 |cache_rules|cache_settings:edit|目标 Zone 的 http_request_cache_settings|
 |transform_rules|zone_transform_rules:edit|目标 Zone 的 http_request_transform|
 
-权限模板实测 9/9（Zone 6、Account 3）。向导默认六项，静态升级预勾全部。三项扩展控制台名称为 Workers R2 Storage、Cache Settings (Cache Rules)、Zone Transform Rules，均为 Edit。旧键 workers_r2_storage 和 cache_rules 归一为 workers_r2 和 cache_settings。
+权限模板实测 12/12（Zone 6、Account 6）。向导默认完整预填，可按已选功能缩减。三项扩展控制台名称为 Workers R2 Storage、Cache Settings (Cache Rules)、Zone Transform Rules，均为 Edit。旧键 workers_r2_storage 和 cache_rules 归一为 workers_r2 和 cache_settings。
 
 ### 操作契约
 
@@ -1171,7 +1185,7 @@ Access 保护中的管理域配置需包含当前登录域。修改管理域、�
 
 | Action | REST | 输入与主要返回 |
 |---|---|---|
-| cf_token_check | POST /cloudflare/token-check | 兼容原 Token、账号、Zone 草稿。persist=true 保存体检缓存。返回 capabilities、missingKeys、allPassed、allElevenPassed 和下述发现字段 |
+| cf_token_check | POST /cloudflare/token-check | 兼容原 Token、账号、Zone 草稿。persist=true 保存体检缓存。返回 capabilities、missingKeys、allPassed、allTwelvePassed 和下述发现字段 |
 | cf_worker_domain_bind | POST /cloudflare/worker-domains | side 为 admin、visitor 或 agent，hosts 为非空数组，可传 script、dryRun。返回 service、dashboardUrl、results[]，每项含 host、status=existing、planned 或 bound，失败看 error 与 missingPermissions |
 | cf_access_status | GET /cloudflare/access/status | 返回 enabled、scope、appId、aud、teamDomain、emails、emailCount、skipPassword、zeroTrustActivated |
 | cf_access_sync | POST /cloudflare/access/sync | 使用已保存配置。dryRun=true 预览 destinations、emailCount、teamDomain。执行返回 appId、aud、teamDomain 并启用。zero_trust_not_activated 附 signupUrl 和免费说明 |
@@ -1184,7 +1198,7 @@ Access 保护中的管理域配置需包含当前登录域。修改管理域、�
 | cf_waf_restore | POST /cloudflare/waf/restore | backupId 或 backupJson 二选一，后者可为 snapshot、backup 对象或对应 JSON 文本。先传 dryRun=true 核对全量 Diff，执行时去掉 dryRun，返回写前 backup |
 | d1_usage | GET 或 POST /usage | POST 可覆盖 cloudflare_token、cloudflare_account_id。返回 usage，见下文 |
 
-体检 capabilities 的键为 zones、dns、waf、workers_routes、cache_rules、transform_rules、analytics、turnstile、r2、workersScripts、access。新增后两项 requiredKey 分别为 workers_scripts:edit、access:edit。只读探测不会验证写权限。allPassed 延续基础六项，全部能力用 allElevenPassed。持久化缓存与响应同含 discoveredWorkerService、attachedWorkerDomains（域名字符串数组）、zeroTrustActivated（未知为 null）和 accessTeamDomain。绑定使用显式 script、同账号缓存服务名、cf-server-monitor 的优先级。遇 missing_permission、missing_token、domain_conflict 时按 results 逐域核对，不自动接管冲突记录。[组织端点](https://developers.cloudflare.com/api/zero-trust/organization/)单独要求组织读取能力，只有应用编辑权限时可手填团队域再同步。
+体检 capabilities 的键为 zones、dns、waf、workers_routes、cache_rules、transform_rules、analytics、turnstile、r2、workersScripts、access、accessOrg。应用管理 access:edit 只查 access/apps，组织域读取 access_acct:read 只查 access/organizations。组织返回 403 不影响应用状态。只读探测不会验证写权限。allPassed 与 allSixPassed 表示基础六项，allNinePassed 加静态站三项，allElevenPassed 再加脚本与应用，allTwelvePassed 包含组织域读取。持久化缓存与响应同含 discoveredWorkerService、attachedWorkerDomains（域名字符串数组）、zeroTrustActivated（未知为 null）和 accessTeamDomain。绑定使用显式 script、同账号缓存服务名、cf-server-monitor 的优先级。遇 missing_permission、missing_token、domain_conflict 时按 results 逐域核对，不自动接管冲突记录。[组织端点](https://developers.cloudflare.com/api/zero-trust/organization/)单独要求组织读取能力，只有应用编辑权限时可手填团队域再同步。
 
 ### 规则与备份
 

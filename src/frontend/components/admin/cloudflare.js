@@ -8,12 +8,13 @@ export const permissions = {
   workers_routes: 'workers_routes:edit'
 }
 export const optionalPermissions = {
-  workersScripts: 'workers_scripts:edit', access: 'access:edit',
+  workersScripts: 'workers_scripts:edit', access: 'access:edit', accessOrg: 'access_acct:read',
   r2: 'workers_r2:edit', cache_rules: 'cache_settings:edit', transform_rules: 'zone_transform_rules:edit'
 }
 export const optionalFeatures = Object.keys(optionalPermissions)
 export const consoleGroups = {
   workersScripts: ['Account', 'Workers Scripts', 'Edit'],
+  accessOrg: ['Account', 'Access: Organizations, Identity Providers and Groups', 'Read'],
   access: ['Account', 'Access: Apps and Policies', 'Edit'],
   r2: ['Account', 'Workers R2 Storage', 'Edit'],
   cache_rules: ['Zone', 'Cache Settings (Cache Rules)', 'Edit'],
@@ -175,7 +176,7 @@ export function routePlan(s) {
   const required = ['zones','analytics']
   if (s.extraAdmin || agent || (visitor && !r2)) required.push('workersScripts')
   if (s.admin_waf_enabled || s.agent_waf_enabled || r2 || (visitor && s.visitor_waf_enabled)) required.push('waf')
-  if (s.cf_access_enabled) required.push('access')
+  if (s.cf_access_enabled) required.push('access', 'accessOrg')
   if (s.login || (!r2 && s.global)) required.push('turnstile')
   if (r2) required.push('r2','cache_rules','transform_rules','dns','workers_routes')
   else if (s.cf_dns_enabled) required.push('dns')

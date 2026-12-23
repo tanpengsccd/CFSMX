@@ -1,4 +1,5 @@
 <script setup>
+import Switch from './Switch.vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { Icon } from '@iconify/vue'
 import {
@@ -136,7 +137,7 @@ async function testChannels(single) {
         </div>
         <div class="ml-auto flex max-w-full flex-wrap items-center gap-2">
           <label class="flex min-h-9 cursor-pointer items-center gap-1.5">
-            <input type="checkbox" class="channel-toggle" :aria-label="t('channelSwitch') + ch.name" :checked="ch.enabled" @change="update(ch, { enabled: $event.target.checked })">
+            <Switch :label="t('channelSwitch') + ch.name" :checked="ch.enabled" @toggle="update(ch, { enabled: $event })" />
             {{ t(ch.enabled ? 'channelOn' : 'channelDraft') }}
           </label>
           <button type="button" class="action" :disabled="pending" @click="testChannels(ch)">{{ t('testChannel') }}</button>
@@ -165,27 +166,3 @@ async function testChannels(single) {
     <DangerConfirmModal ref="confirm" />
   </div>
 </template>
-
-<style scoped>
-.settings-page .channel-toggle[type="checkbox"] {
-  appearance: none;
-  width: 32px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--input);
-  padding: 2px;
-}
-.channel-toggle::before {
-  content: "";
-  display: block;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: white;
-}
-.settings-page .channel-toggle[type="checkbox"]:checked { background: var(--cf-ok-border); }
-.channel-toggle:checked::before { transform: translateX(14px); }
-@media (prefers-reduced-motion: no-preference) {
-  .channel-toggle::before { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-}
-</style>

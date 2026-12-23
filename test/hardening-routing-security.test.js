@@ -25,7 +25,7 @@ const ok = result => Response.json({ success: true, result });
 const denied = () => Response.json({ success: false }, { status: 403 });
 const inactive = () => Response.json({ success: false, errors: [{ message: 'Organization not found' }] }, { status: 400 });
 
-test('11 项权限体检只读发现服务、同 Worker 域与团队，区分缺权与未开通', async () => {
+test('12 项权限体检只读发现服务、同 Worker 域与团队，区分缺权与未开通', async () => {
   const probe = response => checkCloudflareToken(sys, {}, { panelHost: panel, fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/graphql')) return Response.json({ data: { viewer: { accounts: [{}] } } });
@@ -37,13 +37,18 @@ test('11 项权限体检只读发现服务、同 Worker 域与团队，区分缺
     return ok([]);
   } });
   const result = await probe(() => ok({ auth_domain: team }));
-  assert.equal(Object.keys(result.capabilities).length, 11);
+  assert.equal(Object.keys(result.capabilities).length, 12);
   assert.equal(result.discoveredWorkerService, 'demo');
   assert.deepEqual(result.attachedWorkerDomains, [panel]);
   assert.equal(result.accessTeamDomain, team);
   assert.equal(result.zeroTrustActivated, true);
   assert.equal((await probe(inactive)).zeroTrustActivated, false);
-  assert.ok((await probe(denied)).missingKeys.includes('access:edit'));
+  const partial = await probe(denied);
+  assert.equal(partial.capabilities.access.status, 'ok');
+  assert.equal(partial.capabilities.accessOrg.status, 'denied');
+  assert.equal(partial.allTwelvePassed, false);
+  assert.ok(partial.missingKeys.includes('access_acct:read'));
+  assert.ok(!partial.missingKeys.includes('access:edit'));
 });
 
 test('多域首项、旧设置与隔离互斥', async () => {
@@ -94,7 +99,13 @@ test('Access 创建、更新、删除及未开通引导，整域排除心跳', a
   const cfg = { ...sys, cf_access_scope: 'whole_host' };
   assert.equal((await accessAction(db, { ...cfg, cf_access_emails: '' }, panel, sync, mock)).status, 422);
   assert.equal((await accessAction(db, cfg, panel, sync, inactive)).error, 'zero_trust_not_activated');
-  assert.equal((await accessAction(db, cfg, panel, sync, denied)).error, 'missing_permission');
+  const blocked = await accessAction(db, cfg, panel, sync, denied);
+  assert.equal(blocked.error, 'missing_permission');
+  assert.deepEqual(blocked.missingPermissions, ['access_acct:read']);
+  const manual = await accessAction(db, { ...cfg, cf_access_team_domain: team }, panel,
+    { ...sync, dryRun: true }, url => url.endsWith('/organizations') ? denied() : ok([]));
+  assert.equal(manual.success, true);
+  assert.equal(manual.teamDomain, team);
   assert.equal((await accessAction(db, cfg, panel, sync, mock)).appId, 'demo');
   cfg.cf_access_app_id = 'demo';
   assert.equal((await accessAction(db, cfg, panel, sync, mock)).aud, 'aud');

@@ -1,4 +1,6 @@
 <script setup>
+import Switch from './Switch.vue'
+import StitchCheckbox from './StitchCheckbox.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
@@ -201,19 +203,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
               <div class="font-semibold text-foreground">{{ t('ddnsEnabledLabel') }}</div>
               <div class="mt-0.5 text-[11px] text-muted-foreground">{{ t('ddnsEnableSub') }}</div>
             </div>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="form.enabled"
-              class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
-              :class="form.enabled ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-muted-foreground/30'"
-              @click="form.enabled = !form.enabled"
-            >
-              <span
-                class="inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform"
-                :class="form.enabled ? 'translate-x-4.5' : 'translate-x-1'"
-              />
-            </button>
+            <Switch v-model="form.enabled" :label="t('ddnsEnabledLabel')" />
           </div>
 
           <!-- Multi-FQDN Tag Input -->
@@ -244,7 +234,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                   ? 'border-emerald-500/50 bg-emerald-500/10 text-foreground'
                   : 'border-border bg-background/60 text-muted-foreground hover:bg-muted/40'"
               >
-                <input v-model="form.recordA" type="checkbox" class="mt-0.5 size-4 rounded accent-emerald-600">
+                <StitchCheckbox v-model="form.recordA" />
                 <span class="min-w-0">
                   <span class="block font-semibold text-foreground">{{ t('ddnsRecordA') }}</span>
                   <span class="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
@@ -259,7 +249,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                   ? 'border-emerald-500/50 bg-emerald-500/10 text-foreground'
                   : 'border-border bg-background/60 text-muted-foreground hover:bg-muted/40'"
               >
-                <input v-model="form.recordAAAA" type="checkbox" class="mt-0.5 size-4 rounded accent-emerald-600">
+                <StitchCheckbox v-model="form.recordAAAA" />
                 <span class="min-w-0">
                   <span class="block font-semibold text-foreground">{{ t('ddnsRecordAAAA') }}</span>
                   <span class="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
@@ -273,7 +263,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           <!-- Proxy Checkbox + TTL Segmented Control (Locked when Proxied!) -->
           <div class="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-3.5">
             <label class="flex cursor-pointer items-center gap-2 font-medium text-foreground">
-              <input v-model="form.proxied" type="checkbox" class="size-4 rounded accent-emerald-600">
+              <StitchCheckbox v-model="form.proxied" />
               <span>{{ t('ddnsProxyLabel') }}</span>
             </label>
           </div>

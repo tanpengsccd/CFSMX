@@ -1,4 +1,5 @@
 <script setup>
+import StitchCheckbox from './StitchCheckbox.vue'
 import CloudflareArchitectureDiagram from './CloudflareArchitectureDiagram.vue'
 import StaticVisitorPanel from './StaticVisitorPanel.vue'
 import { activationLink, visitorSettings, staticError } from './staticVisitor.js'
@@ -735,6 +736,24 @@ watch(
   { immediate: true }
 )
 onMounted(loadSettings)
+const healthCards = computed(() => Object.keys(allPermissions).map(key => {
+  const status = report.value?.capabilities?.[key]?.status
+  const ready = status === 'ok'
+  const denied = status === 'denied'
+  const detail = {
+    missing: 'probeOptional', not_enabled: 'probeInactive', error: 'status_error',
+    invalid_zone: 'status_invalid_zone', blocked_by_zone: 'status_blocked_by_zone',
+    missing_account_id: 'status_missing_account_id', 'missing_token': 'status_missing_token'
+  }[status]
+  return {
+    key, ready,
+    icon: ready ? '✓' : denied ? '✕' : '⚠',
+    status: ready ? 'status_ok' : denied ? 'probeDenied' : detail || 'probePending',
+    color: ready ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+      : denied ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+      : 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+  }
+}))
 </script>
 
 <template>
@@ -814,19 +833,19 @@ onMounted(loadSettings)
             >
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-medium text-foreground">{{ t('settingsShowPrice') }}</span>
-                <input v-model="form.show_price" type="checkbox" class="size-4 accent-emerald-600">
+                <Switch v-model="form.show_price" />
               </label>
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-medium text-foreground">{{ t('settingsShowExpire') }}</span>
-                <input v-model="form.show_expire" type="checkbox" class="size-4 accent-emerald-600">
+                <Switch v-model="form.show_expire" />
               </label>
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-medium text-foreground">{{ t('settingsShowTf') }}</span>
-                <input v-model="form.show_tf" type="checkbox" class="size-4 accent-emerald-600">
+                <Switch v-model="form.show_tf" />
               </label>
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-medium text-foreground">{{ t('settingsShowThreeNet') }}</span>
-                <input v-model="form.show_three_net_details" type="checkbox" class="size-4 accent-emerald-600">
+                <Switch v-model="form.show_three_net_details" />
               </label>
             </div>
           </CollapsibleSection>
@@ -836,8 +855,8 @@ onMounted(loadSettings)
               <SegmentedControl v-model="appearance.defaultViewMode" :aria-label="t('defaultViewModeLabel')"
                 :options="[{ value: 'list', label: t('viewList') }, { value: 'card', label: t('viewCard') }]" />
             </div>
-            <label class="flex items-center gap-2"><input v-model="appearance.showWorldMap" type="checkbox">{{ t('defaultWorldMapLabel') }}</label>
-            <label class="flex items-center gap-2"><input v-model="appearance.alertEnabled" type="checkbox">{{ t('alertEnabledLabel') }}</label>
+            <label class="flex items-center gap-2"><Switch v-model="appearance.showWorldMap" />{{ t('defaultWorldMapLabel') }}</label>
+            <label class="flex items-center gap-2"><Switch v-model="appearance.alertEnabled" />{{ t('alertEnabledLabel') }}</label>
             <template v-if="appearance.alertEnabled">
               <label class="block">{{ t('alertTitleLabel') }}<input v-model="appearance.alertTitle" class="setting-input"></label>
               <label class="block">{{ t('alertContentLabel') }}<textarea v-model="appearance.alertContent" class="setting-input" rows="3" /></label>
@@ -853,7 +872,7 @@ onMounted(loadSettings)
             :tone="form.wss_report_enabled ? 'on' : 'neutral'" :badge="form.wss_report_enabled ? 'WSS' : t('stateOff')">
               <label class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30">
                 <span class="font-semibold text-foreground">{{ t('settingsWssEnabled') }}</span>
-                <input v-model="form.wss_report_enabled" type="checkbox" class="size-4 accent-emerald-600">
+                <Switch v-model="form.wss_report_enabled" />
               </label>
 
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1044,8 +1063,8 @@ onMounted(loadSettings)
               default-open
               icon="tabler:key"
               :title="t('cfUnifiedCredTitle')"
-              :badge="report ? granted + '/11' : t(savedToken ? 'status_unchecked' : 'apiMissing')"
-              :tone="granted === 11 ? 'on' : 'warning'"
+              :badge="report ? granted + '/' + healthCards.length : t(savedToken ? 'status_unchecked' : 'apiMissing')"
+              :tone="granted === healthCards.length ? 'on' : 'warning'"
             >
               <fieldset :disabled="checking" class="min-w-0 space-y-3">
                 <label for="cf-token" class="block">Cloudflare API Token</label>
@@ -1064,7 +1083,7 @@ onMounted(loadSettings)
                     type="button"
                     class="min-h-9 rounded-lg px-4 font-semibold"
                     :class="
-                      dirty ? 'action' : 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-400 dark:text-slate-950'
+                      dirty ? 'action' : 'bg-emerald-600 text-white hover:bg-emerald-800'
                     "
                     @click="verify()"
                   >
@@ -1116,7 +1135,7 @@ onMounted(loadSettings)
               <div v-if="legacy" class="notice space-y-2">
                 <p>{{ t('legacyHint') }}</p>
                 <label v-if="savedToken" class="flex items-center gap-2"
-                  ><input type="checkbox" v-model="cleanup" />{{ t('cleanup') }}</label
+                  ><StitchCheckbox v-model="cleanup" />{{ t('cleanup') }}</label
                 >
               </div>
               <TokenWizard
@@ -1128,13 +1147,15 @@ onMounted(loadSettings)
               />
               <div class="space-y-2" aria-live="polite">
                 <p v-if="checkedTime" class="hint tabular-nums">{{ t('lastChecked') }} {{ checkedTime }}</p>
-                <details>
-                  <summary>{{ zh ? '体检明细' : 'Probe details' }}</summary>
-                  <DependencyChips class="!grid sm:grid-cols-2 md:grid-cols-3" :items="matrix.matrix" />
-                  <p v-for="k in ['workersScripts', 'access', 'r2', 'transform_rules', 'cache_rules']" :key="k" class="hint">
-                    {{ allPermissions[k] }} · {{ report?.capabilities?.[k]?.status || t('status_unchecked') }}
-                  </p>
-                </details>
+                <CollapsibleSection id="cf_health" :title="t('healthDetails')">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    <div v-for="card in healthCards" :key="card.key" :data-capability="card.key"
+                      class="rounded-xl border p-3 text-xs font-medium" :class="card.color">
+                      {{ card.icon }} {{ t('cap_' + card.key) }} · {{ t(card.status) }}
+                      <p v-if="card.key === 'accessOrg' && !card.ready" class="mt-1">{{ t('manualTeam') }}</p>
+                    </div>
+                  </div>
+                </CollapsibleSection>
                 <a
                   v-if="report?.r2NotEnabled"
                   class="underline"
@@ -1154,7 +1175,8 @@ onMounted(loadSettings)
             <section class="space-y-4">
               <h2>01 · {{ zh ? '管理侧' : 'Admin' }}</h2>
               <div data-setting-id="cf_waf_panel_hosts">
-                <strong>{{ zh ? '管理员专用 Host' : 'Admin hosts' }}</strong>
+                <strong>{{ zh ? '管理侧域名' : 'Admin hosts' }}</strong>
+                <p class="hint">{{ zh ? '这是你登录后台管理服务器的地址。' : 'Use the domain where you sign in to manage servers.' }}</p>
                 <p class="my-2">🔒 {{ panel }}</p>
                 <DdnsDomainTagInput
                   ref="edge"
@@ -1168,15 +1190,16 @@ onMounted(loadSettings)
                 <CloudflareAction v-bind="actionProps" side="admin" :hosts="extraHosts || panel" />
               </div>
               <label data-setting-id="admin_waf_enabled"
-                ><input type="checkbox" v-model="security.admin_waf_enabled" /> Edge WAF</label
+                ><Switch v-model="security.admin_waf_enabled" /> Edge WAF</label
               >
+              <p class="hint">{{ t('edgeHint') }}</p>
               <div
                 data-setting-id="cf_waf_rate_limit_enabled"
                 v-if="security.admin_waf_enabled"
                 class="flex flex-wrap items-center gap-3"
               >
                 <label
-                  ><input type="checkbox" v-model="security.cf_waf_rate_limit_enabled" />
+                  ><Switch v-model="security.cf_waf_rate_limit_enabled" />
                   {{ zh ? '每 IP 10 秒限流' : 'Requests per IP / 10s' }}</label
                 >
                 <SegmentedControl
@@ -1188,18 +1211,14 @@ onMounted(loadSettings)
               </div>
               <div data-setting-id="cf_access_enabled" class="space-y-3 border-t border-border pt-3">
                 <label
-                  ><input
-                    type="checkbox"
-                    v-model="security.cf_access_enabled"
-                    @change="!security.cf_access_enabled && (emailDraft = '')"
-                  />
+                  ><Switch v-model="security.cf_access_enabled" @toggle="!security.cf_access_enabled && (emailDraft = '')" />
                   Zero Trust · Cloudflare Access</label
                 >
                 <p class="hint">
                   {{
                     zh
-                      ? '50 用户内免费。修改域名、上报路径或策略后请保存并重新同步。关闭本地开关不会删除云端应用。'
-                      : 'Free for 50 users. Save and sync after policy or route changes. Disabling locally keeps the cloud app.'
+                      ? '登录后台前先通过 Cloudflare 邮箱验证码，只有白名单邮箱能看到登录框。修改后保存并同步，关闭本地开关仍会保留云端应用。'
+                      : 'Only approved emails can pass the Cloudflare email check to see the login page. Save and sync changes. Disabling locally keeps the cloud app.'
                   }}
                 </p>
                 <template v-if="security.cf_access_enabled">
@@ -1235,11 +1254,12 @@ onMounted(loadSettings)
                       data-setting-id="cf_access_team_domain"
                       class="setting-input"
                       v-model.trim="security.cf_access_team_domain"
-                      placeholder="team.cloudflareaccess.com"
+                      placeholder="your-team.cloudflareaccess.com"
                     />
+                    <span class="hint">{{ t('manualTeam') }}</span>
                   </label>
                   <label
-                    ><input data-setting-id="cf_access_skip_password" type="checkbox" v-model="security.cf_access_skip_password" />
+                    ><Switch data-setting-id="cf_access_skip_password" v-model="security.cf_access_skip_password" />
                     {{ zh ? '通过 Access 后免重输密码' : 'Skip password after Access' }}</label
                   >
                   <p class="hint">
@@ -1259,14 +1279,14 @@ onMounted(loadSettings)
               </div>
               <div data-setting-id="sec_turnstile" class="space-y-2">
                 <label
-                  ><input type="checkbox" v-model="login" @change="!login && (globalShield = false)" /> Turnstile ·
+                  ><Switch v-model="login" @toggle="!login && (globalShield = false)" /> Turnstile ·
                   {{ zh ? '管理登录 3 秒盾' : 'Admin login' }}</label
                 >
                 <p class="hint">
                   {{
                     zh
-                      ? '游客验证同时保护管理登录。切换后单独应用。'
-                      : 'Visitor verification includes login. Apply changes separately.'
+                      ? 'Cloudflare 免费人机验证可减少脚本撞库和刷页面。启用游客验证也会保护后台登录，请单独点击应用。'
+                      : 'This free Cloudflare bot check helps stop automated login attempts and page abuse. Visitor checks include login. Apply separately.'
                   }}
                 </p>
                 <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
@@ -1283,6 +1303,7 @@ onMounted(loadSettings)
             <section class="space-y-4" data-setting-id="visitor_host_mode">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2>02 · {{ zh ? '游客侧' : 'Visitors' }}</h2>
+                <p class="hint">{{ zh ? '游客专用域名（如 status.example.com）只展示监控状态，不能登录或打开后台。无需独立域名时选「跟随管理侧」。' : 'A dedicated host such as status.example.com shows read-only status with no login or admin access. Choose Follow Admin to share the admin host.' }}</p>
                 <span :class="form.is_public ? 'signal' : 'notice'">{{
                   form.is_public ? (zh ? '已公开' : 'Public') : zh ? '未公开' : 'Private'
                 }}</span>
@@ -1336,11 +1357,11 @@ onMounted(loadSettings)
                     {{
                       plan.r2
                         ? zh
-                          ? '静态请求不经过 Worker。请预检并部署，切回 SSR 前先回退绑定。'
-                          : 'Bypasses Worker. Provision after preflight. Roll back before switching to SSR.'
+                          ? '默认每 2 分钟将快照写入 R2 对象存储，静态访问不占 Worker 每日 10 万次免费请求。首次开通需绑定支付方式，存储免费额 10 GB，切回 SSR 前先回退绑定。'
+                          : 'Snapshots go to R2 storage every 2 minutes by default. Static reads spare the 100,000 daily free Worker requests. R2 requires a payment method and includes 10 GB of free storage. Roll back before SSR.'
                         : zh
-                          ? 'SSR 请求会消耗 Worker 额度，建议启用 WAF 和 Turnstile。'
-                          : 'SSR uses Worker quota. Enable WAF and Turnstile.'
+                          ? '实时渲染（SSR）每次访问都消耗一次 Worker 请求，建议启用 WAF 和 Turnstile。'
+                          : 'Server rendering (SSR) uses a Worker request per visit. Enable WAF and Turnstile.'
                     }}
                   </p>
                   <StaticVisitorPanel
@@ -1363,7 +1384,7 @@ onMounted(loadSettings)
                   <CloudflareAction v-else v-bind="actionProps" side="visitor" :hosts="form.visitor_only_hosts" />
                 </div>
                 <label v-if="!plan.r2" data-setting-id="visitor_waf_enabled"
-                  ><input type="checkbox" v-model="security.visitor_waf_enabled" /> Edge WAF</label
+                  ><Switch v-model="security.visitor_waf_enabled" /> Edge WAF</label
                 >
               </template>
               <p v-else class="hint">
@@ -1373,7 +1394,7 @@ onMounted(loadSettings)
               </p>
               <div v-if="!plan.r2" data-setting-id="visitor_turnstile">
                 <label
-                  ><input type="checkbox" v-model="globalShield" @change="globalShield && (login = true)" /> Turnstile ·
+                  ><Switch v-model="globalShield" @toggle="globalShield && (login = true)" /> Turnstile ·
                   {{ zh ? '游客 3 秒盾（含管理登录）' : 'Visitors and admin login' }}</label
                 >
                 <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
@@ -1381,6 +1402,7 @@ onMounted(loadSettings)
             </section>
             <section class="space-y-4" data-setting-id="agent_host_mode">
               <h2>03 · {{ zh ? '节点上报侧' : 'Agents' }}</h2>
+              <p class="hint">{{ zh ? '各台 VPS 的探针定时向这里回传 CPU、内存和延迟，无需用浏览器打开。可跟随管理域名，或单独使用 report.example.com。' : 'VPS agents send CPU, memory and latency here. No browser needed. Share the admin host or use report.example.com.' }}</p>
               <SegmentedControl
                 aria-label="Agent Host"
                 :model-value="security.agent_host_mode"
@@ -1403,7 +1425,7 @@ onMounted(loadSettings)
                 <CloudflareAction v-bind="actionProps" side="agent" :hosts="security.agent_report_hosts" />
               </div>
               <label data-setting-id="agent_waf_enabled"
-                ><input type="checkbox" v-model="security.agent_waf_enabled" /> Edge WAF · Path + UA</label
+                ><Switch v-model="security.agent_waf_enabled" /> Edge WAF · Path + UA</label
               >
               <SecurityCenter
                 :form="security"
@@ -1424,7 +1446,7 @@ onMounted(loadSettings)
                   class="flex cursor-pointer items-center justify-between rounded-lg border border-border/60 px-3 py-2.5 hover:bg-muted/30"
                 >
                   <span class="font-medium text-foreground">{{ t('settingsAutoDiscovery') }}</span>
-                  <input v-model="form.auto_discovery" type="checkbox" class="size-4 accent-emerald-600" />
+                  <Switch v-model="form.auto_discovery" />
                 </label>
               </CollapsibleSection>
 
@@ -1451,7 +1473,7 @@ onMounted(loadSettings)
               @refresh="canQueryQuota ? queryD1() : openWizard('analytics')"
             />
             <CollapsibleSection id="cf_dns_enabled" :title="zh ? 'Cloudflare DDNS 自动同步' : 'Cloudflare DDNS sync'">
-              <label><input type="checkbox" v-model="form.cf_dns_enabled" /> {{ t('cfDdnsGlobalTitle') }}</label>
+              <label><Switch v-model="form.cf_dns_enabled" /> {{ t('cfDdnsGlobalTitle') }}</label>
               <p class="hint">{{ t('helpDdns') }}</p>
               <LockedControlGuard
                 :locked="!savedChannel"
@@ -1460,7 +1482,7 @@ onMounted(loadSettings)
                 :action="() => jumpToSetting('notif_channels', 'notifications')"
               >
                 <label data-setting-id="cf_dns_notify"
-                  ><input type="checkbox" v-model="form.cf_dns_notify" /> {{ t('cfDdnsNotifyGlobal') }}</label
+                  ><Switch v-model="form.cf_dns_notify" /> {{ t('cfDdnsNotifyGlobal') }}</label
                 >
                 <p class="hint">{{ t('helpDdnsNotify') }}</p>
               </LockedControlGuard>
@@ -1523,7 +1545,7 @@ onMounted(loadSettings)
           <button
             type="button"
             :disabled="loading || checking || saving || !dirty"
-            class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 dark:bg-emerald-400 dark:text-slate-950 dark:hover:bg-emerald-300"
+            class="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
             @click="saveAllSettings"
           >
             <Icon v-if="saving" icon="tabler:loader-2" width="15" height="15" class="animate-spin" />
@@ -1538,23 +1560,21 @@ onMounted(loadSettings)
 @reference "../../styles/main.css";
 .routing > section { @apply min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5; }
 .routing h2 { @apply text-base font-semibold; }
-.routing label:has(input[type=checkbox]) { @apply flex cursor-pointer items-center gap-2; }
+.routing label:has([role=switch],input[type=checkbox]) { @apply flex cursor-pointer items-center gap-2; }
 .settings-page .hint { @apply mt-1 block basis-full text-xs font-normal leading-relaxed text-muted-foreground wrap-anywhere; }
 .settings-page .guide { @apply rounded-lg border border-border bg-muted/35 px-3 py-2.5; }
-.settings-page summary { @apply cursor-pointer font-semibold; }
 .settings-page label { @apply min-w-0 font-medium; }
 .settings-page .setting-input {
   @apply mt-1 block h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 font-mono text-xs font-normal focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/15;
 }
 .settings-page .action {
-  @apply inline-flex min-h-9 scroll-my-24 max-w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium transition-colors hover:border-emerald-500/50 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-9 scroll-my-24 max-w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 font-medium transition-colors hover:border-emerald-500/50 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50;
 }
 .settings-page .notice { @apply rounded-lg bg-amber-500/10 px-3 py-2 text-amber-800 dark:text-amber-300; }
 .settings-page .signal { @apply rounded-lg bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-800 dark:text-emerald-300; }
 
 .settings-page { --input: oklch(0.59 0.015 265); }
 .dark .settings-page { --input: oklch(0.56 0.016 265); }
-.settings-page input[type="checkbox"] { @apply size-4 shrink-0 cursor-pointer accent-emerald-700 dark:accent-emerald-400; }
 @media (prefers-reduced-motion: no-preference) {
   .settings-page :is(.action, button[role="radio"]) { transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), background-color 120ms ease; }
   .settings-page :is(.action, button[role="radio"]):active { transform: scale(0.97); }
@@ -1566,7 +1586,7 @@ onMounted(loadSettings)
 .settings-page > div { overflow-wrap: anywhere; }
 body:has(.settings-save) .admin-toast { bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
 @media (width < 768px), (pointer: coarse) {
-  .settings-page :is(button:not([role="switch"]),a,select,label:has(input),input:not([type="checkbox"],[type="file"])) { min-height: 44px; }
+  .settings-page :is(button:not([role="switch"],[data-topology] button),a,select,label:has(input),input:not([type="checkbox"],[type="file"])) { min-height: 44px; }
   .settings-page :is(button:not([role="switch"]),a) { min-width: 44px; }
   .settings-page .setting-input { font-size: 16px; }
 }

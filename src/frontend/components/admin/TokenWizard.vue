@@ -1,4 +1,5 @@
 <script setup>
+import StitchCheckbox from './StitchCheckbox.vue'
 import { computed, ref, watch } from 'vue'
 import { buildCloudflareTokenTemplateUrl } from '../../utils/adminApi.js'
 import { allPermissions, consoleGroups } from './cloudflare.js'
@@ -30,28 +31,28 @@ const url = computed(() =>
               ? '按需创建 Token'
               : 'Create scoped token'
             : zh
-              ? '一键创建 CFSMX 最完整权限 Token (11项)'
-              : 'Create full CFSMX token (11 permissions)'
+              ? '一键创建 CFSMX 最完整权限 Token (12项)'
+              : 'Create full CFSMX token (12 permissions)'
         }}
         ↗</a
       >
-      <button data-focus-anchor :aria-expanded="open" @click="$emit(open ? 'close' : 'open')">
+      <button class="action" type="button" data-focus-anchor :aria-expanded="open" @click="$emit(open ? 'close' : 'open')">
         {{ t('customToken') }} {{ open ? '−' : '+' }}
       </button>
     </div>
     <div class="cf-collapse-grid" :data-open="open" :inert="!open">
       <div class="cf-collapse-inner">
         <label class="flex items-center gap-2 py-3"
-          ><input v-model="minimal" type="checkbox" />{{
+          ><StitchCheckbox v-model="minimal" />{{
             zh ? '仅按当前已选功能最小权限' : 'Only required permissions'
           }}
           ({{ requiredKeys.length }})</label
         >
         <p class="hint">{{ t('userTokenHint') }}</p>
-        <table class="w-full text-left text-xs">
+        <table class="w-full table-fixed text-left text-xs wrap-anywhere">
           <tbody>
             <tr v-for="(row, k) in consoleGroups" :key="k" class="border-b border-border">
-              <td v-for="cell in row" :key="cell" class="py-2">{{ cell }}</td>
+              <td v-for="cell in row" :key="cell" class="py-2 pr-1">{{ cell }}</td>
             </tr>
           </tbody>
         </table>

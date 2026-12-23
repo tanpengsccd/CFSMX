@@ -270,7 +270,7 @@ test('渠道选择器展示全部 11 种离线图标，草稿字段保持单列'
   assert.match(component('NotificationChannelFields'), /channel\.type === 'webhook' && key === 'body'/)
 })
 
-test('内嵌向导仅保留用户级外链，11 项模板键含 challenge_widgets:edit 与 zone_waf:edit 且无误导性补勾徽标', async () => {
+test('内嵌向导仅保留用户级外链，12 项模板键含 challenge_widgets:edit 与 zone_waf:edit 且无误导性补勾徽标', async () => {
   const extractPerms = markup => {
     const rawHref = markup.match(/href="([^"]+)"/)?.[1]?.replace(/&amp;/g, '&') || ''
     return JSON.parse(new URL(rawHref).searchParams.get('permissionGroupKeys'))
@@ -283,7 +283,7 @@ test('内嵌向导仅保留用户级外链，11 项模板键含 challenge_widget
   assert.equal(targetedPerms.some(p => p.key === 'turnstile'), false)
   assert.doesNotMatch(html, /role="radiogroup"/)
   assert.doesNotMatch(html, /to=\/:account\/api-tokens/)
-  assert.equal(html.match(/<td /g).length, 33)
+  assert.equal(html.match(/<td /g).length, 36)
   assert.match(html, /Account<\/td>.*Turnstile Sites \(Turnstile\)<\/td>.*Edit<\/td>/s)
   assert.doesNotMatch(html, /data-manual-verify-badge|data-manual-verify-tip/)
   assert.match(html, /aria-expanded="true"/)
@@ -295,7 +295,7 @@ test('内嵌向导仅保留用户级外链，11 项模板键含 challenge_widget
   assert.ok(fullPerms.some(p => p.key === 'challenge_widgets' && p.type === 'edit'))
   assert.ok(fullPerms.some(p => p.key === 'zone_waf' && p.type === 'edit'))
   assert.equal(fullPerms.some(p => p.key === 'turnstile'), false)
-  assert.equal(fullHtml.match(/<td /g).length, 33)
+  assert.equal(fullHtml.match(/<td /g).length, 36)
   assert.doesNotMatch(fullHtml, /data-manual-verify-badge|data-manual-verify-tip/)
 
   const css = read('styles/main.css')
@@ -350,7 +350,7 @@ test('防护三档采用后端范围，标准档沿用五项原始默认值，�
 test('默认用户令牌、低频高级项和单层管理入口', async () => {
   const wizard = await render('TokenWizard', { target: null })
   assert.match(wizard, /<a .*permissionGroupKeys=.*aria-expanded="false".*inert/s)
-  assert.equal(wizard.match(/<td /g).length, 33)
+  assert.equal(wizard.match(/<td /g).length, 36)
   const dashboard = read('views/Dashboard.vue')
   assert.doesNotMatch(dashboard, /AutoDiscoveryModal|refreshCacheBtn|viewMode = null|toggleColumnPin|@filter=/)
   assert.match(dashboard, /offlineLast: !canReorder.value/)

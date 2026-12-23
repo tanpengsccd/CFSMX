@@ -1,4 +1,5 @@
 <script setup>
+import Switch from './Switch.vue'
 import { computed } from 'vue'
 import { canUsePasskeys } from '../../utils/passkeyLogin.js'
 import { getApiBaseByIndex } from '../../utils/config.js'
@@ -62,7 +63,7 @@ const passkeySupported = computed(() => canUsePasskeys(getApiBaseByIndex(props.a
     :badge="form.is_public ? t('publicPanel') : t('privatePanel')">
     <div>
       <p v-if="!form.is_public" class="notice">{{ t('privateScope') }}</p>
-      <label class="inline-flex items-center gap-2"><input v-model="form.is_public" type="checkbox">{{ t('settingsPublicAccess') }}</label>
+      <label class="inline-flex items-center gap-2"><Switch v-model="form.is_public" />{{ t('settingsPublicAccess') }}</label>
       <span class="hint">{{ t('helpPublic') }}</span>
       <p class="notice">{{ t('privateRisk') }}</p>
     </div>

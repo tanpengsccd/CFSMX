@@ -499,9 +499,9 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       '/api/v1/cloudflare/token-check': {
         post: {
           operationId: 'checkCloudflareToken',
-          summary: 'Run 11-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes, r2, cache_rules, transform_rules, workersScripts, access)',
+          summary: 'Run 12-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes, r2, cache_rules, transform_rules, workersScripts, access, accessOrg) with allTwelvePassed',
           requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Capabilities, discoveredWorkerService, attachedWorkerDomains, zeroTrustActivated and accessTeamDomain' } }
+          responses: { '200': { description: 'access:edit probes apps only. access_acct:read probes organizations only. Manual team domains are supported. Returns capabilities, allTwelvePassed, discoveredWorkerService, attachedWorkerDomains, zeroTrustActivated and accessTeamDomain' } }
         }
       }
     }

@@ -1,4 +1,5 @@
 <script setup>
+import StitchCheckbox from './StitchCheckbox.vue'
 import { useAgentCommand } from './useAgentCommand.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
@@ -105,7 +106,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             </div>
           <CollapsibleSection id="uninstall_advanced" :title="t('uninstallAdvanced')" :tone="deleteAllInstances ? 'warning' : 'neutral'"
             :badge="deleteAllInstances ? t('allInstances') : instance || t('stateDefault')" @update:open="open => { if (!open) deleteAllInstances = false }">
-            <label><input v-model="deleteAllInstances" type="checkbox"> {{ t('allInstances') }}</label>
+            <label><StitchCheckbox v-model="deleteAllInstances" /> {{ t('allInstances') }}</label>
             <label v-if="!deleteAllInstances" class="block">{{ t('instanceLabel') }}
               <input v-model.trim="instance" type="text" class="mt-1 block h-9 w-full rounded-lg border border-input bg-background px-3 font-mono focus:border-emerald-500" :aria-invalid="instanceHasInvalidChars">
             </label>

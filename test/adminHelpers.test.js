@@ -165,7 +165,7 @@ test('multi-FQDN DDNS helpers validate, deduplicate and convert A/AAAA checkbox 
   assert.equal(ddnsFlagsToRecordTypes({ a: false, aaaa: false }), '')
 })
 
-test('buildCloudflareTokenTemplateUrl generates official CFSMX user token preset with eleven scopes', () => {
+test('buildCloudflareTokenTemplateUrl generates official CFSMX user token preset with twelve scopes', () => {
   const genericUrl = buildCloudflareTokenTemplateUrl()
   const parsedGeneric = new URL(genericUrl)
   assert.equal(parsedGeneric.origin, 'https://dash.cloudflare.com')
@@ -181,7 +181,9 @@ test('buildCloudflareTokenTemplateUrl generates official CFSMX user token preset
     { key: 'challenge_widgets', type: 'edit' },
     { key: 'zone_waf', type: 'edit' },
     { key: 'workers_routes', type: 'edit' },
-    ...['workers_scripts','access','workers_r2','cache_settings','zone_transform_rules'].map(key => ({key,type:'edit'}))
+    {key: 'workers_scripts', type: 'edit'}, {key: 'access', type: 'edit'},
+    {key: 'access_acct', type: 'read'},
+    ...['workers_r2','cache_settings','zone_transform_rules'].map(key => ({key,type:'edit'}))
   ])
   assert.equal(perms.some(p => p.key === 'turnstile'), false)
 

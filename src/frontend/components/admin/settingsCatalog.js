@@ -70,6 +70,7 @@ add('settings', 'cloudflare', [
   ['cloudflare_token', 'Cloudflare API Token', '主令牌 凭据'],
   ['cf_integrations', 'integrations', '集成能力 integrations zone'],
   ['cf_wizard', 'cfCreateTokenBtn', 'token template 预填 生成 权限 向导'],
+  ['cf_health', 'healthDetails', '权限体检明细 permission details'],
   ['cf_token_check', 'verifySave', '重新校验权限 权限体检 permission check tokens', 'action'],
   ['cf_quota_test', 'cfVerifyQuotaTitle', 'd1 workers durable objects quota 实查 预估 R2 免费额度 配额 用量 测试 连接 dns test'],
   ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关', 'switch'],

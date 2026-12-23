@@ -357,7 +357,7 @@ export default {
   assetMetaRenewalUrl: '续费地址',
   assetMetaExtraJson: '扩展 JSON',
   copyCmdTitle: '探针安装命令',
-  autoDiscoveryDisabledWarn: "请先在「域名与本地防护」开启探针自动发现并保存。",
+  autoDiscoveryDisabledWarn: "请在「Cloudflare 路由与防护」开启探针自动发现并保存。",
   deleteServerTitle: '删除服务器',
   deleteServerWarn: '确认从数据库永久删除该节点及其历史指标与 DDNS 配置？此操作不可撤销。',
   uninstallCmdLabel: '可选：在目标服务器执行的卸载命令',

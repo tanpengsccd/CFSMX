@@ -1,4 +1,6 @@
 <script setup>
+import Switch from './Switch.vue'
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import {
@@ -138,6 +140,7 @@ const showDdnsDetails = computed(() =>
 )
 
 // ==================== Right Card: Config, Protocol Diagnostics & CMDB ====================
+const useIdValue = useId()
 const protocol = computed(() => {
   const p = props.server?.protocol_status && typeof props.server.protocol_status === 'object'
     ? props.server.protocol_status
@@ -283,27 +286,7 @@ const assetSummaryText = computed(() => {
         </div>
 
         <!-- Touch-safe Capsule Switch (inner fixed-size pill prevents 44px mobile distortion) -->
-        <button
-          type="button"
-          role="switch"
-          :aria-checked="ddnsEnabled"
-          :aria-label="`${t('adminDetailDdnsTitle')} (${ddnsEnabled ? t('switchOn') : t('switchOff')})`"
-          :disabled="ddnsBusy"
-          :title="ddnsEnabled ? t('switchOff') : t('switchOn')"
-          data-admin-ddns-switch="true"
-          class="inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
-          @click="emit(ddnsLock && !server.ddns?.enabled ? 'edit-ddns' : 'toggle-ddns', server)"
-        >
-          <span
-            class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
-            :class="ddnsEnabled ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-muted-foreground/30'"
-          >
-            <span
-              class="inline-block size-3.5 rounded-full bg-white shadow-xs transition-transform"
-              :class="ddnsEnabled ? 'translate-x-4.5' : 'translate-x-1'"
-            />
-          </span>
-        </button>
+        <Switch :checked="ddnsEnabled" :aria-label="`${t('adminDetailDdnsTitle')} (${ddnsEnabled ? t('switchOn') : t('switchOff')})`" :disabled="ddnsBusy" :title="ddnsEnabled ? t('switchOff') : t('switchOn')" data-admin-ddns-switch="true" @toggle="emit(ddnsLock && !server.ddns?.enabled ? 'edit-ddns' : 'toggle-ddns', server)" />
       </div>
 
       <DdnsDependencies :issue="ddnsLock" :server="server" :api-index="server.apiIndex" />
@@ -635,17 +618,7 @@ const assetSummaryText = computed(() => {
       </div>
 
       <!-- Progressive Disclosure 1: Private CMDB Asset Meta (Collapsed by Default) -->
-      <details class="group rounded-lg border border-border/65 bg-muted/20" data-admin-cmdb-details="true">
-        <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-foreground select-none [&::-webkit-details-marker]:hidden">
-          <span class="flex min-w-0 items-center gap-1.5">
-            <Icon icon="tabler:chevron-right" width="14" height="14" class="shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90" />
-            <Icon icon="tabler:database-cog" width="14" height="14" class="shrink-0 text-emerald-500" />
-            <span class="truncate">{{ t('assetMetaTitle') }}</span>
-          </span>
-          <span class="max-w-[48%] truncate text-[11px] font-normal text-muted-foreground">
-            {{ assetSummaryText }}
-          </span>
-        </summary>
+      <CollapsibleSection id="admin_cmdb" data-admin-cmdb-details="true" :title="t('assetMetaTitle')" :subtitle="assetSummaryText" icon="tabler:database-cog">
 
         <div class="space-y-2 border-t border-border/50 px-3 py-2.5 text-[11.5px]">
           <template v-if="hasAssetMeta">
@@ -732,20 +705,10 @@ const assetSummaryText = computed(() => {
             {{ t('adminDetailAssetEmptyHint') }}
           </p>
         </div>
-      </details>
+      </CollapsibleSection>
 
       <!-- Progressive Disclosure 2: Danger Zone (Collapsed by Default) -->
-      <details class="group rounded-lg border border-rose-500/30 bg-rose-500/6" data-admin-danger-details="true">
-        <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-rose-700 select-none dark:text-rose-300 [&::-webkit-details-marker]:hidden">
-          <span class="flex min-w-0 items-center gap-1.5">
-            <Icon icon="tabler:chevron-right" width="14" height="14" class="shrink-0 opacity-75 transition-transform duration-150 group-open:rotate-90" />
-            <Icon icon="tabler:alert-triangle" width="14" height="14" class="shrink-0 text-rose-500" />
-            <span>{{ t('dangerArea') }}</span>
-          </span>
-          <span class="truncate text-[11px] font-normal text-rose-600/80 dark:text-rose-300/80">
-            {{ t('adminDetailDangerSummary') }}
-          </span>
-        </summary>
+      <CollapsibleSection id="admin_danger" data-admin-danger-details="true" :title="t('dangerArea')" :subtitle="t('adminDetailDangerSummary')" icon="tabler:alert-triangle">
 
         <div class="flex flex-wrap items-center justify-between gap-2.5 border-t border-rose-500/20 px-3 py-2.5">
           <p class="min-w-0 flex-1 text-[11px] leading-relaxed text-rose-700/90 dark:text-rose-200/90">
@@ -760,7 +723,7 @@ const assetSummaryText = computed(() => {
             <span>{{ t('deleteServerTitle') }}</span>
           </button>
         </div>
-      </details>
+      </CollapsibleSection>
     </div>
   </section>
 </template>

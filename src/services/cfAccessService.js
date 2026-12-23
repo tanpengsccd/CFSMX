@@ -85,7 +85,10 @@ export async function accessAction(db, sys, panel, data, fetcher = fetch) {
       if (!panels.includes(panel)) return failed('admin_host_required');
       const org = await api(root + 'organizations').catch(e => {
         if (e.status === 404) throw { error: 'zero_trust_not_activated' };
-        if (e.error === 'permission_denied' && sys.cf_access_team_domain) return {};
+        if (e.error === 'permission_denied') {
+          if (sys.cf_access_team_domain) return {};
+          throw { error: 'organization_read_denied' };
+        }
         throw e;
       });
       const team = sys.cf_access_team_domain || org?.auth_domain;
@@ -113,6 +116,7 @@ export async function accessAction(db, sys, panel, data, fetcher = fetch) {
   } catch (e) {
     if (e.error === 'zero_trust_not_activated')
       return { ...failed('zero_trust_not_activated'), signupUrl: 'https://one.dash.cloudflare.com/', message: '请开通 Zero Trust，50 用户内免费' };
+    if (e.error === 'organization_read_denied') return { ...failed('missing_permission'), missingPermissions: ['access_acct:read'] };
     if (e.error === 'permission_denied') return { ...failed('missing_permission'), missingPermissions: ['access:edit'] };
     return failed(e.error || 'access_sync_failed');
   }

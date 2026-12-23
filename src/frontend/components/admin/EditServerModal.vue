@@ -1,4 +1,5 @@
 <script setup>
+import StitchCheckbox from './StitchCheckbox.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, reactive, ref, watch } from 'vue'
@@ -386,10 +387,10 @@ useStackedModalLayer(isVisible, () => emit('close'), {
 
           <!-- Flags -->
           <div class="flex flex-wrap gap-4 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5">
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.auto_renewal" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoRenewal') }}</span></label>
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.auto_update" type="checkbox" class="accent-emerald-600"><span>{{ t('serverAutoUpdate') }}</span></label>
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.is_hidden" type="checkbox" class="accent-emerald-600"><span>{{ t('serverHidden') }}</span></label>
-            <label class="flex cursor-pointer items-center gap-2 text-foreground"><input v-model="form.offline_notify_disabled" type="checkbox" class="accent-emerald-600"><span>{{ t('serverDisableOfflineNotify') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><StitchCheckbox v-model="form.auto_renewal" /><span>{{ t('serverAutoRenewal') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><StitchCheckbox v-model="form.auto_update" /><span>{{ t('serverAutoUpdate') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><StitchCheckbox v-model="form.is_hidden" /><span>{{ t('serverHidden') }}</span></label>
+            <label class="flex cursor-pointer items-center gap-2 text-foreground"><StitchCheckbox v-model="form.offline_notify_disabled" /><span>{{ t('serverDisableOfflineNotify') }}</span></label>
           </div>
 
           <CollapsibleSection id="node_agent" :title="t('nodeAgent')" :badge="countBadge(agentCount)"

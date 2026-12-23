@@ -1,4 +1,6 @@
 <script setup>
+import StitchCheckbox from './StitchCheckbox.vue'
+import Switch from './Switch.vue'
 import { computed, ref, watch } from 'vue'
 import StorageMeter from './StorageMeter.vue'
 import { adminPost } from '../../utils/adminApi.js'
@@ -213,12 +215,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         </div>
       </LockedControlGuard>
       <label class="flex items-center gap-2"
-        ><input
-          type="checkbox"
-          v-model="c.static_visitor_history_enabled"
-          true-value="true"
-          false-value="false"
-        />{{ t('svHistory') }}</label
+        ><Switch :checked="c.static_visitor_history_enabled === 'true'" @toggle="c.static_visitor_history_enabled = String($event)" />{{ t('svHistory') }}</label
       >
       <p class="hint">{{ t('svHistoryHint') }}</p>
       <div class="grid min-w-0 gap-3 sm:grid-cols-3">
@@ -262,12 +259,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       </p>
       <template v-if="bound">
         <label class="flex items-center gap-2"
-          ><input
-            type="checkbox"
-            v-model="c.static_visitor_enabled"
-            true-value="true"
-            false-value="false"
-          />{{ t('svCron') }}</label
+          ><Switch :checked="c.static_visitor_enabled === 'true'" @toggle="c.static_visitor_enabled = String($event)" />{{ t('svCron') }}</label
         >
         <p class="hint">{{ t('svCronHint') }}</p>
       </template>
@@ -309,7 +301,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
           <p class="hint">{{ t('svRisk') }}</p>
         </div>
         <label class="flex items-center gap-2"
-          ><input v-model="force" type="checkbox" />{{ t('svForce') }}</label
+          ><StitchCheckbox v-model="force" />{{ t('svForce') }}</label
         >
         <div class="flex flex-wrap gap-2">
           <button type="button" class="action" @click="run(preview ? 'provision' : 'preview')">
@@ -353,7 +345,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
     </button>
     <DangerConfirmModal ref="modal"
       ><label class="flex items-center gap-2"
-        ><input type="checkbox" v-model="restore" />{{ t('svRestore') }}</label
+        ><StitchCheckbox v-model="restore" />{{ t('svRestore') }}</label
       ></DangerConfirmModal
     >
   </section>

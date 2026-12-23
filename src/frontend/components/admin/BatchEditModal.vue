@@ -1,4 +1,5 @@
 <script setup>
+import StitchCheckbox from './StitchCheckbox.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, reactive, ref, watch } from 'vue'
@@ -134,7 +135,7 @@ const submit = async () => {
           <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.server_group" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.server_group" />
                 <span>{{ t('serverGroupLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.server_group" :reason="t('batchEnable')" :visible-reason="false">
@@ -144,7 +145,7 @@ const submit = async () => {
 
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.tags" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.tags" />
                 <span>{{ t('serverTagsLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.tags" :reason="t('batchEnable')" :visible-reason="false">
@@ -154,7 +155,7 @@ const submit = async () => {
 
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.connection_mode" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.connection_mode" />
                 <span>{{ t('serverConnectionModeLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.connection_mode" :reason="t('batchEnable')" :visible-reason="false">
@@ -164,7 +165,7 @@ const submit = async () => {
 
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.report_interval" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.report_interval" />
                 <span>{{ t('serverReportIntervalLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.report_interval" :reason="t('batchEnable')" :visible-reason="false">
@@ -183,7 +184,7 @@ const submit = async () => {
           <CollapsibleSection id="batch_advanced" :title="t('batchAdvanced')" :badge="advancedCount ? t('customized') + ' · ' + advancedCount : t('keep')">
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.currency" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.currency" />
                 <span>{{ t('serverCurrencyLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.currency" :reason="t('batchEnable')" :visible-reason="false">
@@ -195,7 +196,7 @@ const submit = async () => {
 
             <div class="rounded-xl border border-border/70 p-3">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.billing_cycle" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.billing_cycle" />
                 <span>{{ t('serverBillingCycleLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.billing_cycle" :reason="t('batchEnable')" :visible-reason="false">
@@ -207,7 +208,7 @@ const submit = async () => {
 
             <div class="rounded-xl border border-border/70 p-3 sm:col-span-2">
               <label class="mb-1.5 flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                <input v-model="enabled.traffic_overage_action" type="checkbox" class="accent-emerald-600">
+                <StitchCheckbox v-model="enabled.traffic_overage_action" />
                 <span>{{ t('serverTrafficOverageLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.traffic_overage_action" :reason="t('batchEnable')" :visible-reason="false">

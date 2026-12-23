@@ -1,4 +1,5 @@
 <script setup>
+import Switch from './Switch.vue'
 import { Icon } from '@iconify/vue'
 import { computed } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -62,7 +63,7 @@ const generate = () => {
         <LockedControlGuard :locked="Boolean(reportLock(key, form))" :reason="reportLock(key, form) ? t('need_' + reportLock(key, form)) : ''"
           :action-label="t(reportLock(key, form) === 'agent_report_path' ? 'goPath' : 'goHost')" :action="() => jumpToSetting(reportLock(key, form))">
           <label class="flex cursor-pointer items-center gap-3 py-1">
-            <input v-model="form[key]" type="checkbox" :aria-label="title">
+            <Switch v-model="form[key]" :aria-label="title" />
             <span :class="key === 'agent_ws_require_handshake_auth' ? 'text-rose-700 dark:text-rose-300' : 'hint'">{{ hint }}</span>
           </label>
         </LockedControlGuard>
