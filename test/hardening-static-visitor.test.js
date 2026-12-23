@@ -183,9 +183,10 @@ function mockCloud({ dns = false, route = false, disabled = false, bound = false
     calls.push({ path, method, body: body ? JSON.parse(body) : null });
     const ok = (result) => Response.json({ success: true, result });
     if (method !== 'GET') return ok({});
+    if (path.endsWith('/workers/domains')) return restore ? new Response(null, { status: 403 }) : ok([]);
     if (path.endsWith('/zones')) {
       const name = u.searchParams.get('name');
-      return ok(name.split('.').length === 2 ? [{ id: name.replace('.', '_'), name }] : []);
+      return ok(name.split('.').length === 2 ? [{ id: name.replace('.', '_'), name, account: { id: sys.cloudflare_account_id } }] : []);
     }
     if (path.includes('/r2/')) {
       if (disabled) return Response.json({ errors: [{ code: 10042 }] }, { status: 403 });

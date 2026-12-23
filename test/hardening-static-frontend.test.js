@@ -223,3 +223,17 @@ test('静态时钟固定于六分钟前的快照，长期归档复用同片', as
   for(const id of ['a','b']) assert.equal((await api.fetchHistoryAll(id,720)).rows[0].ping_ct_max,20)
   assert.equal(calls,1)
 })
+
+test('开通前隐藏运维操作，确认后全量同步，错误不显示原始码', () => {
+  const panel = source('components/admin/StaticVisitorPanel.vue')
+  assert.match(panel, /<template v-if="bound">\s*<button[^>]+sync_assets[^]*?push_now[^]*?<\/template>/)
+  assert.match(panel, /<label v-if="bound"[^>]*>\s*<StitchCheckbox v-model="force"/)
+  assert.match(panel, /detach_worker_domain/)
+  assert.match(panel, /syncAssets\(call, name === 'provision' \|\| force.value/)
+  assert.match(panel, /wafBackups.*forEach\(download\)/)
+  assert.match(zh.svConfirm, /确认开通并自动建桶切换/)
+  assert.doesNotMatch(panel, /{{\s*(problem.code|status.lastErrorCode)\s*}}/)
+  for (const code of ['bucket_not_found', 'static_not_provisioned', 'worker_domain_permission_required',
+    'worker_domain_conflict', 'slots', 'zone_account_mismatch', 'zone_unavailable'])
+    for (const lang of [zh, en]) assert.ok(lang[staticError(code)] && !lang[staticError(code)].startsWith(code))
+})

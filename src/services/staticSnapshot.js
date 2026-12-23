@@ -65,13 +65,15 @@ export async function readStaticStatus(db) {
     ...(row ? JSON.parse(row.value) : {}),
   };
 }
-export async function saveStaticStatus(db, state) {
-  await db
+export function staticStatusStatement(db, state) {
+  return db
     .prepare(
       "INSERT INTO settings (key,value) VALUES ('static_visitor_status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
     )
-    .bind(JSON.stringify({ ...state, savedAt: Date.now() }))
-    .run();
+    .bind(JSON.stringify({ ...state, savedAt: Date.now() }));
+}
+export async function saveStaticStatus(db, state) {
+  await staticStatusStatement(db, state).run();
 }
 const visibleCounts = new WeakMap();
 export async function staticSnapshotDue(db, sys, now) {

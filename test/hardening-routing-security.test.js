@@ -320,3 +320,85 @@ test('整批数据集错误只拆分一次，非 JSON 不影响其他数据集',
   assert.equal(result.today.rowsRead, 12);
   assert.equal(result.r2.storageBytes, null);
 });
+
+test('跨 Zone 接管、槽位、补偿、回退与静态规则归属', async () => {
+  const { provisionStaticVisitorR2, rollbackStaticVisitorR2 } = await import('../src/services/cfStaticProvision.js');
+  const { staticAction } = await import('../src/services/staticActions.js');
+  const currentHost = 'admin.example.com', host = 'status.other-example.com';
+  const account = { id: sys.cloudflare_account_id };
+  const config = { ...sys, is_public: 'true', visitor_host_mode: 'dedicated', visitor_only_hosts: host,
+    static_visitor_mode: 'worker', cf_waf_panel_hosts: currentHost };
+  const original = { hostname: host, service: 'demo-worker', environment: 'production', zone_id: 'visitor' };
+  const env = { DB: db };
+  await saveSiteOptions(db, config);
+  for (const action of ['sync_assets', 'push_now']) {
+    const result = await staticAction(env, { kind: 'admin', canMutate: true }, 'static_visitor_' + action, {}, currentHost);
+    assert.equal(result.error, 'static_not_provisioned');
+  }
+  let scenario = '';
+  const writes = [], rules = new Map();
+  const mock = async (url, { method, body }) => {
+    const u = new URL(url), path = u.pathname;
+    if (method !== 'GET') {
+      writes.push({ path, method, data: body && JSON.parse(body) });
+      if (scenario === 'bind_failure' && path.endsWith('/domains/custom'))
+        return Response.json({ errors: [{ code: 123, message: 'domain already in use' }] }, { status: 409 });
+      if (path.endsWith('/entrypoint')) {
+        const row = await db.prepare('SELECT id FROM cf_waf_backups WHERE zone_id = ? ORDER BY id DESC LIMIT 1').bind('visitor').first();
+        assert.ok(row);
+        rules.set(path, JSON.parse(body).rules);
+      }
+      return ok({});
+    }
+    if (path.endsWith('/domains')) return scenario === 'denied' ? denied() : ok([
+      { hostname: currentHost, service: original.service },
+      { ...original, id: 'old', service: scenario === 'foreign' ? 'other' : original.service },
+    ]);
+    if (path.includes('/r2/')) return new Response(null, { status: 404 });
+    if (path.endsWith('/zones/zone')) return ok({ id: 'zone', name: 'example.com', account });
+    if (path.endsWith('/zones')) {
+      const name = u.searchParams.get('name');
+      return ok(name === 'other-example.com' ? [{ id: 'visitor', name, account: scenario === 'wrong' ? { id: 'other' } : account }] : []);
+    }
+    if (path.endsWith('/dns_records')) return ok([{ id: 'managed', type: 'AAAA', meta: { read_only: true, origin_worker_id: 'old' } }]);
+    if (path.endsWith('/entrypoint')) return ok({ rules: scenario === 'full' && path.includes('firewall_custom')
+      ? Array.from({ length: 5 }, (_, i) => ({ ref: 'external_' + i })) : rules.get(path) || [] });
+    return ok([]);
+  };
+  const provision = dryRun => provisionStaticVisitorR2(env, config, { currentHost, dryRun }, mock);
+  for (const [flag, code] of [['foreign', 'worker_domain_conflict'], ['denied', 'worker_domain_permission_required'],
+    ['wrong', 'zone_account_mismatch'], ['full', 'slots']]) {
+    scenario = flag;
+    await assert.rejects(provision(true), e => (e.error || e.code) === code);
+  }
+  scenario = '';
+  assert.equal((await provision(true)).changes[0].action, 'detach_worker_domain');
+  assert.equal(writes.length, 0);
+  scenario = 'bind_failure';
+  await assert.rejects(provision(false), e => e.details.category === 'domain_conflict');
+  assert.deepEqual(writes.at(-1).data, original);
+  assert.equal((await loadSiteSettings(db)).static_visitor_mode, 'worker');
+  scenario = '';
+  writes.length = 0;
+  const result = await provision(false);
+  assert.equal(result.wafBackups[0].zoneName, 'other-example.com');
+  assert.match(writes[1].path, /workers\/domains\/old$/);
+  assert.equal(writes[1].method, 'DELETE');
+  assert.match(writes[2].path, /domains\/custom$/);
+  assert.ok(writes.slice(3).every(w => w.path.includes('/zones/visitor/rulesets/')));
+  assert.equal(writes.length, 6);
+  const saved = await loadSiteSettings(db);
+  assert.equal(saved.static_visitor_mode, 'static');
+  assert.deepEqual(JSON.parse(saved.static_visitor_handoff_meta), [original]);
+  const summary = await runEdgeAction({ ...config, static_visitor_mode: 'static' }, currentHost, { action: 'cf_waf_preview' }, mock, db);
+  assert.equal(summary.staticRules, undefined);
+  assert.equal(summary.visitorZones[0].staticRules.length, 4);
+  const report = await checkCloudflareToken(config, {}, { panelHost: currentHost, fetchImpl: mock });
+  assert.deepEqual(report.missingVisitorZones, ['other-example.com']);
+  writes.length = 0;
+  await rollbackStaticVisitorR2(env, saved, { currentHost, restoreWorkerMode: true }, mock);
+  assert.equal(writes[0].method, 'DELETE');
+  assert.match(writes.at(-1).path, /workers\/domains$/);
+  assert.deepEqual(writes.at(-1).data, original);
+  assert.equal((await loadSiteSettings(db)).static_visitor_mode, 'worker');
+});

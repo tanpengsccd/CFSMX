@@ -30,10 +30,15 @@ export function r2Headers(sys) {
 export async function upstreamError(res) {
   const errors = await res.json().catch(() => null);
   if (r2Disabled(errors?.errors)) fail('r2_not_enabled', r2Message);
-  if ([401, 403].includes(res.status)) fail('token_missing_r2_permission');
-  if (res.status === 429) fail('rate_limited');
-  if (res.status === 404) fail('bucket_not_found');
-  fail('upstream_error');
+  const first = errors?.errors?.[0];
+  const code = [401, 403].includes(res.status) ? 'token_missing_r2_permission'
+    : res.status === 429 ? 'rate_limited' : res.status === 404 ? 'bucket_not_found' : 'upstream_error';
+  // 只返回已知类别，避免上游回显凭据、账户或域名。
+  const category = /conflict|already (exists|in use|bound)/i.test(first?.message) || res.status === 409
+    ? 'domain_conflict' : code;
+  throw Object.assign(new Error(code), { code, details: {
+    status: res.status, cfCode: Number.isSafeInteger(first?.code) ? first.code : null, category,
+  } });
 }
 export function createStaticPublisher(settings, fetcher = fetch) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };

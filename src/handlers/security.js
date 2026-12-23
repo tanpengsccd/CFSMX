@@ -111,6 +111,7 @@ export async function handleSecurityAction(request, env, sys, data, ctx, authent
       attachedWorkerDomains: result.attachedWorkerDomains,
       zeroTrustActivated: result.zeroTrustActivated,
       accessTeamDomain: result.accessTeamDomain,
+      missingVisitorZones: result.missingVisitorZones,
       staticR2Ready: result.staticR2Ready,
       staticR2MissingKeys: result.staticR2MissingKeys,
       r2NotEnabled: result.r2NotEnabled,

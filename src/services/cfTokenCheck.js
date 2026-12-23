@@ -1,3 +1,4 @@
+import { parseVisitorOnlyHosts } from '../shared/visitorHost.js';
 import { r2Disabled, r2Message } from '../shared/staticVisitor.js';
 export const CF_STATIC_R2_CAPABILITY_ORDER = Object.freeze(['r2', 'cache_rules', 'transform_rules']);
 export const CF_STATIC_KEYS = Object.freeze({
@@ -946,6 +947,8 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
   // Wave 1: probeZones first so we can auto-discover Account IDs from zone.account
   const zoneProbe = await probeZones(token, explicitZoneId, candidateHosts, reqOpts);
 
+  const visibleZones = explicitZoneId && (draft.visitor_only_hosts ?? saved.visitor_only_hosts)
+    ? (await probeZones(token, '', candidateHosts, reqOpts)).zones : zoneProbe.zones;
   let discoveredAccounts = zoneProbe.discoveredAccounts || [];
   let fallbackAuthInvalid = false;
   // 若 /zones 返回空数组，轻量尝试 GET /accounts?per_page=20 兜底（401/403 静默降级不报错）
@@ -1038,6 +1041,9 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
     ...extra.summary,
     targetZone: zoneProbe.targetZone,
     zones: zoneProbe.zones,
+    missingVisitorZones: [...new Set(parseVisitorOnlyHosts(draft.visitor_only_hosts ?? saved.visitor_only_hosts)
+      .filter(host => !visibleZones.some(z => host === z.name || host.endsWith('.' + z.name)))
+      .map(host => host.split('.').slice(-2).join('.')))],
     capabilities,
     missingKeys
   };

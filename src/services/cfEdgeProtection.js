@@ -9,7 +9,7 @@ const managed = rule => /^cfsmx_(?!static_)/.test(rule.ref || '');
 // preserve id, ref, enabled, description, action_parameters, logging, ratelimit, etc.
 const writableRule = ({ side, charCount, maxChars, version, last_updated, categories, ...rest }) => rest;
 const phases = { custom: 'http_request_firewall_custom', rate: 'http_ratelimit' };
-const inZone = (name, zone) => name === zone || name.endsWith('.' + zone);
+export const inZone = (name, zone) => name === zone || name.endsWith('.' + zone);
 const failure = (error, message) => Object.assign(new Error(message), { error });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -57,14 +57,16 @@ function client(token, fetcher) {
   };
 }
 
-async function resolveZoneByHostname(api, targetHost) {
+async function resolveZoneByHostname(api, targetHost, accountId = '') {
   const labels = hostname(targetHost).split('.');
   while (labels.length >= 2) {
     const name = labels.join('.');
     const zones = await api('/zones?name=' + encodeURIComponent(name));
-    const matches = (Array.isArray(zones) ? zones : []).filter(zone => zone.name === name && typeof zone.id === 'string');
+    const candidates = (Array.isArray(zones) ? zones : []).filter(zone => zone.name === name && typeof zone.id === 'string');
+    const matches = accountId ? candidates.filter(z => z.account?.id === accountId) : candidates;
+    if (candidates.length && !matches.length) throw failure('zone_account_mismatch', '目标 Zone 不属于当前账户或无法验证归属');
     if (matches.length > 1) throw failure('ambiguous_zone', '请指定唯一 Zone ID');
-    if (matches.length && /^[a-zA-Z0-9_-]{1,64}$/.test(matches[0].id)) return { id: matches[0].id, name };
+    if (matches.length && /^[a-zA-Z0-9_-]{1,64}$/.test(matches[0].id)) return { id: matches[0].id, name, accountId: matches[0].account?.id || '' };
     labels.shift();
   }
   throw failure('zone_unavailable', '找不到 Zone，请检查域名所属 Zone 及 Zone Read 权限');
@@ -393,7 +395,7 @@ async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisi
       continue;
     }
     try {
-      const z = await resolveZoneByHostname(api, vHost);
+      const z = await resolveZoneByHostname(api, vHost, settings.cloudflare_account_id);
       if (!grouped.has(z.id)) {
         grouped.set(z.id, { zone: z, hosts: [vHost] });
       } else {
@@ -428,6 +430,10 @@ async function synchronizeCrossZoneVisitors(api, settings, action, crossZoneVisi
     try {
       if (action !== 'cf_waf_remove') {
         subResult.rules = generateVisitorEdgeRules(hosts, settings, zone.name);
+        if (settings.static_visitor_mode === 'static') {
+          const phases = staticRules(hosts, Number(settings.static_visitor_edge_ttl_sec || 60));
+          subResult.staticRules = [...phases.http_request_transform, ...phases.http_request_cache_settings];
+        }
       }
       await synchronize(api, '/zones/' + zone.id, action, subResult, hosts, {
         ...context, staticHosts: settings.static_visitor_mode === 'static' ? hosts : []
@@ -525,9 +531,9 @@ export async function runEdgeAction(settings, panel, data, fetcher = fetch, db, 
     } else {
       previewRules(zone.name, sameZoneVisitors);
       const primaryAllowed = sameZoneVisitors.length ? [...allowed, ...sameZoneVisitors] : allowed;
-      if (settings.static_visitor_mode === 'static' && visitors.length) {
+      if (settings.static_visitor_mode === 'static' && sameZoneVisitors.length) {
         context.staticHosts = sameZoneVisitors;
-        const phases = staticRules(visitors, Number(settings.static_visitor_edge_ttl_sec || 60));
+        const phases = staticRules(sameZoneVisitors, Number(settings.static_visitor_edge_ttl_sec || 60));
         result.staticRules = [...phases.http_request_transform, ...phases.http_request_cache_settings];
       }
       await synchronize(api, root, normalizedAction, result, primaryAllowed, context);
@@ -557,11 +563,12 @@ export async function runEdgeAction(settings, panel, data, fetcher = fetch, db, 
 
 export { client, readRules, resolveZoneByHostname, writableRule, provisionSingleHost };
 
+export const defaultWorkerService = 'cf-server-monitor';
 export async function bindWorkerDomains(sys, data, panel, fetcher = fetch) {
   const account = sys.cloudflare_account_id;
   let saved;
   try { saved = JSON.parse(sys.cf_token_check_cache); } catch {}
-  const service = data.script || (saved?.accountId === account && saved?.discoveredWorkerService) || 'cf-server-monitor';
+  const service = data.script || (saved?.accountId === account && saved?.discoveredWorkerService) || defaultWorkerService;
   const dashboardUrl = 'https://dash.cloudflare.com/' + (account
     ? encodeURIComponent(account) + '/workers/services/view/' + encodeURIComponent(service) + '/production/settings'
     : '?to=/:account/workers-and-pages');

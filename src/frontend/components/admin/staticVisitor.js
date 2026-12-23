@@ -39,8 +39,14 @@ export async function syncAssets(call, force, progress) {
 
 const errors = {
   svActivate: 'r2_not_enabled',
-  svCredentials: 'missing_credentials token_missing_r2_permission permission_denied zone_unavailable',
-  svBinding: 'bucket_not_found domain_disabled rollback_required',
+  svCredentials: 'missing_credentials token_missing_r2_permission permission_denied',
+  svBinding: 'domain_disabled rollback_required',
+  svPendingError: 'static_not_provisioned',
+  svMissingBucket: 'bucket_not_found',
+  svOccupied: 'worker_domain_conflict',
+  svWorkerPermission: 'worker_domain_permission_required',
+  svSlots: 'slots',
+  svZone: 'zone_unavailable zone_account_mismatch',
   svConflict: 'route_conflict dns_conflict changed partial_response invalid_response',
   svPolicy:
     'no_visitor_hosts visitor_host_self_lockout visitor_host_conflict visitor_host_requires_public static_requires_public_mode static_mode_active',

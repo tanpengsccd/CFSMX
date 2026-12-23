@@ -82,6 +82,13 @@ async function call(name, args = {}) {
   }
   return res.data
 }
+function download(b) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(b.snapshot, null, 2)], { type: 'application/json' }))
+  link.download = b.filename || 'waf-backup.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+}
 async function readStatus() {
   info.value = await call('status')
 }
@@ -103,16 +110,17 @@ async function run(name) {
       changedMode = false
     } else if (name === 'provision' || name === 'sync_assets') {
       if (name === 'provision') {
-        await call(name, {
+        const result = await call(name, {
           dryRun: false,
           hosts: plan.hosts,
           bucket: plan.bucket,
           edgeTtlSec: c.static_visitor_edge_ttl_sec
         })
         changedMode = true
+        result.wafBackups?.filter(b => b?.snapshot).forEach(download)
       }
       busy.value = 'sync_assets'
-      await syncAssets(call, force.value, (batch) => {
+      await syncAssets(call, name === 'provision' || force.value, (batch) => {
         progress.value = batch
       })
     }
@@ -162,6 +170,10 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
 
 <template>
   <section class="min-w-0 space-y-3 border-t border-border pt-4 text-xs leading-5 wrap-anywhere">
+    <strong class="inline-block rounded-lg px-3 py-2" :class="bound
+      ? 'bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+      : 'bg-muted'">{{ t(bound ? 'svRunning' : 'svPending') }}</strong>
+    <p v-if="report?.missingVisitorZones?.length" role="alert">{{ t('svMissingZones') }} · {{ report.missingVisitorZones.join(', ') }}</p>
     <StorageMeter v-if="info.d1Storage" :info="info.d1Storage" compact @manage="jumpToSetting('archive', '', 'database')" />
     <fieldset class="min-w-0 space-y-2" :disabled="!!busy">
       <p class="hint">{{ t('svTraffic') }}</p>
@@ -265,7 +277,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       </template>
     </fieldset>
 
-    <div class="space-y-1 rounded-lg bg-muted p-3 tabular-nums">
+    <div v-if="bound" class="space-y-1 rounded-lg bg-muted p-3 tabular-nums">
       <p>{{ t('svPushTime') }} · {{ date(status.lastPushAt) }}</p>
       <p>{{ t('svSyncTime') }} · {{ date(status.lastAssetSyncAt) }}</p>
       <p>{{ t('svCounts') }} · {{ status.assetCount || 0 }} / {{ status.serversCount || 0 }}</p>
@@ -273,7 +285,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         t(info.buildHash === status.lastBuildHash ? 'svCurrent' : 'svUpdate')
       }}</strong>
       <p v-if="status.consecutiveErrors">
-        {{ t('svErrors') }} × {{ status.consecutiveErrors }} · {{ status.lastErrorCode }} ·
+        {{ t('svErrors') }} × {{ status.consecutiveErrors }} ·
         {{ t(staticError(status.lastErrorCode) || 'svFailure') }}
       </p>
     </div>
@@ -289,26 +301,30 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       "
     >
       <fieldset :disabled="!!busy" class="min-w-0 space-y-3">
+        <p v-if="!bound" class="hint">{{ t('svIntro') }}</p>
         <div v-if="preview" class="space-y-1 rounded-lg border border-border p-3">
-          <strong>{{ t(preview.createBucket ? 'svCreate' : 'svReuse') }} · {{ preview.bucket }}</strong>
+          <strong>1. {{ t(preview.createBucket ? 'svCreate' : 'svReuse') }} · {{ preview.bucket }}</strong>
           <p v-for="item in preview.changes" :key="item.host">
-            {{ item.host }} · {{ t(item.bound ? 'svBound' : 'svBind') }} · {{ t('svMigrate') }} ×
+            2. {{ item.host }} · {{ t(item.action === 'detach_worker_domain' ? 'svDetach' : item.bound ? 'svBound' : 'svBind') }} · {{ t('svMigrate') }} ×
             {{ item.deleteRoutes }} · {{ t('svDNS') }} × {{ item.deleteDns }}
           </p>
           <p v-for="zone in preview.zones" :key="zone.name">
-            {{ zone.name }} · {{ t('svRules') }} · {{ zone.hosts.join(', ') }}
+            3. {{ zone.name }} · {{ t('svRules') }} · {{ zone.hosts.join(', ') }}
           </p>
+          <p>4. {{ t('svFirstSync') }}</p>
           <p class="hint">{{ t('svRisk') }}</p>
         </div>
-        <label class="flex items-center gap-2"
+        <label v-if="bound" class="flex items-center gap-2"
           ><StitchCheckbox v-model="force" />{{ t('svForce') }}</label
         >
         <div class="flex flex-wrap gap-2">
-          <button type="button" class="action" @click="run(preview ? 'provision' : 'preview')">
-            {{ t(preview ? 'svConfirm' : 'svPreview') }}
+          <button type="button" class="action" :class="{ primary: preview || !bound }" @click="run(preview ? 'provision' : 'preview')">
+            {{ t(preview ? 'svConfirm' : bound ? 'svReplan' : 'svPreview') }}
           </button>
+          <template v-if="bound">
           <button type="button" class="action" @click="run('sync_assets')">{{ t('svSync') }}</button>
           <button type="button" class="action" @click="run('push_now')">{{ t('svPush') }}</button>
+          </template>
         </div>
       </fieldset>
     </LockedControlGuard>
@@ -324,10 +340,14 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
     </div>
     <p v-if="completed" role="status">{{ t('svDone') }}</p>
     <div v-if="problem" role="alert" class="notice space-y-1">
-      <p>{{ problem.code }} · {{ t(staticError(problem.code) || 'svFailure') }}</p>
+      <strong>{{ t(staticError(problem.code) || 'svFailure') }}</strong>
+      <p v-if="problem.details?.service">{{ problem.details.service }}</p>
+      <p v-if="problem.details?.zoneName">{{ problem.details.zoneName }} · {{ problem.details.used }} / {{ problem.details.limit }}</p>
+      <button v-if="['svZone', 'svWorkerPermission'].includes(staticError(problem.code))" type="button" class="action" @click="$emit('wizard')">{{ t('svUpgrade') }}</button>
+      <button v-else-if="['bucket_not_found', 'static_not_provisioned'].includes(problem.code) && !block" type="button" class="action" @click="run('preview')">{{ t('svPreview') }}</button>
       <p v-if="problem.code === 'r2_not_enabled'">{{ problem.message }}</p>
       <button
-        v-if="problem.retry && !block && problem.retry !== 'rollback'"
+        v-if="problem.retry && !block && problem.retry !== 'rollback' && staticError(problem.code) === 'svFailure'"
         type="button"
         class="action"
         @click="run(problem.retry)"
@@ -356,6 +376,13 @@ section :deep(.action) {
   white-space: normal;
   min-height: 2.75rem;
   height: auto;
+}
+section .action.primary {
+  background: var(--color-emerald-700);
+  color: white;
+}
+section .action.primary:hover {
+  background: var(--color-emerald-800);
 }
 section .hint {
   font-size: 12px;

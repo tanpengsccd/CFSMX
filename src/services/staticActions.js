@@ -22,7 +22,7 @@ export const staticPaths = {
   '/static-visitor/rollback': 'static_visitor_rollback',
 };
 export const staticActions = Object.values(staticPaths);
-async function execute(env, sys, action, data, currentHost) {
+async function execute(env, sys, action, data, currentHost, actor) {
   const {
     offset,
     limit,
@@ -39,6 +39,8 @@ async function execute(env, sys, action, data, currentHost) {
     [force, dryRun, restoreWorkerMode, includeHistory, data.includeArchive].some((v) => v !== undefined && typeof v !== 'boolean')
   )
     fail('invalid_option');
+  if (['static_visitor_sync_assets', 'static_visitor_push_now'].includes(action) && sys.static_visitor_mode !== 'static')
+    fail('static_not_provisioned');
   switch (action) {
     case 'latency_archive_status':
       return { d1Storage: await inspectD1Storage(env.DB), archiveState: await readState(env.DB, 'latency_archive_state') };
@@ -65,9 +67,9 @@ async function execute(env, sys, action, data, currentHost) {
       };
     }
     case 'static_visitor_provision':
-      return provisionStaticVisitorR2(env, sys, { dryRun, bucket, hosts, edgeTtlSec, currentHost });
+      return provisionStaticVisitorR2(env, sys, { dryRun, bucket, hosts, edgeTtlSec, currentHost, actor });
     case 'static_visitor_rollback':
-      return rollbackStaticVisitorR2(env, sys, { restoreWorkerMode, currentHost });
+      return rollbackStaticVisitorR2(env, sys, { restoreWorkerMode, currentHost, actor });
     case 'static_visitor_sync_assets':
       return syncStaticVisitorAssets(env, sys, { offset, limit, force, buildHash });
     case 'static_visitor_push_now':
@@ -82,10 +84,11 @@ export async function staticAction(env, principal, action, data, currentHost) {
   let result;
   const sys = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
   try {
-    result = { success: true, ...(await execute(env, sys, action, data, currentHost)) };
+    result = { success: true, ...(await execute(env, sys, action, data, currentHost, principal.name || principal.kind)) };
   } catch (e) {
     const error = e.error || e.code || 'static_action_failed';
     result = { success: false, error, message: e.error || e.code ? e.message : error };
+    if (e.details) result.details = e.details;
     if (error === 'r2_not_enabled')
       result.activationUrl = 'https://dash.cloudflare.com/' + sys.cloudflare_account_id + '/r2/overview';
   }

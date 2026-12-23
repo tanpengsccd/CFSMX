@@ -16,6 +16,7 @@ export function fail(code, message = code) {
 }
 export function validateStaticPatch(patch, sys) {
   delete patch.static_visitor_last_config_hash;
+  delete patch.static_visitor_handoff_meta;
   const cfg = { ...STATIC_VISITOR_DEFAULTS, ...sys, ...patch };
   const get = (k) => cfg['static_visitor_' + k];
   if (typeof get('r2_bucket') !== 'string') fail('invalid_static_r2_bucket');

@@ -1122,9 +1122,9 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 |static_visitor_provision|POST provision|可选 dryRun、bucket、hosts（数组或逗号串）、edgeTtlSec。先传 dryRun=true，仅预检并返回 hosts、bucket、createBucket、zones、changes。确认后传 false 创建或复用桶、迁移访客路由并保存模式|
 |static_visitor_sync_assets|POST sync-assets|offset 从 0 开始，limit 默认 16 上限 20，剩余不超过 20 个文件时每批最多 16 个，给末批入口、清单、配置和首页预留 4 次 PUT。返回 done、nextOffset、total、uploaded、buildHash。下批传回 buildHash 和 nextOffset，整个过程保持相同 force，true 跳过远端比对|
 |static_visitor_push_now|POST push|includeHistory 和 includeArchive 默认 true。每批至多 9 组分片，加首页和配置共至多 20 写。传 offset 续推至 nextOffset 为空。关闭历史时不推分片|
-|static_visitor_rollback|POST rollback|restoreWorkerMode 默认 false。解绑自定义域，清除静态规则并保存 worker、false。传 true 重建代理 AAAA、路由和游客 WAF。返回域名和 Zone 摘要|
+|static_visitor_rollback|POST rollback|restoreWorkerMode 默认 false。解绑自定义域，清除静态规则并保存 worker、false。传 true 优先按内部字段 static_visitor_handoff_meta 恢复 Worker 自定义域名和游客 WAF，缺少脚本权限时才改用代理 AAAA 与路由。返回域名和 Zone 摘要|
 
-R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目精确路由及旧占位 AAAA。旧 Worker 游客白名单会阻止快照，迁移时由静态白名单接管。其他用户规则保序，整表写前复读检查变更。常规 WAF 同步在 static 模式允许快照、封锁 API，拒绝创建 Worker 游客路由。根路径改写到首页。快照浏览器 TTL 为边缘值与 15 秒的较小值，首页边缘 60 秒、浏览器 30 秒，资源均为 86400 秒。外部 API 无跨区事务，中途失败应先重新预览并核对已写入的域名。缩减已绑定域名或换桶前先回退。
+R2 使用主 Token 和 Account，跨 Zone 按域名分组。体检通过 missingVisitorZones 提醒授权范围。预检校验账户归属与免费 WAF 五条上限，changes 中的 detach_worker_domain 表示解绑本服务的自定义域名。只读 DNS 由平台清理，仅手动删除本项目精确路由及旧占位 AAAA。域名迁移后、写规则前逐区备份自定义与限流规则，返回 wafBackups 供下载。绑定失败时尝试恢复原绑定。模式与发布状态在 D1 同批提交，随后管理端全量同步并推送首份快照。旧 Worker 游客白名单会阻止快照，迁移时由静态白名单接管。其他用户规则保序，整表写前复读检查变更。常规 WAF 同步在 static 模式允许快照、封锁 API，拒绝创建 Worker 游客路由。根路径改写到首页。快照浏览器 TTL 为边缘值与 15 秒的较小值，首页边缘 60 秒、浏览器 30 秒，资源均为 86400 秒。外部 API 无跨区事务，中途失败应先重新预览并核对已写入的域名。缩减已绑定域名或换桶前先回退。
 
 
 ### 静态消费者
@@ -1142,8 +1142,12 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。仅删除本项目�
 |错误码|处理|
 |---|---|
 |r2_not_enabled|显示 message 和 activationUrl，开通后复查|
-|missing_credentials、token_missing_r2_permission、permission_denied、zone_unavailable|核对账号、主令牌、目标 Zone 和写入权限|
-|bucket_not_found、domain_disabled、rollback_required|核对桶和绑定，必要时先回退|
+|missing_credentials、token_missing_r2_permission、permission_denied、zone_unavailable、zone_account_mismatch|核对账号、主令牌、目标 Zone 和写入权限|
+|static_not_provisioned|先预检并开通，再同步或推送|
+|bucket_not_found|运行中的桶已缺失，重新预检建桶或回退|
+|domain_disabled、rollback_required|核对域名绑定和桶配置|
+|worker_domain_conflict、worker_domain_permission_required|检查其他服务占用，或补充 Worker 脚本编辑权限|
+|slots|合并或清理目标区域的 WAF 规则|
 |route_conflict、dns_conflict、changed、partial_response、invalid_response|停止覆盖，人工核对归属或重新预览|
 |no_visitor_hosts、visitor_host_self_lockout、visitor_host_conflict、visitor_host_requires_public、static_requires_public_mode、static_mode_active|修正域名、公开开关或模式|
 |invalid_cursor、build_changed、asset_missing、asset_hash_mismatch|检查构建完整性并从首批重新同步|

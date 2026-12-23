@@ -31,7 +31,7 @@ export const ADMIN_THEME_FOLLOW = 'follow';
 
 export const REPORT_FIELDS = Object.freeze(Object.keys(REPORT_DEFAULTS));
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'turnstile_managed_widget', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_token_check_cache', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', 'visitor_only_hosts', ...STATIC_VISITOR_FIELDS, ...REPORT_FIELDS, ...SECURITY_FIELDS];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'turnstile_managed_widget', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_token_check_cache', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', 'visitor_only_hosts', 'static_visitor_handoff_meta', ...STATIC_VISITOR_FIELDS, ...REPORT_FIELDS, ...SECURITY_FIELDS];
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -61,6 +61,7 @@ export const SETTINGS_EXCLUDED_FIELDS = [
   'cf_waf_token',
   'visitor_only_hosts', 'agent_report_hosts', 'agent_host_mode', 'visitor_host_mode',
   ...SECURITY_FIELDS.filter(k => k.startsWith('cf_access_')),
+  'static_visitor_handoff_meta',
   ...STATIC_VISITOR_FIELDS,
   'notification_channels',
   'resource_alert_rules',
@@ -1146,7 +1147,7 @@ function alignHosts(target, source) {
   target.visitor_host_mode = source.visitor_host_mode || (target.visitor_only_hosts ? 'dedicated' : 'follow_admin');
 }
 
-export async function saveSiteOptions(db, updates) {
+export async function saveSiteOptions(db, updates, extraStatements = []) {
   const siteRow = await db.prepare(
     "SELECT value FROM settings WHERE key = 'site_options'"
   ).first();
@@ -1218,9 +1219,11 @@ export async function saveSiteOptions(db, updates) {
   if (merged.visitor_host_mode === 'follow_admin') siteOptions.visitor_only_hosts = '';
   alignHosts(siteOptions, merged);
   
-  await db.prepare(
+  const write = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  ).bind('site_options', JSON.stringify(siteOptions)).run();
+  ).bind('site_options', JSON.stringify(siteOptions));
+  if (extraStatements.length) await db.batch([write, ...extraStatements]);
+  else await write.run();
   
   clearSiteSettingsCache();
   return siteOptions;

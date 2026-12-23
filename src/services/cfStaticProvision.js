@@ -1,16 +1,17 @@
 import {
-  client,
+  client, inZone, defaultWorkerService,
   readRules,
   resolveZoneByHostname,
   writableRule,
   provisionSingleHost,
 } from './cfEdgeProtection.js';
+import { backupRules, planCustom } from './wafBackup.js';
 import { staticRules, visitorRule, VISITOR_WAF_RULE_REF } from './cfEdgeRules.js';
 import { bucketPath, r2Headers, upstreamError } from './staticPublisher.js';
 import { validateVisitorHostPolicy } from '../shared/visitorHost.js';
 import { STATIC_VISITOR_DEFAULTS, fail, validateStaticPatch, r2Disabled } from '../shared/staticVisitor.js';
 import { saveSiteOptions } from '../utils/settings.js';
-import { readStaticStatus, saveStaticStatus } from './staticSnapshot.js';
+import { readStaticStatus, staticStatusStatement } from './staticSnapshot.js';
 
 async function orchestrate(env, settings, options, rollback, fetcher) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
@@ -73,20 +74,46 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
     return json.result;
   }
   const exists = rollback || (await r2(root));
+  const account = sys.cloudflare_account_id;
+  const workerPath = '/accounts/' + account + '/workers/domains';
+  let workerDomainsReadable = true;
+  const workers = await api(workerPath).catch(e => {
+    if (e.error !== 'permission_denied') throw e;
+    workerDomainsReadable = false;
+    return [];
+  });
+  if (!Array.isArray(workers)) fail('invalid_response');
+  const panels = [options.currentHost, options.panelHost, ...(sys.cf_waf_panel_hosts || '').split(/[,\s]+/)].filter(Boolean);
+  let cache, handoff = [];
+  try { cache = JSON.parse(sys.cf_token_check_cache); } catch {}
+  if (sys.static_visitor_handoff_meta) handoff = JSON.parse(sys.static_visitor_handoff_meta);
+  const service = panels.map(h => workers.find(d => d.hostname === h)?.service).find(Boolean)
+    || (cache?.accountId === account && cache.discoveredWorkerService) || defaultWorkerService;
   const zones = new Map(),
     steps = [],
     plans = [];
   for (const host of policy.hosts) {
-    let zone = [...zones.values()].find((z) => z.name === host);
+    let zone = [...zones.values()].find((z) => inZone(host, z.name));
     if (!zone) {
-      const resolved = await resolveZoneByHostname(api, host);
+      const resolved = await resolveZoneByHostname(api, host, account);
       zone = zones.get(resolved.id) || { ...resolved, hosts: [], path: '/zones/' + resolved.id };
       zones.set(zone.id, zone);
     }
     zone.hosts.push(host);
-    if (rollback) continue;
+    if (rollback) {
+      const occupied = workers.find(d => d.hostname === host);
+      const original = handoff.find(d => d.hostname === host && d.zone_id === zone.id);
+      if (options.restoreWorkerMode && occupied && occupied.service !== (original?.service || service))
+        throw Object.assign(new Error('域名已被 Worker 占用'), {
+          code: 'worker_domain_conflict', details: { service: occupied.service },
+        });
+      continue;
+    }
     const bound = exists && (await r2(domains + '/' + host));
     if (bound?.enabled === false) fail('domain_disabled');
+    const worker = workers.find(d => d.hostname === host);
+    if (worker && (worker.service !== service || !worker.id || (worker.zone_id && worker.zone_id !== zone.id) || bound))
+      throw Object.assign(new Error('域名已被 Worker 占用'), { code: 'worker_domain_conflict', details: { service: worker.service } });
     const routes = (zone.routes ??= await api(zone.path + '/workers/routes'));
     if (!Array.isArray(routes)) fail('invalid_response');
     const matching = routes.filter((r) => {
@@ -94,18 +121,21 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
       const name = pattern.split('/')[0];
       return name === host || (name.startsWith('*') && host.endsWith(name.slice(1)));
     });
-    if (matching.some((r) => r.pattern !== host + '/*' || r.script !== 'cf-server-monitor' || !r.id))
+    if (matching.some((r) => r.pattern !== host + '/*' || r.script !== service || !r.id))
       fail('route_conflict');
     const records = bound ? [] : await api(zone.path + '/dns_records?name=' + host);
     if (!Array.isArray(records)) fail('invalid_response');
-    const dns = records.filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type));
+    const managed = r => r.meta?.origin_worker_id || r.meta?.read_only;
+    if (!worker && records.some(managed))
+      fail(workerDomainsReadable ? 'dns_conflict' : 'worker_domain_permission_required');
+    const dns = records.filter((r) => !managed(r) && ['A', 'AAAA', 'CNAME'].includes(r.type));
     if (
       dns.some(
         (r) => !r.id || (r.name && r.name !== host) || r.type !== 'AAAA' || !/^0?100::$/.test(r.content),
       )
     )
       fail('dns_conflict');
-    steps.push({ zone, host, bound: !!bound, dns, matching });
+    steps.push({ zone, host, worker, bound: !!bound, dns, matching });
   }
   for (const zone of zones.values()) {
     for (const [phase, rules] of Object.entries(
@@ -119,13 +149,23 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
           !r.ref?.startsWith('cfsmx_static_') &&
           !((!rollback || options.restoreWorkerMode) && r.ref === VISITOR_WAF_RULE_REF),
       );
-      const add = rollback
+      let add = rollback
         ? options.restoreWorkerMode && phase === 'http_request_firewall_custom'
           ? [visitorRule(zone.hosts, sys)]
           : []
         : rules;
-      if (add.length || kept.length !== before.length)
-        plans.push({ path, phase, before, rules: [...kept.map(writableRule), ...add.map(writableRule)] });
+      if (!add.length && kept.length === before.length) continue;
+      if (phase === 'http_request_firewall_custom') {
+        const summary = { zoneName: zone.name };
+        add = planCustom(summary, kept, add, zone.hosts, false);
+        if (summary.slotStatus.overflow)
+          throw Object.assign(new Error('目标 Zone 的 WAF 规则槽位不足'), {
+            code: 'slots', details: { zoneName: zone.name, ...summary.slotStatus },
+          });
+        const rate = await readRules(api, zone.path + '/rulesets/phases/http_ratelimit/entrypoint', 'http_ratelimit');
+        zone.snapshot = { custom: before, rate };
+      }
+      plans.push({ path, phase, before, rules: [...kept.map(writableRule), ...add.map(writableRule)] });
     }
   }
   const result = {
@@ -133,7 +173,10 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
     bucket: patch.static_visitor_r2_bucket,
     createBucket: !exists,
     zones: [...zones.values()].map((z) => ({ name: z.name, hosts: z.hosts })),
-    changes: steps.map(({ host, bound, dns, matching }) => ({
+    workerDomainsReadable,
+    wafBackups: [],
+    changes: steps.map(({ host, bound, dns, matching, worker }) => ({
+      action: worker ? 'detach_worker_domain' : bound ? 'keep' : 'bind_r2',
       host,
       bound,
       deleteDns: dns.length,
@@ -141,28 +184,82 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
     })),
   };
   if (options.dryRun === true) return { ...result, dryRun: true };
-  if (!exists) await r2(root.slice(0, root.lastIndexOf('/')), 'POST', { name: result.bucket });
-  if (rollback) for (const host of policy.hosts) await r2(domains + '/' + host, 'DELETE');
-  for (const { path, phase, before, rules } of plans) {
-    if (JSON.stringify(before) !== JSON.stringify(await readRules(api, path, phase))) fail('changed');
-    await api(path, 'PUT', { rules });
+  if (!exists) {
+    try { await r2(root.slice(0, root.lastIndexOf('/')), 'POST', { name: result.bucket }); }
+    catch (e) { if (e.details?.status !== 409 || !(await r2(root))) throw e; }
   }
-  for (const { zone, host, bound, dns, matching } of steps) {
-    for (const route of matching)
-      await api(zone.path + '/workers/routes/' + encodeURIComponent(route.id), 'DELETE');
-    for (const row of dns) await api(zone.path + '/dns_records/' + encodeURIComponent(row.id), 'DELETE');
-    if (!bound) await r2(domains, 'POST', { domain: host, zoneId: zone.id, enabled: true, minTLS: '1.2' });
+  const undo = [];
+  try {
+    if (rollback) {
+      for (const zone of zones.values()) {
+        for (const host of zone.hosts) {
+          const removed = await r2(domains + '/' + host, 'DELETE');
+          if (removed !== null)
+            undo.push(() => r2(domains, 'POST', { domain: host, zoneId: zone.id, enabled: true, minTLS: '1.2' }));
+        }
+      }
+    }
+    for (const { zone, host, worker, bound, dns, matching } of steps) {
+      if (worker) {
+        const original = { hostname: host, service, environment: worker.environment || 'production', zone_id: zone.id };
+        await api(workerPath + '/' + encodeURIComponent(worker.id), 'DELETE');
+        undo.push(() => api(workerPath, 'PUT', original));
+        handoff = [...handoff.filter(d => d.hostname !== host), original];
+      }
+      for (const { id, pattern, script } of matching) {
+        await api(zone.path + '/workers/routes/' + encodeURIComponent(id), 'DELETE');
+        undo.push(() => api(zone.path + '/workers/routes', 'POST', { pattern, script }));
+      }
+      for (const { id, type, content, proxied, ttl } of dns) {
+        await api(zone.path + '/dns_records/' + encodeURIComponent(id), 'DELETE');
+        undo.push(() => api(zone.path + '/dns_records', 'POST', { type, name: host, content, proxied, ttl }));
+      }
+      if (!bound) {
+        await r2(domains, 'POST', { domain: host, zoneId: zone.id, enabled: true, minTLS: '1.2' });
+        undo.push(() => r2(domains + '/' + host, 'DELETE'));
+      }
+    }
+    for (const zone of zones.values()) {
+      if (!zone.snapshot) continue;
+      result.wafBackups.push(await backupRules(env.DB, options.actor || 'admin',
+        rollback ? 'static_visitor_rollback' : 'static_visitor_provision',
+        { zoneId: zone.id, zoneName: zone.name }, zone.snapshot));
+    }
+    for (const { path, phase, before, rules } of plans) {
+      if (JSON.stringify(before) !== JSON.stringify(await readRules(api, path, phase))) fail('changed');
+      await api(path, 'PUT', { rules });
+      undo.push(async () => {
+        const current = await readRules(api, path, phase);
+        if (JSON.stringify(current.map(writableRule)) === JSON.stringify(rules))
+          await api(path, 'PUT', { rules: before.map(writableRule) });
+      });
+    }
+    if (rollback && options.restoreWorkerMode) {
+      for (const zone of zones.values()) {
+        for (const host of zone.hosts) {
+          const original = handoff.find(d => d.hostname === host && d.zone_id === zone.id)
+            || { hostname: host, service, environment: 'production', zone_id: zone.id };
+          if (workerDomainsReadable) {
+            try { await api(workerPath, 'PUT', original); continue; }
+            catch (e) { if (e.error !== 'permission_denied') throw e; }
+          }
+          await provisionSingleHost(api, zone.path, zone.name, host, original.service, { allowApex: true });
+        }
+      }
+    }
+    patch.static_visitor_handoff_meta = rollback ? '' : JSON.stringify(handoff);
+    await saveSiteOptions(env.DB, patch, [staticStatusStatement(env.DB, {
+      ...previous,
+      bucket: result.bucket,
+      publishedHosts: rollback ? [] : policy.hosts,
+    })]);
+  } catch (error) {
+    for (const restore of undo.reverse()) {
+      try { await restore(); }
+      catch { error.details = { ...error.details, recoveryIncomplete: true }; }
+    }
+    throw error;
   }
-  if (rollback && options.restoreWorkerMode)
-    for (const zone of zones.values())
-      for (const host of zone.hosts)
-        await provisionSingleHost(api, zone.path, zone.name, host, 'cf-server-monitor', { allowApex: true });
-  await saveSiteOptions(env.DB, patch);
-  await saveStaticStatus(env.DB, {
-    ...previous,
-    bucket: result.bucket,
-    publishedHosts: rollback ? [] : policy.hosts,
-  });
   return result;
 }
 export function provisionStaticVisitorR2(env, sys, options = {}, fetcher = fetch) {
@@ -171,8 +268,8 @@ export function provisionStaticVisitorR2(env, sys, options = {}, fetcher = fetch
 export function rollbackStaticVisitorR2(
   env,
   sys,
-  { currentHost, restoreWorkerMode = false } = {},
+  { currentHost, actor, restoreWorkerMode = false } = {},
   fetcher = fetch,
 ) {
-  return orchestrate(env, sys, { currentHost, restoreWorkerMode }, true, fetcher);
+  return orchestrate(env, sys, { currentHost, actor, restoreWorkerMode }, true, fetcher);
 }
