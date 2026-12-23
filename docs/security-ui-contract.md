@@ -1147,7 +1147,8 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。体检通过 missing
 |missing_credentials、token_missing_r2_permission、permission_denied、zone_unavailable、zone_account_mismatch|核对账号、主令牌、目标 Zone 和写入权限|
 |static_not_provisioned|先预检并开通，再同步或推送|
 |bucket_not_found|运行中的桶已缺失，重新预检建桶或回退|
-|domain_disabled、rollback_required|核对域名绑定和桶配置|
+|domain_disabled|检查 R2 桶和自定义域名是否已启用|
+|rollback_required|更换桶或移除已发布域名前，先点击「回退到 Worker 实时渲染」解除绑定|
 |worker_domain_conflict、worker_domain_permission_required|检查其他服务占用，或补充 Worker 脚本编辑权限|
 |slots|合并或清理目标区域的 WAF 规则|
 |route_conflict、dns_conflict、changed、partial_response、invalid_response|停止覆盖，人工核对归属或重新预览|

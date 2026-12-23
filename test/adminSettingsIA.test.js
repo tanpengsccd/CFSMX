@@ -4,6 +4,7 @@ import { after, test } from 'node:test'
 import { createServer } from 'vite'
 import { createSSRApp, h, nextTick, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { adminTabs, settingsSections, adminIcons } from '../src/frontend/components/admin/navigation.js'
 import { settingsCatalog } from '../src/frontend/components/admin/settingsCatalog.js'
 import { changedSettings, createSessionSecret, isPanelHost, reportLock, securityForm, shieldPresets, tokenMask } from '../src/frontend/components/admin/securitySettings.js'
@@ -153,6 +154,55 @@ test('锁定控件同时使用 fieldset disabled 和 inert，解锁入口独立�
     assert.equal(html.includes('pr-7'), locked)
     if (locked) assert.ok(html.indexOf('Resolve') > html.indexOf('</fieldset>'))
   }
+})
+
+test('R2 已绑定时跟随管理侧 Host 和切回 Worker SSR 均提示先回退，保留原域名和模式', async t => {
+  const view = await loadView('AdminSettingsView')
+  const { useAdminSession } = await server.ssrLoadModule('/src/frontend/composables/useAdminSession.js')
+  const { toastState } = useAdminSession()
+  let state
+  const app = createSSRApp({
+    ...view,
+    setup(props, ctx) {
+      state = view.setup(props, ctx)
+      return state
+    }
+  })
+  app.use(createRouter({ history: createMemoryHistory(), routes: [] })).provide('appState', {})
+  await renderToString(app)
+  const lang = state.currentLang.value
+  const toast = toastState.value
+  t.after(() => {
+    state.currentLang.value = lang
+    toastState.value = toast
+  })
+  t.mock.method(globalThis, 'setTimeout', () => 0)
+  state.applyPublicationMode(true)
+  state.security.visitor_host_mode = 'dedicated'
+  state.form.visitor_only_hosts = 'status.example.com'
+  toastState.value = {}
+  state.changeVisitorMode('static')
+  assert.equal(toastState.value.message, undefined)
+  for (const [code, locale] of Object.entries({ zh: settingsZh, en: settingsEn })) {
+    state.currentLang.value = code
+    for (const [change, value] of [[state.changeVisitor, 'follow_admin'], [state.changeVisitorMode, 'worker']]) {
+      toastState.value = {}
+      change(value)
+      assert.equal(toastState.value.type, 'error')
+      assert.equal(toastState.value.message, locale.svRollbackRequired)
+      assert.ok(toastState.value.message.includes(code === 'zh' ? `「${locale.svRollback}」` : `“${locale.svRollback}”`))
+      assert.match(toastState.value.message, code === 'zh' ? /R2.*解除绑定.*切换/ : /switching.*remove the R2 binding/)
+      assert.notEqual(toastState.value.message, locale.svBinding)
+      assert.equal(state.security.visitor_host_mode, 'dedicated')
+      assert.equal(state.form.visitor_only_hosts, 'status.example.com')
+      assert.equal(state.mode.value, 'static')
+    }
+  }
+  state.applyPublicationMode(false)
+  state.changeVisitorMode('static')
+  state.changeVisitor('follow_admin')
+  assert.equal(state.security.visitor_host_mode, 'follow_admin')
+  assert.equal(state.mode.value, 'worker')
 })
 
 test('保存校验失败时两种接口能定位到同一配置区', () => {

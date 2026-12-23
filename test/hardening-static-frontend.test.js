@@ -161,6 +161,22 @@ test('十二项默认权限、R2 开通引导、错误处理和凭据只写', ()
   assert.doesNotMatch(diagram, /https?:|href=/)
 })
 
+test('R2 需先解绑、域名未启用和桶缺失分别提示，字段锁定引用实际回退按钮', () => {
+  assert.equal(staticError('rollback_required'), 'svRollbackRequired')
+  assert.equal(staticError('domain_disabled'), 'svBinding')
+  assert.equal(staticError('bucket_not_found'), 'svMissingBucket')
+  for (const locale of [zh, en]) {
+    assert.match(locale.svBinding, /R2.*桶.*自定义域名.*启用|R2 bucket.*custom domain.*enabled/)
+    assert.match(locale.svMissingBucket, /未找到 R2 存储桶|R2 bucket is missing/)
+    assert.ok(locale.svBucketLocked.includes(locale.svRollback))
+    assert.match(locale.svBucketLocked, /桶名.*管辖区|bucket name.*jurisdiction/)
+    assert.notEqual(locale.svBucketLocked, locale.svBinding)
+  }
+  const panel = source('components/admin/StaticVisitorPanel.vue')
+  assert.match(panel, /<LockedControlGuard :locked="bound" :reason="t\('svBucketLocked'\)"/)
+  assert.doesNotMatch(panel, /svBinding/)
+})
+
 test('分批同步固定 force 和构建，游标停滞或构建漂移立即停止', async () => {
   const calls = []
   await syncAssets(

@@ -209,7 +209,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         }}</span>
         <button type="button" class="action" @click="$emit('wizard')">{{ t('svUpgrade') }} ↗</button>
       </div>
-      <LockedControlGuard :locked="bound" :reason="t('svBinding')" hide-lock-icon>
+      <LockedControlGuard :locked="bound" :reason="t('svBucketLocked')" hide-lock-icon>
         <div class="grid min-w-0 gap-3 sm:grid-cols-2">
           <label data-setting-id="static_visitor_r2_bucket"
             >{{ t('svBucket')

@@ -667,12 +667,16 @@ const hostModes = computed(() => [
   { value: 'follow_admin', label: zh.value ? '跟随管理侧 Host ↗' : 'Follow Admin ↗' }
 ])
 function changeVisitor(value) {
-  if (bound.value && value === 'follow_admin') return showAdminToast(t('svBinding'), 'error')
+  if (bound.value && value === 'follow_admin') return showAdminToast(t('svRollbackRequired'), 'error')
   security.visitor_host_mode = value
   if (value === 'follow_admin') {
     form.visitor_only_hosts = visitorDraft.value = ''
     mode.value = 'worker'
   }
+}
+function changeVisitorMode(value) {
+  if (bound.value && value === 'worker') return showAdminToast(t('svRollbackRequired'), 'error')
+  mode.value = value
 }
 function changeAgent(value) {
   security.agent_host_mode = value
@@ -1360,7 +1364,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                       { value: 'static', label: zh ? 'R2 静态 ☆ 建议' : 'R2 Static ☆' },
                       { value: 'worker', label: 'Worker SSR' }
                     ]"
-                    @update:model-value="bound ? showAdminToast(t('svBinding'), 'error') : (mode = $event)"
+                    @update:model-value="changeVisitorMode"
                   />
                   <p class="hint">
                     {{

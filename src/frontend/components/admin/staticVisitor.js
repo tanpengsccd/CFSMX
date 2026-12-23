@@ -40,7 +40,8 @@ export async function syncAssets(call, force, progress) {
 const errors = {
   svActivate: 'r2_not_enabled',
   svCredentials: 'missing_credentials token_missing_r2_permission permission_denied',
-  svBinding: 'domain_disabled rollback_required',
+  svBinding: 'domain_disabled',
+  svRollbackRequired: 'rollback_required',
   svPendingError: 'static_not_provisioned',
   svMissingBucket: 'bucket_not_found',
   svOccupied: 'worker_domain_conflict',
