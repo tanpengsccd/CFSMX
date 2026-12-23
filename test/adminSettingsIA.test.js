@@ -541,3 +541,32 @@ test('已填邮箱继续使用邮箱提示，备份上传隐藏原生文件框',
   assert.match(rules, /type="file"[^>]*hidden/)
   assert.doesNotMatch(component('SecurityCenter'), /t\('go(?:Edge|Route)'\)/)
 })
+
+test('额度面板统一九条轨道，未查时只有正预估绘制虚线标尺', async () => {
+  const html = await render('CloudflareQuotaPanel', { draft: {}, counts: { actualServerCount: 10 } })
+  assert.equal(html.match(/role="img"/g)?.length, 9)
+  assert.equal(html.match(/z-20/g)?.length, 6)
+  assert.doesNotMatch(html, /z-10|md:grid-cols-2/)
+  assert.match(html, /未查|Unchecked/)
+  assert.match(html, /预估 —|Est\. —/)
+  assert.match(html, /9,536\.7 MiB/)
+})
+
+test('实际进度与预估标尺叠加，项目和桶用量留在对应行', async () => {
+  const html = await render('CloudflareQuotaPanel', { draft: {}, usage: {
+    actualServerCount: 10, dailyReports: 10000,
+    workers: { requests: 5000 }, workersProject: { scriptName: 'demo', requests: 1250 },
+    today: { rowsRead: 50000, rowsWritten: 85000, durableObjectsRequests: 0 },
+    r2: { classB: 7000000, bucket: { classB: 123 } }
+  } })
+  const rows = html.match(/<li\b.*?<\/li>/gs)
+  assert.equal(rows.length, 9)
+  for (const row of rows.slice(0, 3)) assert.match(row, /quota-dash.*z-20.*z-10/s)
+  assert.match(rows[0], /width:10%.*width:5%.*bg-emerald-500.*demo.*25\.0%/s)
+  assert.match(rows[1], /bg-amber-500/)
+  assert.match(rows[2], /bg-rose-500/)
+  assert.match(rows[3], /width:0%/)
+  assert.match(rows[7], /bg-amber-500.*123/s)
+  assert.doesNotMatch(rows[7], /quota-dash/)
+  assert.doesNotMatch(html, /workersRequests|rowsRead|rowsWritten|d1Bytes|durableObjectsRequests|durableObjectsDuration|classA|classB|r2Bytes|futureMetric/)
+})
