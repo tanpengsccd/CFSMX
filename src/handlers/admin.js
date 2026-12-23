@@ -311,81 +311,91 @@ export async function validateThemeUrlAvailable(themeUrl) {
   }
 }
 
-function getUtcTodayRange() {
-  const now = new Date();
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const end = new Date(start.getTime() + 86400000 - 1);
-  return {
-    date: start.toISOString().slice(0, 10),
-    start: start.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10),
-    startTime: start.toISOString(),
-    endTime: end.toISOString()
-  };
+function utcRange(time) {
+  const date = new Date(time).toISOString().slice(0, 10);
+  return { start: date, end: date, startTime: date + 'T00:00:00.000Z', endTime: new Date(time).toISOString() };
 }
 
-function getUtcYesterdayRange() {
-  const now = new Date();
-  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(todayStart.getTime() - 86400000);
-  const end = new Date(todayStart.getTime() - 1);
-  return {
-    date: start.toISOString().slice(0, 10),
-    start: start.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10),
-    startTime: start.toISOString(),
-    endTime: end.toISOString()
-  };
+const dailyFields = {
+  d1AnalyticsAdaptiveGroups: '(limit: 10000, filter: { date_geq: $start, date_leq: $end }) { sum { rowsRead rowsWritten } dimensions { databaseId } }',
+  workersInvocationsAdaptive: '(limit: 10000, filter: { datetime_geq: $startTime, datetime_leq: $endTime }) { sum { requests subrequests errors } }',
+  workersProject: ': workersInvocationsAdaptive(limit: 1, filter: { datetime_geq: $startTime, datetime_leq: $endTime, scriptName: $script }) { sum { requests subrequests errors } }',
+  durableObjectsInvocationsAdaptiveGroups: '(limit: 10000, filter: { date_geq: $start, date_leq: $end }) { sum { requests } dimensions { type } }',
+  durableObjectsPeriodicGroups: '(limit: 10000, filter: { date_geq: $start, date_leq: $end }) { sum { duration inboundWebsocketMsgCount outboundWebsocketMsgCount } }'
+};
+const usageFields = {
+  ...dailyFields,
+  r2OperationsAdaptiveGroups: '(limit: 10000, filter: { datetime_geq: $month, datetime_leq: $endTime }) { sum { requests } dimensions { actionType bucketName } }',
+  r2StorageAdaptiveGroups: '(limit: 10000, filter: { datetime_geq: $prevstartTime, datetime_leq: $endTime }, orderBy: [datetime_DESC]) { max { payloadSize metadataSize objectCount } dimensions { bucketName datetime } }'
+};
+
+function usageQuery(keys, variables) {
+  const fields = keys.map(key => key + usageFields[key]).join(' ');
+  const previous = keys.filter(key => Object.hasOwn(dailyFields, key))
+    .map(key => key + dailyFields[key].replace(/\$(start|end)/g, '$$prev$1')).join(' ');
+  const scope = 'accounts(filter: { accountTag: $accountTag })';
+  const body = `viewer { ${scope} { ${fields} } ${previous ? `previous: ${scope} { ${previous} }` : ''} }`;
+  const types = { accountTag: 'string!', script: 'string!', month: 'Time!', start: 'Date', end: 'Date',
+    startTime: 'Time!', endTime: 'Time!', prevstart: 'Date', prevend: 'Date', prevstartTime: 'Time!', prevendTime: 'Time!' };
+  const names = [...new Set(body.match(/\$\w+/g))].map(name => name.slice(1));
+  return { query: `query CloudflareUsage(${names.map(k => '$' + k + ': ' + types[k]).join(', ')}) { ${body} }`,
+    variables: Object.fromEntries(names.map(k => [k, variables[k]])) };
 }
 
-async function cloudflareGraphql(query, variables, token) {
-  const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-    redirect: 'error', signal: AbortSignal.timeout(15000),
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ query, variables })
-  });
-  const data = await response.json();
-  if (!response.ok || data.errors) {
-    const message = data.errors && data.errors.length > 0 ? data.errors.map(e => e.message).join('; ') : 'Cloudflare GraphQL request failed';
-    throw new Error(message);
+const reasons = {
+  denied: ['请检查账号范围和 Account Analytics: Read 权限', 'Check the account scope and Account Analytics: Read permission'],
+  limited: ['数据集受限，请检查套餐或稍后重试', 'Dataset restricted. Check your plan or retry later.'],
+  unavailable: ['用量数据暂不可用，请稍后重试', 'Usage unavailable. Try again later.'],
+  timeout: ['用量查询超时，请稍后重试', 'Usage query timed out. Try again later.']
+};
+function usageIssue(code, dataset) {
+  const [zh, en] = reasons[code];
+  return { code, dataset, zh, en };
+}
+
+async function queryUsage(token, variables) {
+  const signal = AbortSignal.timeout(11000);
+  const account = {}, previous = {}, issues = [];
+  async function read(keys) {
+    const dataset = keys.length === 1 ? keys[0] : 'Analytics';
+    try {
+      const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+        redirect: 'error', signal, method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(usageQuery(keys, variables))
+      });
+      const payload = await response.json().catch(() => null);
+      const errors = Array.isArray(payload?.errors) ? payload.errors : [];
+      const viewer = payload?.data?.viewer;
+      const denied = [401, 403].includes(response.status) ||
+        errors.some(e => /permission|not authorized|forbidden|access denied|authentication/i.test(e?.message));
+      const code = denied ? 'denied' : response.status === 429 || errors.length ? 'limited' : 'unavailable';
+      if (!response.ok || (!viewer?.accounts?.[0] && !viewer?.previous?.[0])) {
+        // 整批被拒时仅对数据集错误做一次拆分，共用超时预算。
+        if (keys.length > 1 && errors.length && (response.ok || response.status === 400) &&
+            (!denied || keys.some(k => errors.some(e => e?.message?.includes(k))))) {
+          await Promise.all(keys.map(k => read([k])));
+        } else issues.push(usageIssue(code, dataset));
+        return;
+      }
+      for (const key of keys) {
+        for (const [scope, target] of [['accounts', account], ['previous', previous]]) {
+          if (scope === 'previous' && !Object.hasOwn(dailyFields, key)) continue;
+          const rows = viewer[scope]?.[0]?.[key];
+          const failed = errors.some(e => Array.isArray(e?.path) && e.path.includes(scope) && e.path.includes(key));
+          const valid = Array.isArray(rows) && rows.every(row => key === 'r2StorageAdaptiveGroups'
+            ? row?.dimensions && row.max : row?.sum && (key !== 'r2OperationsAdaptiveGroups' || row.dimensions));
+          if (!failed && valid) target[key] = rows;
+          else issues.push(usageIssue(code, scope === 'previous' ? 'previous.' + key : key));
+        }
+      }
+    } catch {
+      issues.push(usageIssue(signal.aborted ? 'timeout' : 'unavailable', dataset));
+    }
   }
-  return data.data;
+  await read(Object.keys(usageFields));
+  return { account, previous, issues };
 }
-
-const dailyFields = `        d1AnalyticsAdaptiveGroups(
-          limit: 10000
-          filter: { date_geq: $start, date_leq: $end }
-        ) {
-          sum { rowsRead rowsWritten }
-          dimensions { databaseId }
-        }
-        workersInvocationsAdaptive(
-          limit: 10000
-          filter: { datetime_geq: $startTime, datetime_leq: $endTime }
-        ) {
-          sum { requests subrequests errors }
-        }
-        workersProject: workersInvocationsAdaptive(limit: 1, filter: {
-          datetime_geq: $startTime, datetime_leq: $endTime, scriptName: $script
-        }) { sum { requests subrequests errors } }
-        durableObjectsInvocationsAdaptiveGroups(
-          limit: 10000
-          filter: { date_geq: $start, date_leq: $end }
-        ) {
-          sum { requests }
-          dimensions { type }
-        }
-        durableObjectsPeriodicGroups(
-          limit: 10000
-          filter: { date_geq: $start, date_leq: $end }
-        ) {
-          sum { duration inboundWebsocketMsgCount outboundWebsocketMsgCount }
-        }
-`;
 
 function parseDailyUsage(account, scriptName) {
   const workers = groups => Array.isArray(groups) ? Object.fromEntries(['requests','subrequests','errors'].map(k =>
@@ -414,10 +424,10 @@ function parseDailyUsage(account, scriptName) {
   return {
     workers: workers(account.workersInvocationsAdaptive),
     workersProject: project && { ...project, scriptName },
-    rowsRead: usage.rowsRead,
-    rowsWritten: usage.rowsWritten,
-    workersRequests,
-    durableObjectsRequests: durableObjectsUsage.billableRequests,
+    rowsRead: d1 ? usage.rowsRead : null,
+    rowsWritten: d1 ? usage.rowsWritten : null,
+    workersRequests: Array.isArray(account.workersInvocationsAdaptive) ? workersRequests : null,
+    durableObjectsRequests: invocations && periodic ? durableObjectsUsage.billableRequests : null,
     durableObjectsHttpRequests: durableObjectsUsage.httpRequests,
     durableObjectsHibernationWakeups: durableObjectsUsage.hibernationWakeups,
     durableObjectsInboundWebSocketMessages: durableObjectsUsage.inboundWebSocketMessages,
@@ -425,7 +435,7 @@ function parseDailyUsage(account, scriptName) {
     durableObjectsRawRequests: durableObjectsUsage.rawRequests,
     durableObjectsRequestsEstimated: true,
     durableObjectsRequestBillingRatio: DURABLE_OBJECTS_WEBSOCKET_MESSAGE_BILLING_RATIO,
-    durableObjectsDuration,
+    durableObjectsDuration: periodic ? durableObjectsDuration : null,
     scope: {
       account: {
         workersScriptFiltered: false, durableObjectsNamespaceFiltered: false, d1DatabaseFiltered: false,
@@ -447,42 +457,33 @@ export async function getD1DailyUsage(token, accountId, db, sys = {}) {
   if (!token) throw new Error('cloudflareTokenRequired');
   if (!accountId) throw new Error('cloudflareAccountIdRequired');
 
-  const todayRange = getUtcTodayRange();
-  const yesterdayRange = getUtcYesterdayRange();
-
+  const now = Date.now();
+  const todayRange = utcRange(now);
+  const yesterdayRange = utcRange(Date.parse(todayRange.startTime) - 1);
   const script = (await resolveValidCfTokenCheckCache(sys))?.discoveredWorkerService || 'cf-server-monitor';
-  const yesterdayFields = dailyFields.replace(/\$(start|end)/g, '$$prev$1');
-  const query = `query CloudflareUsage($accountTag: string!, $script: string!, $month: Time!,
-    $start: Date, $end: Date, $startTime: Time!, $endTime: Time!,
-    $prevstart: Date, $prevend: Date, $prevstartTime: Time!, $prevendTime: Time!) {
-    viewer {
-      accounts(filter: { accountTag: $accountTag }) {
-        ${dailyFields}
-        r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $month, datetime_leq: $endTime }) {
-          sum { requests } dimensions { actionType bucketName }
-        }
-        r2StorageAdaptiveGroups(limit: 10000, filter: { datetime_geq: $prevstartTime, datetime_leq: $endTime },
-          orderBy: [datetime_DESC]) {
-          max { payloadSize metadataSize objectCount } dimensions { bucketName datetime }
-        }
-      }
-      previous: accounts(filter: { accountTag: $accountTag }) { ${yesterdayFields} }
-    }
-  }`;
-  const data = await cloudflareGraphql(query, {
+  const { account, previous, issues } = await queryUsage(token, {
     accountTag: accountId, script, month: todayRange.start.slice(0, 7) + '-01T00:00:00Z',
     ...todayRange, ...Object.fromEntries(Object.entries(yesterdayRange).map(([k,v]) => ['prev' + k, v]))
-  }, token);
-  const account = data?.viewer?.accounts?.[0] || {};
+  });
   const today = parseDailyUsage(account, script);
-  const yesterday = parseDailyUsage(data?.viewer?.previous?.[0] || account, script);
+  const yesterday = parseDailyUsage(previous, script);
   const bucket = [sys.static_visitor_r2_jurisdiction, sys.static_visitor_r2_bucket || 'cfsmx-static-visitor'].filter(Boolean).join('_');
   const r2 = parseR2Usage(account, bucket);
-  const result = { today, yesterday, r2, workers: today.workers, workersProject: today.workersProject, routeSamples: routeSampleSnapshot() };
+  for (const target of [r2, r2.bucket]) {
+    if (!account.r2OperationsAdaptiveGroups) target.classA = target.classB = null;
+    if (!account.r2StorageAdaptiveGroups) target.storageBytes = target.objectCount = null;
+  }
+  const result = { issues, today, yesterday, r2, workers: today.workers, workersProject: today.workersProject, routeSamples: routeSampleSnapshot() };
   if (!db) return result;
-  const [d1Storage, counts] = await Promise.all([inspectD1Storage(db), db.prepare(`
+  const [d1Storage, counts] = await Promise.all([inspectD1Storage(db).catch(() => {
+    issues.push(usageIssue('unavailable', 'D1'));
+    return { dbBytes: null };
+  }), db.prepare(`
     SELECT COUNT(*) AS actualServerCount, COUNT(CASE WHEN is_hidden = '0' THEN 1 END) AS publicServerCount,
-      COALESCE(SUM(86400.0 / CASE WHEN report_interval > 0 THEN report_interval ELSE 60 END),0) AS dailyReports FROM servers`).first()]);
+      COALESCE(SUM(86400.0 / CASE WHEN report_interval > 0 THEN report_interval ELSE 60 END),0) AS dailyReports FROM servers`).first().catch(() => {
+    issues.push(usageIssue('unavailable', 'servers'));
+    return {};
+  })]);
   const estimated = estimateQuota({ ...sys, ...counts, dbBytes: d1Storage.dbBytes });
   const anomalies = detectQuotaAnomalies(estimated, { ...today, workersRequests: today.workersProject?.requests ?? today.workersRequests,
     d1Bytes: d1Storage.dbBytes, classA: r2.classA, classB: r2.classB, r2Bytes: r2.storageBytes });

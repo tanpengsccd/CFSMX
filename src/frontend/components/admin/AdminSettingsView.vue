@@ -338,7 +338,8 @@ const queryD1 = async () => {
     }, props.apiIndex)
     if (disposed || report.value !== checked) return
     if (res.error || !res.data?.usage) {
-      showAdminToast(res.error || 'Quota query failed', 'error')
+      d1Usage.value = null
+      showAdminToast(zh.value ? '额度实查失败，请检查登录状态和网络后重试' : 'Usage query failed. Check your session and network, then retry.', 'error')
       return
     }
     d1Usage.value = res.data.usage
@@ -1446,6 +1447,7 @@ onMounted(loadSettings)
               :usage="d1Usage"
               :counts="counts"
               :busy="d1Loading"
+              @upgrade="openWizard('analytics')"
               @refresh="canQueryQuota ? queryD1() : openWizard('analytics')"
             />
             <CollapsibleSection id="cf_dns_enabled" :title="zh ? 'Cloudflare DDNS 自动同步' : 'Cloudflare DDNS sync'">

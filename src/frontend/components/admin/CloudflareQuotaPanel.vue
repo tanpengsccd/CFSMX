@@ -3,7 +3,14 @@ import { computed } from 'vue'
 import { estimateQuota } from '../../../shared/quotaEstimator.js'
 import { currentLang, t } from './i18n.js'
 const props = defineProps({ draft: Object, usage: Object, counts: Object, busy: Boolean })
-defineEmits(['refresh'])
+defineEmits(['refresh', 'upgrade'])
+const warnings = computed(() => {
+  const messages = new Map()
+  for (const issue of props.usage?.issues || []) {
+    if (!messages.has(issue.code)) messages.set(issue.code, issue)
+  }
+  return [...messages.values()]
+})
 const zh = computed(() => currentLang.value === 'zh')
 const estimate = computed(() => {
   const u = props.usage || props.counts
@@ -77,6 +84,12 @@ const value = (n, k) => (k.endsWith('Bytes') && Number.isFinite(n) ? (n / 104857
       <h2>{{ zh ? '额度预估与实查' : 'Quota & usage' }}</h2>
       <button class="action" @click="$emit('refresh')">
         {{ busy ? t('loading') : zh ? '刷新实查' : 'Refresh usage' }}
+      </button>
+    </div>
+    <div v-for="issue in warnings" :key="issue.code" class="notice text-sm" role="status">
+      {{ zh ? issue.zh : issue.en }}
+      <button v-if="issue.code === 'denied'" type="button" class="action" @click="$emit('upgrade')">
+        {{ zh ? '补充权限' : 'Update permissions' }}
       </button>
     </div>
     <div class="grid gap-3 md:grid-cols-2">

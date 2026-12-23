@@ -77,7 +77,7 @@ assert.deepEqual(routeSampleSnapshot(hour + 86400000).rows, []);
 
 const originalFetch = globalThis.fetch;
 try {
-  globalThis.fetch = async () => Response.json({ data: { viewer: { accounts: [{
+  const account = {
     workersInvocationsAdaptive: [{ sum: { requests: 9 } }],
     durableObjectsInvocationsAdaptiveGroups: [
       { dimensions: { type: 'http' }, sum: { requests: 2 } },
@@ -85,7 +85,8 @@ try {
     ],
     durableObjectsPeriodicGroups: [],
     d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 25 } }, { sum: { rowsRead: 10 } }]
-  }] } } });
+  };
+  globalThis.fetch = async () => Response.json({ data: { viewer: { accounts: [account], previous: [account] } } });
   recordRouteSample('/api/servers', 'GET', null, 200);
   const { today, yesterday, routeSamples } = await getD1DailyUsage('fixture', 'fixture');
   assert.equal(routeSamples.scope, 'project_current_isolate');

@@ -233,3 +233,69 @@ test('Worker 入口未同步放行，已同步保护管理路径且拒绝伪造�
     assert.equal(response.status, 404);
   }
 });
+
+test('额度实查保留 GraphQL 部分成功，错误不透传', async t => {
+  const { generateToken } = await import('../src/middleware/auth.js');
+  const env = { DB: db, API_SECRET: crypto.randomUUID() };
+  const token = await generateToken(env, sys);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    data: { viewer: { accounts: [{ workersInvocationsAdaptive: [{ sum: { requests: 42 } }], r2StorageAdaptiveGroups: null }] } },
+    errors: [{ message: 'dataset unavailable', path: ['viewer', 'accounts', 0, 'r2StorageAdaptiveGroups'] }]
+  }));
+  const response = await handleAdminAPI(new Request('https://' + panel + '/admin/api', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: JSON.stringify({ action: 'd1_usage' })
+  }), env, sys);
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.usage.today.workersRequests, 42);
+  assert.equal(body.usage.r2.storageBytes, null);
+  assert.equal(body.usage.yesterday.workersRequests, null);
+  assert.ok(body.usage.issues.some(issue => issue.dataset === 'r2StorageAdaptiveGroups'));
+  assert.doesNotMatch(JSON.stringify(body), /dataset unavailable/);
+});
+
+test('UTC 月初零点及 00:31 的空桶是零，缺失桶不可用', async t => {
+  let now;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const { variables } = JSON.parse(init.body);
+    assert.equal(variables.start, '2026-01-01');
+    assert.equal(variables.prevend, '2025-12-31');
+    assert.equal(Date.parse(variables.month), Date.parse(variables.startTime));
+    assert.equal(Date.parse(variables.endTime), now);
+    return Response.json({ errors: [], data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [], r2OperationsAdaptiveGroups: [] }] } } });
+  });
+  for (const minutes of [0, 31]) {
+    now = Date.UTC(2026, 0, 1, 0, minutes);
+    const usage = await getD1DailyUsage(sys.cloudflare_token, sys.cloudflare_account_id);
+    assert.equal(usage.today.rowsRead, 0);
+    assert.equal(usage.today.workersRequests, null);
+    assert.equal(usage.r2.classA, 0);
+  }
+});
+
+test('缺少 Account Analytics 时不重复请求，提示补权且保留本地容量', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    errors: [{ message: 'not authorized for account' }]
+  }, { status: 403 }));
+  const result = await getD1DailyUsage(sys.cloudflare_token, sys.cloudflare_account_id, db);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(result.issues[0].code, 'denied');
+  assert.match(result.issues[0].zh, /Account Analytics: Read/);
+  assert.match(result.issues[0].en, /Account Analytics: Read/);
+  assert.ok(result.d1Storage.dbBytes > 0);
+});
+
+test('整批数据集错误只拆分一次，非 JSON 不影响其他数据集', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async (_, init) => {
+    const { query } = JSON.parse(init.body);
+    if (query.includes('r2Storage') && query.includes('workersProject'))
+      return Response.json({ errors: [{ message: 'dataset unavailable' }] });
+    if (query.includes('r2Storage')) return new Response('bad gateway', { status: 502 });
+    return Response.json({ data: { viewer: { accounts: [{ d1AnalyticsAdaptiveGroups: [{ sum: { rowsRead: 12 } }] }] } } });
+  });
+  const result = await getD1DailyUsage(sys.cloudflare_token, sys.cloudflare_account_id);
+  assert.equal(request.mock.callCount(), 8);
+  assert.equal(result.today.rowsRead, 12);
+  assert.equal(result.r2.storageBytes, null);
+});
