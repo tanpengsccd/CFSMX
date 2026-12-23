@@ -49,6 +49,8 @@ add('settings', 'notifications', [
   ['resource_alert_rules', 'resourceTitle', 'cpu ram disk tcp udp 内存 磁盘 带宽 连接']
 ])
 add('settings', 'cloudflare', [
+  ['admin_side', 'adminDetailSide', '管理侧 admin WAF Access Turnstile'],
+  ['static_visitor_r2_bucket', 'svBucket', 'R2 桶名 bucket name'],
   ['cf_access_scope','Access · Scope','保护范围 whole host admin_path'],
   ['cf_access_emails','Access · Email','允许管理员邮箱'],
   ['cf_access_team_domain','Access · Team','团队域'],
@@ -68,11 +70,11 @@ add('settings', 'cloudflare', [
   ['cf_token_template', 'cfUnifiedCredTitle', '凭证 创建 模板 权限 template cfsmx cfsm'],
   ['manual_account', 'manualAccount', '选择 Cloudflare 账户 账号 Account ID'],
   ['cloudflare_token', 'Cloudflare API Token', '主令牌 凭据'],
-  ['cf_integrations', 'integrations', '集成能力 integrations zone'],
+  ['cf_integrations', 'integrations', '托管能力 集成能力 managed services integrations zone'],
   ['cf_wizard', 'cfCreateTokenBtn', 'token template 预填 生成 权限 向导'],
   ['cf_health', 'healthDetails', '权限体检明细 permission details'],
   ['cf_token_check', 'verifySave', '重新校验权限 权限体检 permission check tokens', 'action'],
-  ['cf_quota_test', 'cfVerifyQuotaTitle', 'd1 workers durable objects quota 实查 预估 R2 免费额度 配额 用量 测试 连接 dns test'],
+  ['cf_quota_test', 'cfVerifyQuotaTitle', 'd1 workers durable objects quota 实查 预估 R2 免费额度 额度实查 配额 用量 测试 连接 dns test'],
   ['cf_dns_enabled', 'cfDdnsGlobalTitle', 'dns ddns 全局 自动更新 开关', 'switch'],
   ['cf_dns_notify', 'cfDdnsNotifyGlobal', 'ddns notifications 变动 通知', 'switch'],
   ['sec_turnstile', 'secTurnstileSectionTitle', 'captcha site key secret key scope managed 一键配置 自动配置 校验 验证码 防护 范围', 'switch'],
@@ -103,5 +105,25 @@ add('account', '', [
   ['jwt_secret', 'forceLogout', '签名 session 会话']
 ])
 add('settings', 'ping', [['ping_nodes', 'pingNodesTitle', 'ct cu cm bgp node 电信 联通 移动 测速 延迟 节点']])
+
+add('database', '', [
+  ['db_backup', 'dbBackupTitle', '备份 导入 导出 backup export import'],
+  ['db_maintenance', 'dbMaintenanceTitle', '维护 历史 history maintenance'],
+  ['archive', 'archiveTitle', '归档 archive D1']
+])
+add('apiMcp', '', [
+  ['api_quick', 'apiMcpQuickTitle', '快速接入 quick start'],
+  ['api_tokens', 'apiMcpTokensTitle', '已授权令牌 authorized tokens'],
+  ['api_issue', 'apiMcpIssueTitle', '签发新令牌 issue token'],
+  ['api_audit', 'apiMcpAuditTitle', '审计日志 audit logs']
+])
+add('themeStore', '', [
+  ['visitor_theme', 'themeVisitorTitle', '访客监控页主题 visitor theme follow'],
+  ['advanced_admin_theme', 'advancedTheme', '管理主题 admin theme']
+])
+add('servers', '', [
+  ['server_ddns', 'adminDetailDdnsTitle', '节点 Cloudflare DDNS server'],
+  ['server_config', 'adminDetailConfigTitle', '节点配置与上报诊断 agent reporting diagnostics']
+])
 
 export const settingsCatalog = catalog

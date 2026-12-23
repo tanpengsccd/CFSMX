@@ -38,12 +38,12 @@ defineExpose({ expand: () => setOpen(true) })
   <section :data-setting-id="id" class="setting-section min-w-0 scroll-my-24 rounded-xl border border-border bg-card text-xs text-foreground"
     :data-locked="locked || undefined" @reveal-setting="setOpen(true)" @invalid.capture="setOpen(true)">
     <div class="flex flex-wrap items-center">
-      <h2 class="min-w-0 flex-1 basis-96">
+      <h2 class="min-w-0 flex-1" :class="{ 'basis-96': locked }">
         <button type="button" :aria-disabled="locked" :class="{ 'cursor-not-allowed': locked }" :aria-expanded="expanded" :aria-controls="'body-' + id"
           class="section-trigger flex w-full items-center gap-3 rounded-xl p-4 text-left sm:px-5"
           @click="setOpen(!expanded)">
           <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-            <Icon :icon="icon" width="18" />
+            <Icon role="presentation" aria-hidden="true" :icon="icon" width="18" />
           </span>
           <span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <span class="min-w-0 grow basis-56 wrap-anywhere">
@@ -56,9 +56,12 @@ defineExpose({ expand: () => setOpen(true) })
             <DependencyChips v-if="depChips?.length" class="basis-full" :items="depChips" />
             <span v-if="locked" class="basis-full font-medium text-amber-900 dark:text-amber-200">{{ lockReason }}</span>
           </span>
-          <Icon :icon="locked ? 'tabler:lock' : 'tabler:chevron-down'" width="17" class="cf-chevron shrink-0 text-muted-foreground" />
+          <Icon role="presentation" aria-hidden="true" :icon="locked ? 'tabler:lock' : 'tabler:chevron-down'" width="17" class="cf-chevron shrink-0 text-muted-foreground" />
         </button>
       </h2>
+      <div v-if="$slots.actions" class="flex max-w-full items-center px-4 pb-3 sm:py-2">
+        <slot name="actions" />
+      </div>
       <div v-if="locked && (lockActionLabel || $slots.unlock)" class="flex max-w-full flex-wrap gap-2 px-4 pb-3 sm:py-3">
         <button v-if="lockActionLabel" type="button" class="action" @click="onLockAction?.()">{{ lockActionLabel }} ↗</button>
         <slot name="unlock" />
@@ -75,7 +78,15 @@ defineExpose({ expand: () => setOpen(true) })
 </template>
 
 <style scoped>
-.setting-section .setting-section { border-radius: 10px; background: var(--background); }
+.setting-section:not(.routing) .setting-section {
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
+  background: color-mix(in srgb, var(--muted) 20%, transparent);
+}
+.setting-section:not(.routing) .setting-section > div > h2 > .section-trigger { padding: 12px; }
+@media (max-width: 639px) {
+  .setting-section > .cf-collapse-grid > .cf-collapse-inner > div { padding: 12px; }
+  .routing > .cf-collapse-grid > .cf-collapse-inner > div { padding: 6px; }
+}
 @media (hover: hover) and (pointer: fine) {
   .section-trigger:hover { background: var(--muted); }
 }

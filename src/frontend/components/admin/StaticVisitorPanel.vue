@@ -1,11 +1,12 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import StitchCheckbox from './StitchCheckbox.vue'
 import Switch from './Switch.vue'
 import { computed, ref, watch } from 'vue'
 import StorageMeter from './StorageMeter.vue'
 import { adminPost } from '../../utils/adminApi.js'
 import { estimateStaticWrites } from '../../../shared/staticVisitor.js'
-import { t } from './i18n.js'
+import { currentLang, t } from './i18n.js'
 import { jumpToSetting } from './settingFocus.js'
 import { activationLink, staticError, syncAssets } from './staticVisitor.js'
 import LockedControlGuard from './LockedControlGuard.vue'
@@ -169,7 +170,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
 </script>
 
 <template>
-  <section class="min-w-0 space-y-3 border-t border-border pt-4 text-xs leading-5 wrap-anywhere">
+  <CollapsibleSection id="cf_static" default-open :title="t('svStatic')" class="leading-5 wrap-anywhere" :badge="bound ? (currentLang === 'zh' ? 'R2 运行中' : 'R2 live') : (currentLang === 'zh' ? '待开通' : 'Pending')" :tone="bound ? 'on' : 'neutral'">
     <strong class="inline-block rounded-lg px-3 py-2" :class="bound
       ? 'bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
       : 'bg-muted'">{{ t(bound ? 'svRunning' : 'svPending') }}</strong>
@@ -210,7 +211,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       </div>
       <LockedControlGuard :locked="bound" :reason="t('svBinding')" hide-lock-icon>
         <div class="grid min-w-0 gap-3 sm:grid-cols-2">
-          <label
+          <label data-setting-id="static_visitor_r2_bucket"
             >{{ t('svBucket')
             }}<input v-model.trim="c.static_visitor_r2_bucket" class="setting-input" maxlength="63" />
             <span class="hint block">{{ t('svBucketHint') }}</span></label
@@ -368,7 +369,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         ><StitchCheckbox v-model="restore" />{{ t('svRestore') }}</label
       ></DangerConfirmModal
     >
-  </section>
+  </CollapsibleSection>
 </template>
 
 <style scoped>

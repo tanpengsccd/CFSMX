@@ -39,6 +39,8 @@
 
 ## C · Stitch 组件治理
 
+所有被下游功能依赖或承载多子项的大容器必须支持平滑折叠（[CollapsibleSection.vue](src/frontend/components/admin/CollapsibleSection.vue) + `inert`），且折叠态下支持通过 `reveal-setting` 冒泡逐层自动展开跳转。
+
 [CFSM Emerald Light Gen-2](https://stitch.google.com/projects/12759568053391743449) 是唯一设计源，遵循 [DESIGN.md](DESIGN.md)。复用 Switch、StitchCheckbox、SegmentedControl、CollapsibleSection、DependencyChips、SecretField、DdnsDomainTagInput、DangerConfirmModal、StorageMeter。禁止在共享原语之外手写裸 checkbox、radio，禁止裸 details 和无样式纯文本状态列表。由[静态测试](test/hardening-stitch-ui-governance.test.js)拦截。
 
 ## D · 新手文案与验收

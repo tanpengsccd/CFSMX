@@ -1,4 +1,6 @@
 <script setup>
+import { useSettingFocus } from './settingFocus.js'
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { ref } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -95,6 +97,7 @@ const clearHistory = async () => {
     busy.value = ''
   }
 }
+useSettingFocus(busy)
 </script>
 
 <template>
@@ -102,9 +105,8 @@ const clearHistory = async () => {
     <h1 class="text-xl font-bold tracking-tight text-foreground">{{ t('navDatabase') }}</h1>
     <ArchiveMaintenance :key="apiIndex" :api-index="apiIndex" />
 
-    <section class="rounded-xl border border-border bg-card p-6 space-y-4">
+    <CollapsibleSection id="db_backup" default-open :title="t('dbBackupTitle')">
       <div>
-        <h2 class="text-sm font-bold text-foreground">{{ t('dbBackupTitle') }}</h2>
         <p class="mt-1 text-muted-foreground">{{ t('dbBackupDesc') }}</p>
       </div>
       <div class="flex flex-wrap gap-3">
@@ -121,10 +123,9 @@ const clearHistory = async () => {
       <div v-if="importSummary" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300">
         {{ t('importResult', { imported: importSummary.imported ?? 0, skipped: importSummary.skipped ?? 0 }) }}
       </div>
-    </section>
+    </CollapsibleSection>
 
-    <section class="rounded-xl border border-border bg-card p-6 space-y-4">
-      <h2 class="text-sm font-bold text-foreground">{{ t('dbMaintenanceTitle') }}</h2>
+    <CollapsibleSection id="db_maintenance" default-open :title="t('dbMaintenanceTitle')">
       <div>
         <div class="rounded-xl border border-rose-500/25 bg-rose-500/5 p-4 space-y-2.5">
           <p class="text-muted-foreground">{{ t('dbClearHistoryDesc') }}</p>
@@ -134,7 +135,7 @@ const clearHistory = async () => {
           </button>
         </div>
       </div>
-    </section>
+    </CollapsibleSection>
   </div>
   <DangerConfirmModal ref="confirmDialog" />
 </template>

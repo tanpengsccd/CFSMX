@@ -12,6 +12,7 @@ export default {
   archiveCritical: "Critical storage",
   archiveError: "Archive operation failed. Check the database.",
   archiveDone: "Archive operation complete",
+  adminDetailSide: "Admin",
   svStatic: "R2 static visitor site · zero Worker requests",
   svWorkerHint: "Worker isolation works without a Cloudflare token.",
   svHosted: "Hosted on R2 with zero visitor Worker requests",

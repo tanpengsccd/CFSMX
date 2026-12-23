@@ -1,4 +1,6 @@
 <script setup>
+import { useSettingFocus } from './settingFocus.js'
+import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -153,6 +155,7 @@ const formatTime = (ms) => {
 
 const applyPrefill = async () => {
   if (!props.prefill || !nameInput.value) return
+  nameInput.value.dispatchEvent?.(new Event('reveal-setting', { bubbles: true }))
   newName.value = props.prefill.name
   newScope.value = props.prefill.scope
   issuePassword.value = ''
@@ -172,15 +175,15 @@ watch(() => props.apiIndex, () => {
   loadAll()
 })
 onMounted(loadAll)
+useSettingFocus(loading)
 </script>
 
 <template>
   <div class="mx-auto w-full max-w-[1160px] space-y-5 py-4 sm:px-6 sm:py-6">
     <!-- Card 1: Quick Connect & Client Config (Full Width) -->
-    <section class="rounded-xl border border-border bg-card p-5 text-xs">
+    <CollapsibleSection id="api_quick" default-open :title="t('apiMcpQuickTitle')">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 class="text-sm font-bold text-foreground">{{ t('apiMcpQuickTitle') }}</h2>
           <p class="mt-0.5 text-muted-foreground">{{ t('apiMcpQuickDesc') }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -202,15 +205,11 @@ onMounted(loadAll)
           </button>
         </div>
       </div>
-    </section>
+    </CollapsibleSection>
 
     <!-- Card 2: Authorized Tokens & OAuth Clients (Full Width) -->
-    <section class="rounded-xl border border-border bg-card p-5 text-xs">
+    <CollapsibleSection id="api_tokens" default-open :title="t('apiMcpTokensTitle')" :badge="String(tokens.length)">
       <div class="mb-3 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <h2 class="text-sm font-bold text-foreground">{{ t('apiMcpTokensTitle') }}</h2>
-          <span class="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">{{ tokens.length }}</span>
-        </div>
         <button type="button" :disabled="loading" class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 sm:h-7 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground" @click="loadAll">
           <Icon icon="tabler:refresh" width="13" height="13" :class="loading ? 'animate-spin' : ''" />
           <span class="sr-only sm:not-sr-only">{{ t('refreshCacheBtn') }}</span>
@@ -285,13 +284,12 @@ onMounted(loadAll)
           </div>
         </div>
       </div>
-    </section>
+    </CollapsibleSection>
 
     <!-- Bottom Row: Card 3 (Issue Token 42%) + Card 4 (Audit Log 58%) -->
-    <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+    <div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
       <!-- Card 3: Issue Static API Token -->
-      <section class="rounded-xl border border-border bg-card p-5 text-xs lg:col-span-5 space-y-3.5">
-        <h2 class="text-sm font-bold text-foreground">{{ t('apiMcpIssueTitle') }}</h2>
+      <CollapsibleSection id="api_issue" default-open :title="t('apiMcpIssueTitle')" class="lg:col-span-5">
 
         <div>
           <label class="mb-1.5 block font-medium text-muted-foreground">{{ t('apiMcpTokenNameLabel') }}</label>
@@ -377,14 +375,10 @@ onMounted(loadAll)
         </div>
 
         <p class="text-center text-[11px] text-muted-foreground">{{ t('apiMcpOnceHint') }}</p>
-      </section>
+      </CollapsibleSection>
 
       <!-- Card 4: Recent Audit Log -->
-      <section class="rounded-xl border border-border bg-card p-5 text-xs lg:col-span-7">
-        <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-sm font-bold text-foreground">{{ t('apiMcpAuditTitle') }}</h2>
-          <span class="font-mono text-[11px] text-muted-foreground">{{ auditLogs.length }}</span>
-        </div>
+      <CollapsibleSection id="api_audit" default-open :title="t('apiMcpAuditTitle')" class="lg:col-span-7" :badge="String(auditLogs.length)">
 
         <p v-if="!auditLogs.length" class="py-10 text-center text-muted-foreground">{{ t('apiMcpAuditEmpty') }}</p>
         <div v-else class="max-h-72 overflow-y-auto">
@@ -407,7 +401,7 @@ onMounted(loadAll)
             </tbody>
           </table>
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   </div>
 </template>

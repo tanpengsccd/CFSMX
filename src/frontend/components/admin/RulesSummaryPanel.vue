@@ -125,8 +125,8 @@ async function copy() {
 }
 </script>
 <template>
-  <section data-setting-id="sec_edge" class="space-y-3">
-    <h2>{{ zh ? '各侧规则汇总与备份恢复' : 'Rules, backups & restore' }}</h2>
+  <CollapsibleSection id="sec_edge" default-open :title="zh ? '各侧规则汇总与备份恢复' : 'Rules, backups & restore'"
+    :badge="result ? 'WAF · ' + zones.reduce((sum, z) => sum + (z.rules?.custom?.length || 0) + (z.rules?.rate?.length || 0), 0) : (zh ? 'WAF · 待预览' : 'WAF · Preview pending')">
     <p class="hint">
       {{
         zh
@@ -261,7 +261,7 @@ async function copy() {
       >
     </fieldset>
     <DangerConfirmModal ref="modal" />
-  </section>
+  </CollapsibleSection>
 </template>
 <style scoped>
 pre {

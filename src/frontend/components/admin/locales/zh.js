@@ -12,6 +12,7 @@ export default {
   archiveCritical: "容量高危",
   archiveError: "归档操作失败，请检查数据库状态。",
   archiveDone: "归档操作完成",
+  adminDetailSide: "管理侧",
   svStatic: "R2 零额度静态游客站",
   svWorkerHint: "Worker 轻量隔离无需配置 Cloudflare Token。",
   svHosted: "已由 Cloudflare R2 零额度静态发布托管（0 Worker 消耗）",

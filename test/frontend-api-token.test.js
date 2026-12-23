@@ -55,7 +55,7 @@ test('完整权限提示、密码聚焦和签发验密', async t => {
   const compiled = compileScript(descriptor, { id: 'api-token-test' }).content
   const setup = new Function('deps', `
     const { computed, ref, nextTick, buildTokenUrls, adminPost } = deps
-    const Icon = {}, LockedControlGuard = {}, SegmentedControl = {}
+    const useSettingFocus = () => {}, CollapsibleSection = {}, Icon = {}, LockedControlGuard = {}, SegmentedControl = {}
     const onMounted = () => {}, watch = () => {}, t = key => key, showAdminToast = () => {}
     const getApiBaseByIndex = () => 'https://panel.example.com', copyTextToClipboard = () => {}
     ${compiled.replace(/^import .* from .*$/gm, '').replace('export default', 'return')}

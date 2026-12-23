@@ -1,4 +1,5 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { onMounted, ref } from 'vue'
 import { t } from './i18n.js'
 import { adminPost } from '../../utils/adminApi.js'
@@ -53,8 +54,7 @@ async function run(name) {
 onMounted(() => run('status'))
 </script>
 <template>
-  <section data-setting-id="archive" class="space-y-3 rounded-xl border border-border bg-card p-5 text-xs">
-    <h2 class="text-sm font-bold">{{ t('archiveTitle') }}</h2>
+  <CollapsibleSection id="archive" default-open :title="t('archiveTitle')">
     <p v-if="pending" class="text-muted-foreground">{{ t('archiveContinuing') }}</p>
     <StorageMeter v-if="info" :info="info" />
     <p class="text-muted-foreground">{{ t('archiveSize') }}</p>
@@ -78,5 +78,5 @@ onMounted(() => run('status'))
     </fieldset>
     <p v-if="busy || message" role="status">{{ t(busy ? 'loading' : message) }}</p>
     <DangerConfirmModal ref="modal" />
-  </section>
+  </CollapsibleSection>
 </template>

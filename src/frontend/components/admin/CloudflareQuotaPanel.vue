@@ -1,4 +1,5 @@
 <script setup>
+import CollapsibleSection from './CollapsibleSection.vue'
 import { computed } from 'vue'
 import { estimateQuota } from '../../../shared/quotaEstimator.js'
 import { currentLang, t } from './i18n.js'
@@ -102,13 +103,13 @@ const rows = computed(() => {
 })
 </script>
 <template>
-  <section data-setting-id="cf_quota_test" class="min-w-0 space-y-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-base font-semibold">{{ zh ? '额度预估与实查' : 'Quota & usage' }}</h2>
+  <CollapsibleSection id="cf_quota_test" default-open :title="zh ? '额度预估与实查' : 'Quota & usage'"
+    :badge="estimate ? estimate.actualServerCount + (zh ? ' 台节点' : ' nodes') : '—'">
+    <template #actions>
       <button type="button" class="action rounded-lg border border-border bg-card px-3 py-2 text-sm" :aria-busy="busy" @click="!busy && $emit('refresh')">
         {{ busy ? t('loading') : zh ? '刷新实查' : 'Refresh usage' }}
       </button>
-    </div>
+    </template>
     <div class="text-xs leading-relaxed text-muted-foreground">
       <p v-if="estimate">{{ zh
         ? `${estimate.actualServerCount} 台节点 · 公开 ${estimate.publicServerCount} 台 · 等效上报周期 ${period}`
@@ -156,7 +157,7 @@ const rows = computed(() => {
         <p v-if="row.detail" class="wrap-anywhere text-muted-foreground">{{ row.detail }}</p>
       </li>
     </ul>
-  </section>
+  </CollapsibleSection>
 </template>
 <style scoped>
 .quota-dash {

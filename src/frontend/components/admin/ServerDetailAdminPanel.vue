@@ -270,12 +270,10 @@ const assetSummaryText = computed(() => {
 <template>
   <section class="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:items-start" data-admin-detail-panel="true">
     <!-- ==================== LEFT CARD: CLOUDFLARE DDNS ==================== -->
-    <div class="emerald-surface flex flex-col gap-3 rounded-xl border border-border/70 p-3.5 text-xs">
-      <!-- Top Row: Icon + Title + Status Badge + Inline Capsule Switch -->
+    <CollapsibleSection id="server_ddns" default-open :title="t('adminDetailDdnsTitle')" icon="tabler:world-cog">
+      <!-- DDNS 状态与开关 -->
       <div class="flex items-center justify-between gap-2">
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
-          <Icon icon="tabler:world-cog" width="15" height="15" class="shrink-0 text-emerald-500" />
-          <h3 class="font-semibold text-foreground">{{ t('adminDetailDdnsTitle') }}</h3>
           <span
             class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
             :class="ddnsStatus.badgeClass"
@@ -442,16 +440,12 @@ const assetSummaryText = computed(() => {
           <span>{{ t('ddnsSyncNow') }}</span>
         </button>
       </div>
-    </div>
+    </CollapsibleSection>
 
     <!-- ==================== RIGHT CARD: NODE CONFIG & DIAGNOSTICS ==================== -->
-    <div class="emerald-surface flex flex-col gap-3 rounded-xl border border-border/70 p-3.5 text-xs">
+    <CollapsibleSection id="server_config" default-open :title="t('adminDetailConfigTitle')" icon="tabler:adjustments-horizontal">
       <!-- Top Row -->
       <div class="flex flex-wrap items-center gap-2">
-        <div class="flex min-w-0 items-center gap-1.5">
-          <Icon icon="tabler:adjustments-horizontal" width="15" height="15" class="shrink-0 text-emerald-500" />
-          <h3 class="truncate font-semibold text-foreground">{{ t('adminDetailConfigTitle') }}</h3>
-        </div>
         <button
           type="button"
           class="ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-emerald-500/45 hover:bg-emerald-500/10 hover:text-emerald-600 active:scale-[0.97] dark:hover:text-emerald-400"
@@ -724,6 +718,6 @@ const assetSummaryText = computed(() => {
           </button>
         </div>
       </CollapsibleSection>
-    </div>
+    </CollapsibleSection>
   </section>
 </template>

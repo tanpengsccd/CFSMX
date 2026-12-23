@@ -570,3 +570,58 @@ test('实际进度与预估标尺叠加，项目和桶用量留在对应行', as
   assert.doesNotMatch(rows[7], /quota-dash/)
   assert.doesNotMatch(html, /workersRequests|rowsRead|rowsWritten|d1Bytes|durableObjectsRequests|durableObjectsDuration|classA|classB|r2Bytes|futureMetric/)
 })
+
+test('被依赖的大容器复用平滑折叠，登记双语导航', () => {
+  const groups = {
+    AdminSettingsView: ['cf_integrations', 'admin_side', 'cf_access_enabled', 'sec_turnstile', 'visitor_host_mode', 'agent_host_mode', 'cf_dns_enabled'],
+    StaticVisitorPanel: ['cf_static'], RulesSummaryPanel: ['sec_edge'], CloudflareQuotaPanel: ['cf_quota_test'],
+    ArchiveMaintenance: ['archive'], AdminDatabaseView: ['db_backup', 'db_maintenance'],
+    AdminApiMcpView: ['api_quick', 'api_tokens', 'api_issue', 'api_audit'],
+    AdminThemeStoreView: ['visitor_theme'], ServerDetailAdminPanel: ['server_ddns', 'server_config']
+  }
+  for (const [name, ids] of Object.entries(groups)) {
+    const source = component(name)
+    assert.doesNotMatch(source, /<details\b/)
+    for (const id of ids) {
+      assert.ok(source.includes(`<CollapsibleSection id="${id}"`), id)
+      const item = settingsCatalog.find(entry => entry.id === id)
+      assert.ok(item?.titleZh && item.titleEn && item.keywords && item.pathZh && item.pathEn, id)
+    }
+  }
+  assert.match(component('CollapsibleSection'), /@reveal-setting="setOpen\(true\)"/)
+  assert.match(component('CloudflareQuotaPanel'), /<template #actions>.*\$emit\('refresh'\).*<\/template>/s)
+})
+
+test('DDNS 通知从双层 inert 区域冒泡，等待两层动画后再聚焦', async t => {
+  const events = []
+  const grids = ['cf_dns_enabled', 'cf_integrations'].map(id => ({
+    id, inert: true, contains: node => node === field,
+    getAnimations: () => [{ finished: Promise.resolve().then(() => events.push(id)) }]
+  }))
+  const field = {
+    dispatchEvent(event) {
+      assert.equal(event.type, 'reveal-setting')
+      assert.ok(event.bubbles)
+      for (const grid of grids) grid.inert = false
+    },
+    isConnected: true, matches: selector => selector.includes('input'),
+    closest: selector => selector.includes('inert') && grids.find(grid => grid.inert) || null,
+    focus: () => events.push('focus'), scrollIntoView: () => events.push('scroll'),
+    classList: { add: cls => events.push(cls), remove() {} }
+  }
+  for (const [key, value] of Object.entries({
+    document: {
+      querySelector: selector => selector.includes('cf_dns_notify') ? field : null,
+      querySelectorAll: () => grids.filter(grid => !grid.inert)
+    },
+    CSS: { escape: value => value }, matchMedia: () => ({ matches: true })
+  })) {
+    globalThis[key] = value
+    t.after(() => { delete globalThis[key] })
+  }
+  t.mock.method(globalThis, 'setTimeout', () => 1)
+  useSettingFocus(ref(false))
+  jumpToSetting('cf_dns_notify', 'cloudflare')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(events, ['cf_dns_enabled', 'cf_integrations', 'focus', 'scroll', 'setting-highlight'])
+})

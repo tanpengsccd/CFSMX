@@ -595,6 +595,10 @@ const agentTags = ref(),
 const mode = ref('worker'),
   login = ref(false),
   globalShield = ref(false)
+const accessOpen = ref(false)
+const shieldOpen = ref(false)
+watch(() => security.cf_access_enabled, enabled => { accessOpen.value = !!enabled })
+watch(login, enabled => { if (enabled) shieldOpen.value = true })
 const extraHosts = computed({
   get: () =>
     security.cf_waf_panel_hosts
@@ -1058,11 +1062,9 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
             :report="report"
             :count="d1Usage?.actualServerCount ?? counts?.actualServerCount"
           />
-          <div
-            data-setting-id="cf_integrations"
-            class="routing space-y-4 rounded-2xl border border-orange-500/50 bg-orange-500/[.025] p-2 text-sm sm:p-4"
-          >
-            <h2>Cloudflare API · {{ zh ? '托管能力' : 'Managed services' }}</h2>
+          <CollapsibleSection id="cf_integrations" default-open icon="tabler:brand-cloudflare" class="routing"
+            :title="zh ? 'Cloudflare API · 托管能力' : 'Cloudflare API · Managed services'"
+            :badge="report ? 'Token ' + granted + '/' + healthCards.length : savedToken ? t('status_unchecked') : (zh ? '待配置' : 'Not configured')">
             <CollapsibleSection
               id="cf_token_template"
               default-open
@@ -1179,8 +1181,8 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               </div>
             </CollapsibleSection>
 
-            <section class="space-y-4">
-              <h2>01 · {{ zh ? '管理侧' : 'Admin' }}</h2>
+            <CollapsibleSection id="admin_side" default-open icon="tabler:shield" :title="zh ? '01 · 管理侧' : '01 · Admin'"
+              :badge="[security.admin_waf_enabled && 'WAF', security.cf_access_enabled && 'Access', login && 'Turnstile'].filter(Boolean).join(' · ') || (zh ? '未启用' : 'Off')">
               <div data-setting-id="cf_waf_panel_hosts">
                 <strong>{{ zh ? '管理侧域名' : 'Admin hosts' }}</strong>
                 <p class="hint">{{ zh ? '这是你登录后台管理服务器的地址。' : 'Use the domain where you sign in to manage servers.' }}</p>
@@ -1216,11 +1218,10 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   :options="['30', '60', '120'].map((value) => ({ value, label: value }))"
                 />
               </div>
-              <div data-setting-id="cf_access_enabled" class="space-y-3 border-t border-border pt-3">
-                <label
-                  ><Switch v-model="security.cf_access_enabled" @toggle="!security.cf_access_enabled && (emailDraft = '')" />
-                  Zero Trust · Cloudflare Access</label
-                >
+              <CollapsibleSection id="cf_access_enabled" v-model:open="accessOpen" title="Zero Trust · Cloudflare Access" icon="tabler:lock">
+                <template #actions>
+                  <Switch label="Zero Trust · Cloudflare Access" v-model="security.cf_access_enabled" @toggle="!security.cf_access_enabled && (emailDraft = '')" />
+                </template>
                 <p class="hint">
                   {{
                     zh
@@ -1228,7 +1229,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                       : 'Only approved emails can pass the Cloudflare email check to see the login page. Save and sync changes. Disabling locally keeps the cloud app.'
                   }}
                 </p>
-                <template v-if="security.cf_access_enabled">
+                <div class="cf-collapse-grid" :data-open="security.cf_access_enabled" :inert="!security.cf_access_enabled"><div class="cf-collapse-inner space-y-3">
                   <strong>{{ zh ? '允许管理员邮箱' : 'Allowed administrator emails' }}</strong>
                   <DdnsDomainTagInput
                     data-setting-id="cf_access_emails"
@@ -1276,15 +1277,16 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                         : 'Tier 2 changes and rotation still require the local password.'
                     }}
                   </p>
-                </template>
+                </div></div>
                 <CloudflareAction
                   v-bind="actionProps"
                   :enabled="security.cf_access_enabled"
                   :managed="!!security.cf_access_app_id"
                   @reload="applyAccess"
                 />
-              </div>
-              <div data-setting-id="sec_turnstile" class="space-y-2">
+              </CollapsibleSection>
+              <CollapsibleSection id="sec_turnstile" v-model:open="shieldOpen" :title="zh ? 'Turnstile 人机验证' : 'Turnstile'"
+                :badge="login ? (zh ? '已开启' : 'On') : (zh ? '未开启' : 'Off')">
                 <label
                   ><Switch v-model="login" @toggle="!login && (globalShield = false)" /> Turnstile ·
                   {{ zh ? '管理登录 3 秒盾' : 'Admin login' }}</label
@@ -1304,12 +1306,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 <p v-if="turnstileOn" class="hint">
                   Secret · {{ form.turnstile_secret_key }} · {{ form.turnstile_managed_widget?.domains?.join(', ') }}
                 </p>
-              </div>
+              </CollapsibleSection>
               <SurgeShield :form="security" :is-public="form.is_public" :api-index="apiIndex" :panel="panel" />
-            </section>
-            <section class="space-y-4" data-setting-id="visitor_host_mode">
+            </CollapsibleSection>
+            <CollapsibleSection id="visitor_host_mode" default-open icon="tabler:world" :title="zh ? '02 · 游客侧' : '02 · Visitors'"
+              :badge="!plan.visitor ? (zh ? '跟随管理侧' : 'Follow admin') : plan.r2 ? (zh ? 'R2 静态' : 'R2 static') : 'Worker SSR'">
               <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2>02 · {{ zh ? '游客侧' : 'Visitors' }}</h2>
                 <p class="hint">{{ zh ? '游客专用域名（如 status.example.com）只展示监控状态，不能登录或打开后台。无需独立域名时选「跟随管理侧」。' : 'A dedicated host such as status.example.com shows read-only status with no login or admin access. Choose Follow Admin to share the admin host.' }}</p>
                 <span :class="form.is_public ? 'signal' : 'notice'">{{
                   form.is_public ? (zh ? '已公开' : 'Public') : zh ? '未公开' : 'Private'
@@ -1349,7 +1351,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   </div>
                 </div>
 
-                <div data-setting-id="cf_static" class="space-y-3">
+                <div data-setting-id="visitor_mode" class="space-y-3">
                   <SegmentedControl
                     data-focus-anchor
                     aria-label="Visitor mode"
@@ -1406,9 +1408,9 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 >
                 <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
               </div>
-            </section>
-            <section class="space-y-4" data-setting-id="agent_host_mode">
-              <h2>03 · {{ zh ? '节点上报侧' : 'Agents' }}</h2>
+            </CollapsibleSection>
+            <CollapsibleSection id="agent_host_mode" default-open icon="tabler:server" :title="zh ? '03 · 节点上报侧' : '03 · Agents'"
+              :badge="plan.agent ? (zh ? '独立域' : 'Dedicated') : (zh ? '跟随管理侧' : 'Follow admin')">
               <p class="hint">{{ zh ? '各台 VPS 的探针定时向这里回传 CPU、内存和延迟，无需用浏览器打开。可跟随管理域名，或单独使用 report.example.com。' : 'VPS agents send CPU, memory and latency here. No browser needed. Share the admin host or use report.example.com.' }}</p>
               <SegmentedControl
                 aria-label="Agent Host"
@@ -1469,7 +1471,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 :legacy="legacy"
                 :visitors="visitorHosts"
               />
-            </section>
+            </CollapsibleSection>
             <RulesSummaryPanel :api-index="apiIndex" :dirty="dirty || legacy || checking" :report="report" />
             <CloudflareQuotaPanel
               :draft="draft"
@@ -1495,7 +1497,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               </LockedControlGuard>
               <button class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} ↗</button>
             </CollapsibleSection>
-          </div>
+          </CollapsibleSection>
         </template>
         <!-- ==================== 5. PING NODES ==================== -->
         <template v-else-if="activeSettingsSection === 'ping'">
@@ -1565,7 +1567,8 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 </template>
 <style>
 @reference "../../styles/main.css";
-.routing > section { @apply min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5; }
+.routing.setting-section { @apply border-orange-500/60 bg-orange-500/[.025]; }
+.routing > section:not(.setting-section) { @apply min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5; }
 .routing h2 { @apply text-base font-semibold; }
 .routing label:has([role=switch],input[type=checkbox]) { @apply flex cursor-pointer items-center gap-2; }
 .settings-page .hint { @apply mt-1 block basis-full text-xs font-normal leading-relaxed text-muted-foreground wrap-anywhere; }

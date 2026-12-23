@@ -125,7 +125,7 @@ const script = compileScript(parse(themeSource).descriptor, { id: 'legacy-theme'
 const createTheme = new Function('deps', `
   const { computed, ref, adminPost, legacyThemePatch } = deps
   const Icon = {}, CollapsibleSection = {}, LockedControlGuard = {}, currentLang = ref('zh'), t = key => key
-  const useAdminSession = () => ({}), onMounted = () => {}, watch = () => {}, showAdminToast = () => {}
+  const useSettingFocus = () => {}, useAdminSession = () => ({}), onMounted = () => {}, watch = () => {}, showAdminToast = () => {}
   const fetchThemeStoreCatalog = async () => [], isAdminThemeBypassRequested = () => false
   const normalizeGithubTreeUrl = String, themeCacheLabel = String
   ${script.replace(/^import .* from ['"].*['"]\s*$/gm, '').replace('export default', 'return')}
@@ -186,7 +186,7 @@ test('备份导入按风险确认，取消、切站和未知格式均不写入',
   const script = compileScript(parse(component('AdminDatabaseView')).descriptor, { id: 'import-test' }).content
   const createView = new Function('deps', `
     const { ref, parseServerBackup, formatServerBackup, buildServerBackupFilename, adminPost } = deps
-    const Icon = {}, ArchiveMaintenance = {}, DangerConfirmModal = {}, t = key => key, adminDbAction = () => {}
+    const useSettingFocus = () => {}, CollapsibleSection = {}, Icon = {}, ArchiveMaintenance = {}, DangerConfirmModal = {}, t = key => key, adminDbAction = () => {}
     const getApiBaseByIndex = () => window.location.origin, showAdminToast = () => {}
     ${script.replace(/^import .* from ['"].*['"]\s*$/gm, '').replace('export default', 'return')}
   `)

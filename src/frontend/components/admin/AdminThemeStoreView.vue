@@ -1,4 +1,5 @@
 <script setup>
+import { useSettingFocus } from './settingFocus.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -164,6 +165,7 @@ const getThemeLatestUrl = (theme) => {
 
 watch(() => props.apiIndex, load)
 onMounted(load)
+useSettingFocus(loading)
 </script>
 
 <template>
@@ -177,9 +179,8 @@ onMounted(load)
       </LockedControlGuard>
     </aside>
     <!-- Section 2: Visitor Dashboard Themes -->
-    <section class="rounded-xl border border-border bg-card p-6 space-y-4">
+    <CollapsibleSection id="visitor_theme" default-open :title="t('themeVisitorTitle')">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
-        <h2 class="text-base font-bold text-foreground">{{ t('themeVisitorTitle') }}</h2>
         <span v-if="currentLang === 'zh'" class="text-muted-foreground">{{ themeCacheLabel(currentThemeUrl) }}</span>
         <button v-if="currentThemeUrl" type="button" :disabled="Boolean(busy)" class="h-8 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted" @click="saveVisitorTheme('', true)">
           {{ t('themeResetBuiltinBtn') }}
@@ -212,7 +213,7 @@ onMounted(load)
           </div>
         </div>
       </div>
-    </section>
+    </CollapsibleSection>
     <CollapsibleSection id="advanced_admin_theme" :title="t('advancedTheme')" :subtitle="t('themeAdminDesc')"
       :badge="currentAdminTheme === 'builtin' ? t('stateDefault') : t('customized')">
         <span :class="{ 'font-bold': bypassed }" class="rounded-lg bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
