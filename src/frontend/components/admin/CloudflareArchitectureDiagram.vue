@@ -254,11 +254,8 @@ watch(
               @click="jumpToSetting('cf_token_template')"
               @keydown.enter="jumpToSetting('cf_token_template')"
             >
+              <title>{{ label('CF 原生层', 'CF Native') }}</title>
               <rect x="146" y="2" width="39" height="198" rx="12" fill="var(--muted)" />
-              <text transform="translate(163 67) rotate(-90)">{{ label('CF 原生层', 'CF Native') }}</text>
-              <text transform="translate(163 140) rotate(-90)">DDoS</text>
-              <text transform="translate(179 140) rotate(-90)">{{ label('自动清洗', 'Auto filter') }}</text>
-              <text transform="translate(179 67) rotate(-90)">{{ label('免 Token', 'No Token') }}</text>
             </g>
             <g
               v-for="e in graph.edges"
@@ -281,6 +278,12 @@ watch(
                 :stroke-dasharray="!e.on || e.push || e.follow ? '6 4' : null"
                 marker-end="url(#cf-tip)"
               />
+            </g>
+            <g class="native-label" aria-hidden="true" @click="jumpToSetting('cf_token_template')">
+              <text transform="translate(163 67) rotate(-90)">{{ label('CF 原生层', 'CF Native') }}</text>
+              <text transform="translate(163 140) rotate(-90)">DDoS</text>
+              <text transform="translate(179 140) rotate(-90)">{{ label('自动清洗', 'Auto filter') }}</text>
+              <text transform="translate(179 67) rotate(-90)">{{ label('免 Token', 'No Token') }}</text>
             </g>
             <!-- 文字置于全部线路上层，避免交叉分支遮挡或截获点击。 -->
             <text
@@ -371,6 +374,13 @@ text {
 .heading {
   font-weight: 600;
   font-size: 10.5px;
+}
+.native-label text {
+  cursor: pointer;
+  stroke: var(--muted);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 .wire[data-side] {
   font-size: 8px;

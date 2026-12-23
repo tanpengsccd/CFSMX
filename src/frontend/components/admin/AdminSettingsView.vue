@@ -648,9 +648,14 @@ const saved = computed(() =>
   )
 )
 const plan = computed(() => routePlan(draft.value))
-const granted = computed(
-  () => Object.keys(allPermissions).filter((k) => report.value?.capabilities?.[k]?.status === 'ok').length
-)
+const granted = computed(() => healthCards.value.filter(card => card.ready).length)
+const pendingSummary = computed(() => {
+  const counts = new Map()
+  for (const card of healthCards.value) {
+    if (!card.ready) counts.set(card.status, (counts.get(card.status) || 0) + 1)
+  }
+  return [...counts].map(([key, count]) => count + ' × ' + t(key)).join(' / ')
+})
 const actionProps = computed(() => ({ apiIndex: props.apiIndex, dirty: dirty.value || saving.value || checking.value }))
 const bound = computed(() => baseline.value?.static_visitor_mode === 'static')
 const hostModes = computed(() => [
@@ -1063,7 +1068,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               default-open
               icon="tabler:key"
               :title="t('cfUnifiedCredTitle')"
-              :badge="report ? granted + '/' + healthCards.length : t(savedToken ? 'status_unchecked' : 'apiMissing')"
+              :badge="report ? granted + '/' + healthCards.length + ' ' + t('status_ok') : t(savedToken ? 'status_unchecked' : 'apiMissing')"
               :tone="granted === healthCards.length ? 'on' : 'warning'"
             >
               <fieldset :disabled="checking" class="min-w-0 space-y-3">
@@ -1148,12 +1153,14 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               <div class="space-y-2" aria-live="polite">
                 <p v-if="checkedTime" class="hint tabular-nums">{{ t('lastChecked') }} {{ checkedTime }}</p>
                 <CollapsibleSection id="cf_health" :title="t('healthDetails')">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    <div v-for="card in healthCards" :key="card.key" :data-capability="card.key"
-                      class="rounded-xl border p-3 text-xs font-medium" :class="card.color">
-                      {{ card.icon }} {{ t('cap_' + card.key) }} · {{ t(card.status) }}
-                      <p v-if="card.key === 'accessOrg' && !card.ready" class="mt-1">{{ t('manualTeam') }}</p>
+                  <div class="@container">
+                    <div class="grid auto-rows-fr grid-cols-1 @[560px]:grid-cols-2 @[850px]:grid-cols-3 gap-2">
+                      <div v-for="card in healthCards" :key="card.key" :data-capability="card.key"
+                        class="flex items-center rounded-xl border px-2 py-2.5 text-xs font-medium" :class="card.color">
+                        {{ card.icon }} {{ t('cap_' + card.key) }} · {{ t(card.status) }}
+                      </div>
                     </div>
+                    <p v-if="healthCards.some(card => card.key === 'accessOrg' && !card.ready)" class="hint mt-2 text-xs">{{ t('manualTeam') }}</p>
                   </div>
                 </CollapsibleSection>
                 <a
@@ -1165,8 +1172,8 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   >{{ t('svOpen') }} ↗</a
                 >
                 <p v-if="report?.capabilities?.dns?.ok" class="hint">{{ t('dnsRead') }}</p>
-                <div v-if="report?.missingKeys?.length" class="notice flex flex-wrap items-center justify-between gap-2">
-                  <span>{{ t('missingKeys', { n: report.missingKeys.length }) }}</span>
+                <div v-if="report && pendingSummary" class="notice flex flex-wrap items-center justify-between gap-2">
+                  <span>{{ t('missingKeys', { n: healthCards.length - granted, details: pendingSummary }) }}</span>
                   <button type="button" class="action text-foreground" @click="openWizard()">{{ t('fullToken') }} ↗</button>
                 </div>
               </div>

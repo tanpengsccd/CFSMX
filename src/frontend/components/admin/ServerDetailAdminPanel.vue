@@ -2,7 +2,7 @@
 import Switch from './Switch.vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { Icon } from '@iconify/vue'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, useId } from 'vue'
 import {
   buildAssetSshCommand,
   copyTextToClipboard,

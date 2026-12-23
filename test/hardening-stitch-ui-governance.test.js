@@ -41,3 +41,16 @@ test('向导默认用户级模板与控制台摘要 12 项一致，Access 推荐
   const plan = routePlan({ cf_access_enabled: true })
   assert.ok(plan.required.includes('access') && plan.required.includes('accessOrg'))
 })
+
+test('体检统一统计非绿项，组织说明与线路文字分层', () => {
+  const page = read('AdminSettingsView.vue')
+  assert.match(page, /auto-rows-fr[\s\S]*?data-capability[\s\S]*?<\/div>\s*<\/div>\s*<p v-if="healthCards.some/)
+  assert.match(page, /healthCards.length - granted, details: pendingSummary/)
+  assert.match(page, /if \(!card.ready\) counts.set\(card.status/)
+  const svg = read('CloudflareArchitectureDiagram.vue')
+  assert.match(svg, /marker-end=[\s\S]*class="native-label"[\s\S]*class="wire"/)
+})
+
+test('节点详情折叠区使用 Vue 的 useId', () => {
+  assert.match(read('ServerDetailAdminPanel.vue'), /import \{[^}]*\buseId\b[^}]*\} from 'vue'/)
+})

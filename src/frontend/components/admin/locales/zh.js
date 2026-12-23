@@ -336,7 +336,7 @@ export default {
   preserve: "将保留 {n} 条其他规则",
   dnsRead: "DNS 读权限已通，写权限首次同步时校验。",
   fullToken: "去补齐权限 Token",
-  missingKeys: "当前 Token 缺少 {n} 项权限（仍可先自由选配下方功能；点击右侧生成完整 Token 并更新后，即可一键同步到 Cloudflare）",
+  missingKeys: "当前 Token 尚有 {n} 项权限未就绪（{details}）。可先选配下方功能，更新完整 Token 后再同步到 Cloudflare。",
   checkFailed: "权限检查失败，请检查凭据并重试。",
   stale: "配置已变更，需重新检查权限",
   checking: "正在检查权限…",
