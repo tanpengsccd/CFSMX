@@ -1567,7 +1567,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 </template>
 <style>
 @reference "../../styles/main.css";
-.routing.setting-section { @apply border-orange-500/60 bg-orange-500/[.025]; }
+.routing.setting-section { @apply overflow-clip bg-clip-padding border-orange-500/60 bg-orange-500/[.025]; }
 .routing > section:not(.setting-section) { @apply min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5; }
 .routing h2 { @apply text-base font-semibold; }
 .routing label:has([role=switch],input[type=checkbox]) { @apply flex cursor-pointer items-center gap-2; }

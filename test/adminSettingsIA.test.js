@@ -625,3 +625,8 @@ test('DDNS 通知从双层 inert 区域冒泡，等待两层动画后再聚焦',
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(events, ['cf_dns_enabled', 'cf_integrations', 'focus', 'scroll', 'setting-highlight'])
 })
+
+test('托管能力容器沿圆角裁切内容，背景不渗入半透明边框', () => {
+  const source = readFileSync(new URL('../src/frontend/components/admin/AdminSettingsView.vue', import.meta.url), 'utf8')
+  assert.match(source, /\.routing\.setting-section\s*\{[^}]*overflow-clip[^}]*bg-clip-padding/)
+})

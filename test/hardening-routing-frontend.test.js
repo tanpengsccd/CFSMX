@@ -52,6 +52,6 @@ test('旧体检缓存中的 Access 合并拒绝只提示重查，不误报应用
 })
 
 test('恢复权限体检时保留跨区游客授权提示', () => {
-  const missingVisitorZones = ['other-example.com']
+  const missingVisitorZones = ['example.org']
   assert.deepEqual(restoreReport({ capabilities: {}, missingVisitorZones }).missingVisitorZones, missingVisitorZones)
 })
