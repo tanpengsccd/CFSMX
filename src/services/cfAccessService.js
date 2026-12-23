@@ -26,8 +26,8 @@ export async function verifyAccessJwt(token, cfg, fetcher = fetch) {
         !payload.email || !cfg.cf_access_emails.split(',').includes(payload.email.toLowerCase())) return false;
     let entry = jwks.get(domain);
     if (!entry || entry.until <= now || !entry.keys.some(k => k.kid === kid)) {
-      const res = await fetcher(issuer + '/cdn-cgi/access/certs', { redirect: 'error', signal: AbortSignal.timeout(6000) });
-      if (!res.ok) return false;
+      const res = await fetcher(issuer + '/cdn-cgi/access/certs', { redirect: 'manual', signal: AbortSignal.timeout(6000) });
+      if ((res.status >= 300 && res.status < 400) || !res.ok) return false;
       const { keys } = await res.json();
       if (!Array.isArray(keys)) return false;
       entry = { keys, until: now + 3600 };

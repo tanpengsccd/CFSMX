@@ -24,9 +24,12 @@ export async function snapshot(file, reuse = false) {
   try {
     const res = await fetch(snapshotBase + '/' + file + '.json', {
       credentials: 'omit',
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(15000)
     })
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      return { status: res.status, error: 'unexpected_redirect', apiIndex: 0, baseUrl }
+    }
     if (!res.ok) return { status: res.status, error: 'HTTP ' + res.status, apiIndex: 0, baseUrl }
     const data = await res.json()
     const result = { data, status: res.status, apiIndex: 0, baseUrl, at: Date.now() }

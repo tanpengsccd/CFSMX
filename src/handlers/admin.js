@@ -343,6 +343,7 @@ function usageQuery(keys, variables) {
 }
 
 const reasons = {
+  redirect: ['已拒绝用量接口的重定向，请检查上游服务', 'Usage API redirect blocked. Check the upstream service.'],
   denied: ['请检查账号范围和 Account Analytics: Read 权限', 'Check the account scope and Account Analytics: Read permission'],
   limited: ['数据集受限，请检查套餐或稍后重试', 'Dataset restricted. Check your plan or retry later.'],
   unavailable: ['用量数据暂不可用，请稍后重试', 'Usage unavailable. Try again later.'],
@@ -360,10 +361,14 @@ async function queryUsage(token, variables) {
     const dataset = keys.length === 1 ? keys[0] : 'Analytics';
     try {
       const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-        redirect: 'error', signal, method: 'POST',
+        redirect: 'manual', signal, method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(usageQuery(keys, variables))
       });
+      if (response.status >= 300 && response.status < 400) {
+        issues.push(usageIssue('redirect', dataset));
+        return;
+      }
       const payload = await response.json().catch(() => null);
       const errors = Array.isArray(payload?.errors) ? payload.errors : [];
       const viewer = payload?.data?.viewer;

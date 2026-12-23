@@ -110,7 +110,11 @@ test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async () => 
   const cfg = { ...sys, cf_access_enabled: 'true', cf_access_skip_password: 'true', cf_access_scope: 'whole_host',
     cf_access_aud: 'aud', cf_access_team_domain: team, agent_report_hosts: 'agent.example.com' };
   let reads = 0;
-  const certs = async () => Response.json({ keys: [{ ...key, kid: String(++reads) }] });
+  const certs = async (_, init) => {
+    if (init.redirect === 'error') throw new TypeError('Invalid redirect value');
+    assert.equal(init.redirect, 'manual');
+    return Response.json({ keys: [{ ...key, kid: String(++reads) }] });
+  };
   const encode = v => Buffer.from(JSON.stringify(v)).toString('base64url');
   const sign = async (patch, kid = '1') => {
     const body = encode({ alg: 'RS256', kid }) + '.' + encode({ aud: ['aud'], iss: 'https://' + team,
@@ -118,6 +122,12 @@ test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async () => 
     return body + '.' + Buffer.from(await crypto.subtle.sign(alg, pair.privateKey, Buffer.from(body))).toString('base64url');
   };
   const url = 'https://' + panel + '/admin/api';
+  let redirects = 0;
+  assert.equal(await verifyAccessJwt(await sign({}), cfg, async (_, init) => {
+    if (init.redirect === 'manual') redirects++;
+    return Response.json({ keys: [{ ...key, kid: '1' }] }, { status: 302, headers: { Location: 'https://example.com/' } });
+  }), false);
+  assert.equal(redirects, 1);
   for (const bad of [{ aud: 'other' }, { exp: 0 }, { email: 'other@example.com' }, { nbf: Date.now()/1000 + 300 }, { iss: 'bad' }])
     assert.equal(await verifyAccessJwt(await sign(bad), cfg, certs), false);
   assert.equal((await guardAccess(new Request(url), cfg, certs)).status, 403);
