@@ -263,3 +263,16 @@ test('默认收起五个扩展列，勾选后可恢复，旧偏好不影响固�
   assert.deepEqual(all.columns.filter(col => col.isSticky || col.isStickyRight).map(col => col.key), ['name', 'actions'])
   assert.equal(Boolean(all.columns.find(col => col.key === 'joinTime')?.sortable), false)
 })
+
+test('速率和八个探针表头映射到独立排序键', () => {
+  const { columns } = resolveTableLayout({
+    sysConfig: { show_three_net_details: true },
+    allServers: [{ ping_node_1: 10, ping_node_2: 20, ping_node_3: 30, ping_node_4: 40 }]
+  })
+  for (const key of ['rate', 'latency_ct', 'latency_cu', 'latency_cm', 'probe_bd',
+    'probe_node_1', 'probe_node_2', 'probe_node_3', 'probe_node_4']) {
+    const column = columns.find(col => col.key === key)
+    assert.equal(column.sortable, true)
+    assert.equal(column.sortKey, key === 'rate' ? 'bandwidth' : key)
+  }
+})

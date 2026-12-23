@@ -403,8 +403,9 @@ const handleHeaderSort = (col) => {
             <HoverTooltip v-else placement="top" max-width="260px" class="min-w-0">
               <button
                 type="button"
-                class="flex min-w-0 items-center gap-1 text-left"
-                :class="col.sortable ? 'cursor-pointer hover:text-foreground' : 'cursor-default'"
+                class="flex min-w-0 max-w-full items-center gap-1 text-left"
+                :aria-pressed="col.sortable ? sortKey === col.sortKey : undefined"
+                :class="col.sortable ? 'cursor-pointer hover:text-foreground aria-pressed:text-emerald-700 dark:aria-pressed:text-emerald-400' : 'cursor-default'"
                 @click="handleHeaderSort(col)"
               >
                 <span class="truncate">{{ getColumnLabel(col, sysConfig, t) }}</span>

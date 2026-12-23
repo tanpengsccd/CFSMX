@@ -154,7 +154,7 @@ export function applyServerClientDefaults(themeOptions, alias = site.value.alias
 
 export function useClientPreferences() {
   const selectSortKey = (nextKey) => {
-    if (!isValidSortKey(nextKey)) return
+    if (nextKey === 'joinTime' || !isValidSortKey(nextKey)) return
     if (sortKey.value === nextKey) {
       sortDir.value = sortDir.value === 1 ? -1 : 1
     } else {

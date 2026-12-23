@@ -1,24 +1,18 @@
 import { parseLoadAvg } from './format.js'
 import { computeTrafficForecast } from './trafficForecast.js'
 import { normalizeTimestamp } from './time.js'
+import { PROBE_DEFS, computeCarrierWindowSummary, probeAt } from './latencyTriState.js'
 
-export const SORT_KEYS = Object.freeze([
-  'default',
-  'joinTime',
-  'name',
-  'trafficUsed',
-  'trafficRemaining',
-  'disk',
-  'memory',
-  'cpu',
-  'load'
-])
+const allProbes = PROBE_DEFS.map(def => def.key)
+export const probeSortKey = key => ['ct', 'cu', 'cm'].includes(key) ? 'latency_' + key : 'probe_' + key
+const singleProbes = new Map(allProbes.map(key => [probeSortKey(key), key]))
 
-/**
- * Default direction when switching to a given sort dimension:
- * - default / name: ascending (1)
- * - resource usage / load / joinTime / trafficRemaining: descending (-1)
- */
+export function sortVisible(key, config) {
+  if (key.startsWith('traffic')) return !!config.show_tf
+  if (singleProbes.has(key) || key === 'latency' || key === 'packetLoss') return !!config.show_three_net_details
+  return true
+}
+
 export const DEFAULT_SORT_DIR = Object.freeze({
   default: 1,
   joinTime: -1,
@@ -28,8 +22,42 @@ export const DEFAULT_SORT_DIR = Object.freeze({
   disk: -1,
   memory: -1,
   cpu: -1,
-  load: -1
+  load: -1,
+  bandwidth: -1,
+  latency: 1,
+  packetLoss: -1,
+  ...Object.fromEntries([...singleProbes.keys()].map(key => [key, 1]))
 })
+
+export const SORT_KEYS = Object.freeze(Object.keys(DEFAULT_SORT_DIR))
+
+function bandwidth(server) {
+  const speeds = [server.net_in_speed, server.net_out_speed]
+    .filter(v => v != null && v !== '' && v !== false).map(Number).filter(Number.isFinite)
+  return speeds.length ? speeds.reduce((sum, speed) => sum + speed, 0) : null
+}
+
+function probeMetric(server, keys, windowKey, now, packetLoss) {
+  let sum = 0
+  let count = 0
+  let timedOut = false
+  for (const key of keys) {
+    const sample = windowKey === 'now' ? probeAt(server, key)
+      : computeCarrierWindowSummary(server, key, windowKey, now)
+    const ping = sample.headline ?? sample.ping
+    const timeout = ping.state === 'timeout'
+    timedOut ||= timeout
+    const metric = packetLoss ? sample.loss : ping
+    if (metric.state === 'ok') {
+      sum += metric.value
+      count++
+    } else if (packetLoss && timeout) {
+      sum += 100
+      count++
+    }
+  }
+  return count ? sum / count : timedOut ? Infinity : null
+}
 
 export function isValidSortKey(key) {
   return SORT_KEYS.includes(key)
@@ -45,9 +73,11 @@ function getJoinTimestamp(server) {
   return normalizeTimestamp(server?.created_timestamp ?? server?.timestamp, 0)
 }
 
-function compareNullableMetric(valA, valB, dir, nullAlwaysLast = true) {
-  const aMissing = valA === null || valA === undefined || !Number.isFinite(valA)
-  const bMissing = valB === null || valB === undefined || !Number.isFinite(valB)
+function compareNullableMetric(valA, valB, dir, nullAlwaysLast = true, allowTimeout = false) {
+  // 超时参与延迟排序，两次超时相等，避免 Infinity 相减得到 NaN。
+  if (valA === valB) return 0
+  const aMissing = valA === null || valA === undefined || (!Number.isFinite(valA) && !(allowTimeout && valA === Infinity))
+  const bMissing = valB === null || valB === undefined || (!Number.isFinite(valB) && !(allowTimeout && valB === Infinity))
   if (aMissing && bMissing) return 0
   if (nullAlwaysLast) {
     if (aMissing) return 1
@@ -57,10 +87,6 @@ function compareNullableMetric(valA, valB, dir, nullAlwaysLast = true) {
 }
 
 /**
- * Sort nodes across all 9 requested dimensions:
- *   default, joinTime, name, trafficUsed (%), trafficRemaining (bytes),
- *   disk (%), memory (%), cpu (%), load (1m).
- *
  * Rules:
  * - Unlimited traffic nodes (`hasLimit === false`) are ALWAYS placed at the end
  *   when sorting by `trafficUsed` or `trafficRemaining` (regardless of asc/desc).
@@ -69,7 +95,9 @@ function compareNullableMetric(valA, valB, dir, nullAlwaysLast = true) {
  */
 export function sortServers(servers, {
   sortKey = 'default',
-  sortDir = 1,
+  sortDir,
+  latencyWindow = 'now',
+  probeKeys = allProbes,
   offlineLast = true,
   faultsFirst = false,
   isOnlineFn = null,
@@ -80,7 +108,11 @@ export function sortServers(servers, {
   }
 
   const key = isValidSortKey(sortKey) ? sortKey : 'default'
-  const dir = sortDir === -1 ? -1 : 1
+  const direction = sortDir ?? (key === 'bandwidth' || key === 'packetLoss' ? DEFAULT_SORT_DIR[key] : 1)
+  const dir = direction === -1 ? -1 : 1
+
+  const keys = singleProbes.has(key) ? [singleProbes.get(key)]
+    : key === 'latency' || key === 'packetLoss' ? probeKeys : null
 
   // Pre-compute derived sort values once per item (O(N) instead of O(N log N))
   const entries = servers.map((server, index) => {
@@ -88,7 +120,9 @@ export function sortServers(servers, {
     const forecast = server._metrics ? server._metrics.forecast : (key === 'trafficUsed' || key === 'trafficRemaining')
       ? computeTrafficForecast(server, now)
       : null
-    return { server, index, online, forecast }
+    const metric = keys ? probeMetric(server, keys, latencyWindow, now, key === 'packetLoss')
+      : key === 'bandwidth' ? bandwidth(server) : null
+    return { server, index, online, forecast, metric }
   })
 
   entries.sort((a, b) => {
@@ -150,7 +184,7 @@ export function sortServers(servers, {
         break
       }
       default:
-        cmp = 0
+        cmp = compareNullableMetric(a.metric, b.metric, dir, true, true)
     }
 
     if (cmp !== 0) return cmp

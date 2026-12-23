@@ -1,3 +1,4 @@
+import { probeSortKey } from './nodeSort.js'
 import { parseGpuInfo } from './format.js'
 import { normalizeProbeValue, PROBE_DEFS, resolveProbeLabel } from './latencyTriState.js'
 import { NARROW_VIEWPORT_BREAKPOINT_PX } from './viewport.js'
@@ -81,6 +82,7 @@ export const TABLE_COLUMNS = Object.freeze([
   },
   {
     key: 'rate',
+    sortable: true, sortKey: 'bandwidth',
     group: 'core',
     labelKey: 'colRate',
     widthPx: 126,
@@ -92,6 +94,7 @@ export const TABLE_COLUMNS = Object.freeze([
   // 3-net independent carrier columns (CT / CU / CM) with unified timeframe selector (now / 30m / 1h / 2h)
   ...PROBE_DEFS.slice(0, 3).map(def => ({
     key: `latency_${def.key}`,
+    sortable: true, sortKey: probeSortKey(def.key),
     carrierKey: def.key,
     probeDef: def,
     group: 'core',
@@ -107,6 +110,7 @@ export const TABLE_COLUMNS = Object.freeze([
   // 4th carrier (BGP/Broadnet) grouped directly adjacent to CT/CU/CM in Detail mode for side-by-side latency comparison
   {
     key: `probe_${PROBE_DEFS[3].key}`,
+    sortable: true, sortKey: probeSortKey(PROBE_DEFS[3].key),
     probeKey: PROBE_DEFS[3].key,
     probeDef: PROBE_DEFS[3],
     group: 'extended',
@@ -121,6 +125,7 @@ export const TABLE_COLUMNS = Object.freeze([
   // Optional custom probe nodes 1..4 grouped alongside the 4 carrier latency columns
   ...PROBE_DEFS.slice(4).map(def => ({
     key: `probe_${def.key}`,
+    sortable: true, sortKey: probeSortKey(def.key),
     probeKey: def.key,
     probeDef: def,
     group: 'extended',

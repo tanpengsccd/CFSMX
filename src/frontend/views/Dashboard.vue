@@ -29,7 +29,8 @@ import { useVisibilityLifecycle } from '../composables/useVisibilityLifecycle.js
 import { buildServerKey, createLiveSocket, fetchServersAll, getFlagRegionCode, displayConfig, getCachedSiteConfigs } from '../utils/api.js'
 import { buildAdminEntryUrl, getBackendStaticAssetUrl, getApiBases } from '../utils/config.js'
 import { currentLang, t } from '../utils/i18n.js'
-import { sortServers } from '../utils/nodeSort.js'
+import { TABLE_COLUMNS, getColumnLabel } from '../utils/tableColumns.js'
+import { sortServers, sortVisible } from '../utils/nodeSort.js'
 import { getRegionDisplayName } from '../utils/regionNames.js'
 import { appendLiveLatencyPoint, mergeServerSample } from '../utils/sampleMerge.js'
 import { openUrlInNewTab, shouldOpenEditInNewTab } from '../utils/viewport.js'
@@ -207,7 +208,10 @@ const mergedSysConfig = computed(() => {
 watch(mergedSysConfig, config => {
   if (!servers.value.length) return
   if (!config.show_expire && faultFilter.value === 'expiry') faultFilter.value = 'all'
-  if (!config.show_tf && sortKey.value.startsWith('traffic')) sortKey.value = 'default'
+  if (!sortVisible(sortKey.value, config)) {
+    sortKey.value = 'default'
+    sortDir.value = 1
+  }
 })
 
 const selectedServersForBatch = computed(() =>
@@ -660,7 +664,7 @@ const regionChips = computed(() => {
     })
 })
 
-// Filtered + 9-way sorted list
+// Filtered + sorted list
 const matching = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const lang = currentLang.value
@@ -709,12 +713,13 @@ const freezeOrder = () => {
     orderTimer = setTimeout(() => { frozenOrder.value = null }, 1600)
   }
 }
-watch([sortKey, sortDir, faultsFirst, faultFilter], () => { frozenOrder.value = null })
+watch([sortKey, sortDir, latencyWindow, faultsFirst, faultFilter], () => { frozenOrder.value = null })
 const displayServers = computed(() => {
   const list = matching.value.filter(filters[faultFilter.value])
   const order = frozenOrder.value
   if (order && faultsFirst.value) return list.sort((a, b) => (order.get(a._key) ?? Infinity) - (order.get(b._key) ?? Infinity))
   return sortServers(list, {
+    latencyWindow: latencyWindow.value,
     sortKey: sortKey.value, sortDir: sortDir.value, faultsFirst: faultsFirst.value,
     offlineLast: !canReorder.value, isOnlineFn: s => s._metrics.online, now: nowTick.value
   })
@@ -731,11 +736,16 @@ const sortOptions = computed(() => [
   { key: 'name', label: t('sortName') },
   { key: 'trafficUsed', label: t('sortTrafficUsed') },
   { key: 'trafficRemaining', label: t('sortTrafficRemaining') },
+  { key: 'bandwidth', label: t('sortBandwidth') },
+  { key: 'latency', label: t('sortLatency') },
+  { key: 'packetLoss', label: t('sortPacketLoss') },
   { key: 'disk', label: t('sortDisk') },
   { key: 'memory', label: t('sortMemory') },
   { key: 'cpu', label: t('sortCpu') },
-  { key: 'load', label: t('sortLoad') }
-].filter(o => mergedSysConfig.value.show_tf || !o.key.startsWith('traffic')))
+  { key: 'load', label: t('sortLoad') },
+  ...TABLE_COLUMNS.filter(col => col.probeDef && col.sortKey === sortKey.value)
+    .map(col => ({ key: col.sortKey, label: getColumnLabel(col, mergedSysConfig.value, t) }))
+].filter(o => sortVisible(o.key, mergedSysConfig.value)))
 
 const handleSelectNode = (server) => {
   activeDetailKey.value = server._key || buildServerKey(server.id, server.apiIndex || 0)
