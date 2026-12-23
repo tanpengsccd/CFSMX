@@ -1,4 +1,4 @@
-[← 返回首页 README](../README.md)
+[← 返回首页 README](../README.md) · [English](../README_EN.md) · [Deployment](DEPLOY.md) · [Architecture](ARCHITECTURE.md) · [AI & MCP](AI-MCP.md)
 
 # 部署与运维配置指南
 
@@ -179,19 +179,28 @@ npm run deploy
 
 以下以 Workers 部署为例。Docker 直连实例的外部路由由反向代理配置。
 
-![Cloudflare 主令牌与集成开关（演示数据，双栏排版）](screenshots/feature-cf-shield-ddns-split.png)
+![三侧路由拓扑与完整授权](screenshots/feature-cloudflare-routing-split.png)
 
-1. **校验主令牌**。在管理域打开「系统设置 → Cloudflare API 与防护」，用向导预填用户级 Token 的 6 项权限。只授权目标账户与区域，粘贴一次并校验。系统自动发现 Account ID 与 Zone，多账户时选定目标。D1 保存校验结果，无需每次进页重测。未校验时依赖项锁定。6/6 表示探测通过，写权限仍需在实际同步时验证。
-2. **分域并建路**。保留 [管理域](https://panel.example.com)，开启公开访问，在「域名与本地防护」添加 [游客域](https://status.example.com)，填写 [上报域](https://ingest.example.com) 并生成高熵路径。保存后用「边缘一键建路」配置代理 DNS 与 Workers Route，预览并合并 Edge WAF 和每 IP 10 秒限流规则。迁移期间保留旧上报入口，逐台更新命令并确认在线，再启用独占、关闭旧入口并重新同步规则。[查看三域与护盾状态图](ARCHITECTURE.md)
-3. **开启集成**。打开 DDNS 主开关，在节点绑定目标域名。打开 Turnstile 前勾选「同步纳入游客专用域」，按需选择保护范围，由系统创建或复用 Widget 并保存密钥。「域名与本地防护」中可启用 Surge Shield 自动熔断，先用标准灵敏度观察实时指标。
+1. **校验主令牌**。在管理域打开「系统设置 → Cloudflare 路由与防护」，点击「一键创建 CFSMX 最完整权限 Token」，预填用户级 Token 的 12 项权限（Zone 与 Account 各 6 项），也可用向导按功能缩减。只授权目标账户与区域，粘贴一次并校验。系统自动发现 Account ID 与 Zone，多账户时选定目标。D1 保存校验结果，无需每次进页重测。未校验时依赖项锁定。12/12 表示完整体检通过，拓扑中的计数仅针对当前路径，写权限仍需在实际同步时验证。
+2. **分域并建路**。保留 [管理域](https://panel.example.com)，开启公开访问，在「Cloudflare 路由与防护」添加 [游客域](https://status.example.org)，填写 [上报域](https://report.example.com) 并生成高熵路径。保存后用「边缘一键建路」配置代理 DNS 与 Workers Route，预览并合并 Edge WAF 和每 IP 10 秒限流规则。迁移期间保留旧上报入口，逐台更新命令并确认在线，再启用独占、关闭旧入口并重新同步规则。[查看三域与护盾状态图](ARCHITECTURE.md)
+3. **开启集成**。打开 DDNS 主开关，在节点绑定目标域名。打开 Turnstile 前勾选「同步纳入游客专用域」，按需选择保护范围，由系统创建或复用 Widget 并保存密钥。「Cloudflare 路由与防护」中可启用 Surge Shield 自动熔断，先用标准灵敏度观察实时指标。
 
 **告警与通知**支持 Telegram、飞书、钉钉、企业微信、Bark、SMTP、Server酱、WxPusher、Gotify、OneBot 和 Webhook 共 11 种渠道。先测试并保存启用的渠道，再打开 DNS 变更通知。告警并发投递。
 
 ---
 
+### 开通 R2 静态游客站
+
+1. 在 [Cloudflare 控制台](https://dash.cloudflare.com/) 选择 Worker 所在账户，打开 R2 Object Storage，按提示绑定信用卡或 PayPal 并激活订阅。开通本身免费，超出免费额度会计费。
+2. 返回「Cloudflare 路由与防护」重新体检。确认 R2、Cache Rules、Transform Rules 权限齐全，授权范围覆盖每个游客 Zone。R2 通过 API 管理，无须增加 Worker 绑定。
+3. 选择独立游客域和 R2 模式，先预检域名归属、路由冲突和规则余量。核对待解绑的 Worker 域名，再确认切换。下载每个 Zone 的 WAF 写前备份。
+4. 发布后用无痕窗口打开[游客站示例](https://status.example.org)对应的自有域名，检查快照时间和公开节点。管理、上报继续使用原入口。
+
+在「额度预估与实查」点击「刷新实查」。虚线按节点数和周期估算，实线显示实际用量，绿色表示正常。对比前先看统计周期和范围，账号数据可能包含其他项目，未查不代表零用量。
+
 ## 4. Cloudflare Free Plan 额度防护要点
 
-CFSMX 针对 Cloudflare 免费额度做了多项内建护航，建议按需在管理台核查 **Cloudflare API 与防护 → Cloudflare 免费额度监控**：
+CFSMX 针对 Cloudflare 免费额度做了多项内建护航，建议按需在管理台核查 **Cloudflare 路由与防护 → 额度预估与实查**：
 
 - **按需 WSS 时段调度**：仅在配置的高峰时段或有前台活跃订阅时启用 Agent WSS 上报，其余时段自动降频回落 HTTP POST，避免空耗 Durable Objects 时长；并支持设置 `frontend_ws_timeout_minutes` 限制单条前端长连接寿命。
 - **Isolate 120s 鉴权缓存 & Token 写库节流**：高频 API/MCP 请求命中 Isolate 内存缓存，`last_used_at` 写库做 60 分钟节流，大幅压低 D1 写入行数。

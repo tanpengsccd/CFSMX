@@ -1,10 +1,19 @@
-[← 返回首页 README](../README.md)
+[← 返回首页 README](../README.md) · [English](../README_EN.md) · [Deployment](DEPLOY.md) · [Architecture](ARCHITECTURE.md) · [AI & MCP](AI-MCP.md)
 
 # AI & MCP 接入指南
 
 CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 个工具 + Resources + Prompts）**、完整 **OAuth 2.1** 授权服务以及 **REST API v1 / OpenAPI 3.1**，支持网页端 AI、桌面 IDE、终端 CLI 与多站点 `stdio` 客户端零门槛直连。
 
 ---
+
+| Client / 客户端 | Management endpoint / 管理域入口 | 用途 |
+| --- | --- | --- |
+| REST | [GET /api/v1/servers](https://panel.example.com/api/v1/servers) | 用只读 Bearer 令牌查询节点 |
+| OpenAPI 3.1 | [GET /api/v1/openapi.json](https://panel.example.com/api/v1/openapi.json) | 导入接口规范 |
+| Claude / Cursor / Codex | [/mcp](https://panel.example.com/mcp) | Streamable HTTP，按客户端能力选择 OAuth 或 Bearer |
+| [uTools](https://github.com/tanpengsccd/cfsm-utools-plugin) | [面板根地址](https://panel.example.com) | 填管理域，不附加 API 路径 |
+
+在「API 与 MCP 接入」复制地址。R2 游客域仅提供公开快照，不能签发令牌或代理管理请求。下文的占位令牌需替换为独立签发的凭据。
 
 ## 1. Web 端零密钥直连（OAuth 2.1 Remote MCP，推荐）
 
@@ -47,7 +56,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
     "cfsmx": {
       "url": "https://panel.example.com/mcp",
       "headers": {
-        "Authorization": "Bearer cfsmx_demo_token_placeholder"
+        "Authorization": "Bearer cfsm_demo_token_placeholder"
       }
     }
   }
@@ -84,7 +93,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
       "args": ["/path/to/CFSMX/scripts/mcp-stdio-bridge.mjs"],
       "env": {
         "CFSMX_URL": "https://panel.example.com",
-        "CFSMX_TOKEN": "cfsmx_demo_token_placeholder"
+        "CFSMX_TOKEN": "cfsm_demo_token_placeholder"
       }
     }
   }
@@ -104,7 +113,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
       "command": "node",
       "args": ["/path/to/CFSMX/scripts/mcp-stdio-bridge.mjs"],
       "env": {
-        "CFSMX_SITES": "[{\"alias\":\"prod\",\"url\":\"https://prod.example.com\",\"token\":\"cfsmx_demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://lab.example.com\",\"token\":\"cfsmx_demo_token_placeholder\"}]"
+        "CFSMX_SITES": "[{\"alias\":\"prod\",\"url\":\"https://prod.example.com\",\"token\":\"cfsm_demo_token_placeholder\"},{\"alias\":\"lab\",\"url\":\"https://lab.example.com\",\"token\":\"cfsm_demo_token_placeholder\"}]"
       }
     }
   }
@@ -124,7 +133,7 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 如管理页显示的规范地址缺少 v1，请使用上方地址并替换管理域。
 
 - `/api/v1/*` 共提供 **29 个端点**（28 个业务操作 + 1 个 OpenAPI 3.1 规范端点）。规范端点直接返回规范，其余操作的成功响应为 `{ "ok": true, "data": ... }`。
-- `POST /api/v1/cloudflare/token-check` 需要 `full` 权限。发送空对象 `{}` 可检查已保存的主令牌，返回账户、区域、六项能力与缺失权限。此接口仅探测，不写入配置。要持久化结果，请在管理页校验。
+- `POST /api/v1/cloudflare/token-check` 需要 `full` 权限。发送空对象 `{}` 可检查已保存的主令牌，返回账户、区域、12 项能力与缺失权限。此接口仅探测，不写入配置。要持久化结果，请在管理页校验。
 - 部分接口支持弱 ETag 条件请求。基础用法见 [API 手册](../API.md)，当前端点以实时规范为准。连接后调用 `tools/list` 可查看授权范围内的工具（读写 22 个，只读 9 个）。
 
 ---

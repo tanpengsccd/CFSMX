@@ -1,6 +1,8 @@
+[← 返回首页 README](../README.md) · [English](../README_EN.md)
+
 # CFSMX 安全设置与主题接口
 
-适用于 Item 93、Item 94、Item 99 和 Item 100。面板示例域名为 `panel.example.com`，独立上报域为 `ingest.example.com`。示例中的域名、路径和时间均为测试数据。
+后续章节覆盖早期约定，当前路由与权限以文末契约为准。面板示例域名为 `panel.example.com`，独立上报域为 `ingest.example.com`。示例中的域名、路径和时间均为测试数据。
 
 ## 设置读写
 
@@ -773,7 +775,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
   "name": "主告警群",
   "enabled": true,
   "config": {
-    "bot_token": "demo_token_placeholder",
+    "bot_token": "cfsm_demo_token_placeholder",
     "chat_id": "-1001234567890"
   }
 }
@@ -864,7 +866,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 
 ### 2. 游客专用域（`visitor_only_hosts`）隔离与三域互斥 `HTTP 422`
 
-共享纯逻辑模块：[visitorHost.js](file:///src/shared/visitorHost.js)（导出 `normalizeVisitorOnlyHosts`、`parseVisitorOnlyHosts`、`validateVisitorHostPolicy`、`isVisitorOnlyHost`、`isVisitorAllowedRequest`、`VISITOR_ONLY_HOSTS_MAX`）。
+共享纯逻辑模块：[visitorHost.js](../src/shared/visitorHost.js)（导出 `normalizeVisitorOnlyHosts`、`parseVisitorOnlyHosts`、`validateVisitorHostPolicy`、`isVisitorOnlyHost`、`isVisitorAllowedRequest`、`VISITOR_ONLY_HOSTS_MAX`）。
 
 #### 保存校验与 `HTTP 422` 错误码
 
@@ -1031,7 +1033,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 
 ### 5. 全链路后端首尾真脱敏与按需探针命令接口
 
-共享模块：[secretMask.js](file:///src/shared/secretMask.js)（导出 `SECRET_MASK_ELLIPSIS`、`maskSecretPreview`、`isSecretMaskSentinel`、`computeSecretFingerprint`、`ADMIN_SECRET_FIELDS`）。
+共享模块：[secretMask.js](../src/shared/secretMask.js)（导出 `SECRET_MASK_ELLIPSIS`、`maskSecretPreview`、`isSecretMaskSentinel`、`computeSecretFingerprint`、`ADMIN_SECRET_FIELDS`）。
 
 #### 5.1 首尾脱敏规则
 

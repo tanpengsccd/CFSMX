@@ -1,4 +1,4 @@
-[← 返回首页 README](../README.md)
+[← 返回首页 README](../README.md) · [English](../README_EN.md) · [Deployment](DEPLOY.md) · [Architecture](ARCHITECTURE.md) · [AI & MCP](AI-MCP.md)
 
 # 架构原理与多面板共存指南
 
@@ -29,6 +29,8 @@ flowchart LR
     Agent2["cf-probe-demo（共存实例）<br/>独立配置与服务进程"]
   end
 
+  Visitor["公开游客"] --> CDN["游客域 CDN"] --> R2["R2 静态快照"]
+  Worker -.定时发布.-> R2
   Browser -- "HTTPS / 按需 WSS" --> Edge
   AI -- "HTTPS /mcp (OAuth 2.1)" --> Edge
   UTools -- "HTTPS /api/v1/*" --> Edge
@@ -82,17 +84,21 @@ CFSMX 按「最小暴露、最小权限、读写分权」设计了四层隔离�
 
 ### 三个独立域名如何隔离流量？
 
-![游客域、隐藏上报域与 Surge Shield 实时状态（演示数据，双栏排版）](screenshots/feature-domain-shield-split.png)
+![管理、游客与探针的独立路径](screenshots/feature-cloudflare-routing-split.png)
 
-三条入口可以指向同一 Worker，隔离发生在域名、路由与访问策略层，无需三台服务器。
+动态模式的三条入口可以指向同一 Worker，隔离发生在域名、路由与访问策略层，无需三台服务器。
 
 | 入口 | 放行范围 |
 | --- | --- |
 | [管理域](https://panel.example.com/admin#/admin) | 管理员登录、REST v1、MCP 和 OAuth。AI 与桌面客户端使用独立令牌。 |
-| [游客专用域](https://status.example.com) | 仅放行公开看板、静态资源及必要的只读数据和实时订阅。后台、管理 API、MCP 和上报入口返回 404。 |
-| [隐藏上报域](https://ingest.example.com) | 使用独立域名和随机生成的 144 位路径，保留探针鉴权。启用独占并关闭旧入口后，只接受指定域与路径的上报。 |
+| [游客专用域](https://status.example.org) | 仅放行公开看板、静态资源及必要的只读数据和实时订阅。后台、管理 API、MCP 和上报入口返回 404。 |
+| [隐藏上报域](https://report.example.com) | 使用独立域名和随机生成的 144 位路径，保留探针鉴权。启用独占并关闭旧入口后，只接受指定域与路径的上报。 |
 
-**R2 静态游客站** 可在 Cloudflare API 与防护中预检并切换。管理与上报继续使用 Worker、DO 和 D1，游客域经 WAF、根路径重写和 CDN 直达 R2，不经过 Worker。按 50 台服务器、30 天估算，首页每 120 秒写一次，历史每 3 分钟更新 10 台，月写 36,000 次（免费层 3.6%）。配置变更和手动同步另计。
+**R2 静态游客站** 可在 Cloudflare 路由与防护中预检并切换。管理与上报继续使用 Worker、DO 和 D1，游客域经 WAF、根路径重写和 CDN 直达 R2，不经过 Worker。按 50 台服务器、30 天估算，首页每 120 秒写一次，历史每 3 分钟更新 10 台，月写 36,000 次（免费层 3.6%）。配置变更和手动同步另计。
+
+**跨 Zone 托管**　管理域和游客域可在同一账户下使用不同 Zone。按域名解析归属，分区预检、备份和同步 WAF。当前 Zone 成功不代表其他区域也成功，应逐区核对结果。静态站只发布公开数据，访客请求不调用 Worker、DO 或 D1。定时生成快照和 R2 读写仍计量。
+
+**十年延迟归档**　整点任务从最早的历史分区回填每日延迟与丢包统计，再轮换短期明细。D1 日表独立保留，最长查询 3650 天，可按日、ISO 周、半月或月聚合。十年指日汇总，无法还原逐秒探测。启用静态历史后按节点分片发布，50 台每天另写 5 片。裁剪前先备份并用 `dryRun` 预览，旧 R2 对象需单独核查。
 
 **Edge WAF** 在 Cloudflare 边缘按域名和路径过滤请求，可预览并合并规则，对单个 IP 使用 10 秒限流窗口。**Surge Shield** 在实例内观察游客请求、WebSocket 新连接和并发数。自动模式下，超过阈值就暂停游客实时推送，改用静态快照，冷却且流量回落后恢复。管理员仍可实时排查。两层防护可分别使用。
 
