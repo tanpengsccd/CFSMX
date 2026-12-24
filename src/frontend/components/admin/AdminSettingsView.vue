@@ -1,8 +1,9 @@
 <script setup>
+import { safeImageUrl, imageFields } from '../../../shared/appearanceUrl.js'
 import StitchCheckbox from './StitchCheckbox.vue'
 import CloudflareArchitectureDiagram from './CloudflareArchitectureDiagram.vue'
 import StaticVisitorPanel from './StaticVisitorPanel.vue'
-import { activationLink, visitorSettings, staticError } from './staticVisitor.js'
+import { activationLink, visitorSettings, staticError, validBucket } from './staticVisitor.js'
 import {routePlan,allPermissions} from './cloudflare.js'
 import {normalizeSecuritySettings} from '../../../shared/securitySettings.js'
 import CloudflareAction from './CloudflareAction.vue'
@@ -20,7 +21,6 @@ import { showAdminToast, useAdminSession } from '../../composables/useAdminSessi
 import {
   adminPost,
   saveChangedSettings,
-  adminUploadImage,
   cloudflareDashboard,
   buildCloudflareTurnstileDashboardUrl
 } from '../../utils/adminApi.js'
@@ -58,9 +58,24 @@ const props = defineProps({
 
 const emit = defineEmits(['go-servers', 'settings-loaded'])
 
-const { activeAdminTab, activeSettingsSection, adminGlobalDdnsEnabled, highlightedSettingId } = useAdminSession()
+const { activeAdminTab, activeSettingsSection, adminGlobalDdnsEnabled, settingsDirty, highlightedSettingId } = useAdminSession()
 
 const baseline = shallowRef(null)
+const binding = shallowRef(null)
+const conflict = ref('')
+let statusRevision = 0
+const publishedHosts = computed(() => binding.value?.status?.publishedHosts ||
+  (baseline.value?.static_visitor_mode === 'static' ? (baseline.value.visitor_only_hosts || '').split(',').filter(Boolean) : []))
+async function refreshBinding() {
+  const revision = ++statusRevision
+  const result = await adminPost({ action: 'static_visitor_status' }, props.apiIndex)
+  if (disposed || revision !== statusRevision) return
+  if (Array.isArray(result.data?.status?.publishedHosts)) binding.value = result.data
+  else {
+    binding.value = null
+    showAdminToast(t('svStatusUnavailable'), 'error')
+  }
+}
 const publication = reactive(visitorSettings({}))
 function applyPublicationMode(enabled) {
   mode.value=enabled?'static':'worker'
@@ -222,12 +237,16 @@ const loadSettings = async () => {
   if (disposed) return
   loading.value = true
   try {
-    const res = await adminPost({ action: 'get_settings' }, props.apiIndex)
+    const [res] = await Promise.all([
+      adminPost({ action: 'get_settings' }, props.apiIndex),
+      refreshBinding()
+    ])
     if (disposed) return
     if (res.error || !res.data?.settings) {
       showAdminToast(res.error || 'Failed to load settings', 'error')
       return
     }
+    conflict.value = ''
     const s = res.data.settings
     Object.assign(publication, visitorSettings(s))
     mode.value=publication.static_visitor_mode
@@ -317,16 +336,15 @@ const loadSettings = async () => {
   }
 }
 
-const handleUpload = async (event, field, type) => {
-  const file = event?.target?.files?.[0]
-  if (!file) return
-  const res = await adminUploadImage(file, type, props.apiIndex)
-  if (res.error || !res.data?.url) {
-    showAdminToast(res.error || 'Upload failed', 'error')
-    return
-  }
-  form[field] = res.data.url
-  showAdminToast('Uploaded ✓', 'success')
+const invalidImage = key => form[key] !== '' && !safeImageUrl(form[key])
+function imageError(key) {
+  jumpToSetting(key, 'display')
+  showAdminToast(t('imageUrlError'), 'error')
+}
+function bucketError() {
+  mode.value = 'static'
+  jumpToSetting('static_visitor_r2_bucket', 'cloudflare')
+  showAdminToast(t('svInvalidBucket'), 'error')
 }
 
 const queryD1 = async () => {
@@ -405,6 +423,21 @@ const serializeSettings = () => {
 }
 
 const dirty = computed(() => Boolean(baseline.value && (cleanup.value || emailDraft.value || agentDraft.value || visitorDraft.value.trim() || hostDraft.value.trim() || JSON.stringify(serializeSettings()) !== JSON.stringify(baseline.value))))
+function beforeUnload(event) {
+  if (!settingsDirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+watch(() => dirty.value || (baseline.value && (form.cloudflare_token !== savedToken.value || !!form.confirm_password)), value => {
+  settingsDirty.value = !!value
+  if (typeof window === 'undefined') return
+  if (value) window.addEventListener('beforeunload', beforeUnload)
+  else window.removeEventListener('beforeunload', beforeUnload)
+}, { flush: 'sync' })
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  settingsDirty.value = false
+})
 const accountError = (key, field) => {
   showAdminToast(t(key), 'error')
   jumpToSetting(field, '', 'account')
@@ -452,7 +485,10 @@ async function signOutAll() {
 }
 
 const saveAllSettings = async () => {
-  if (saving.value || checking.value || loading.value || !baseline.value) return
+  if (saving.value || checking.value || loading.value || !baseline.value || conflict.value) return
+  const badImage = imageFields.find(invalidImage)
+  if (badImage) return imageError(badImage)
+  if (!validBucket(publication.static_visitor_r2_bucket)) return bucketError()
   for(const [tags,draft,id] of [[agentTags,agentDraft,'agent_report_host'],[emailTags,emailDraft,'cf_access_enabled']]){
     if(draft.value.trim()&&!tags.value?.commitDraft()){jumpToSetting(id,'cloudflare');return}
   }
@@ -540,9 +576,26 @@ const saveAllSettings = async () => {
     if (disposed) return
     if (res.error || !res.data || res.data.success === false || res.data.error) {
       const code = res.data?.code || res.data?.error || (typeof res.code === 'string' ? res.code : res.error)
+      if (code === 'settings_conflict') {
+        conflict.value = 'settingsConflict'
+        return showAdminToast(t('settingsConflict'), 'error')
+      }
+      if (code === 'rollback_required') {
+        conflict.value = 'svRollbackConflict'
+        await refreshBinding()
+        if (disposed) return
+        mode.value = 'static'
+        jumpToSetting('cf_static', 'cloudflare')
+        return showAdminToast(t('svRollbackConflict'), 'error')
+      }
+      if (code === 'invalid_image_url') {
+        const target = imageFields.find(key => res.message?.endsWith(' ' + key)) || imageFields.find(key => key in settings)
+        return imageError(target || 'favicon')
+      }
+      if (code === 'invalid_bucket' || code === 'invalid_static_r2_bucket') return bucketError()
       if (staticError(code) && !code.startsWith('visitor_host_')) {
         jumpToSetting('cf_static', 'cloudflare')
-        return showAdminToast(t(staticError(code)) + ' · ' + code, 'error')
+        return showAdminToast(t(staticError(code)), 'error')
       }
       if (['invalid_visitor_only_host', 'visitor_host_self_lockout', 'visitor_host_conflict', 'visitor_host_requires_public'].includes(code)) {
         visitorServerError.value = code
@@ -661,13 +714,14 @@ const pendingSummary = computed(() => {
   return [...counts].map(([key, count]) => count + ' × ' + t(key)).join(' / ')
 })
 const actionProps = computed(() => ({ apiIndex: props.apiIndex, dirty: dirty.value || saving.value || checking.value }))
-const bound = computed(() => baseline.value?.static_visitor_mode === 'static')
+const bound = computed(() => binding.value ? publishedHosts.value.length > 0 : baseline.value?.static_visitor_mode === 'static')
 const hostModes = computed(() => [
   { value: 'dedicated', label: zh.value ? '独立 Host ☆ 建议' : 'Dedicated Host ☆' },
   { value: 'follow_admin', label: zh.value ? '跟随管理侧 Host ↗' : 'Follow Admin ↗' }
 ])
 function changeVisitor(value) {
   if (bound.value && value === 'follow_admin') return showAdminToast(t('svRollbackRequired'), 'error')
+  if (value === 'follow_admin' && !validBucket(publication.static_visitor_r2_bucket)) return bucketError()
   security.visitor_host_mode = value
   if (value === 'follow_admin') {
     form.visitor_only_hosts = visitorDraft.value = ''
@@ -797,15 +851,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               </div>
             </div>
             <div data-setting-id="favicon">
-                <label class="mb-1 block font-medium text-foreground">{{ t('settingsFavicon') }}</label>
-                <div class="flex gap-2">
-                  <input v-model="form.favicon" type="text" placeholder="https://..." class="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
-                  <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted">
-                    <Icon icon="tabler:upload" width="14" height="14" />
-                    <span>{{ t('settingsUploadBtn') }}</span>
-                    <input type="file" accept="image/*,.ico" class="hidden" @change="e => handleUpload(e, 'favicon', 'favicon')">
-                  </label>
-                </div>
+              <label class="block font-medium text-foreground">
+                {{ t('settingsFavicon') }}
+                <input v-model="form.favicon" type="text" placeholder="https://..." class="setting-input" :aria-invalid="invalidImage('favicon')">
+              </label>
+              <p class="hint">{{ t('imageUrlHint') }}</p>
+              <p v-if="invalidImage('favicon')" role="alert" class="text-xs text-rose-700 dark:text-rose-300">{{ t('imageUrlError') }}</p>
             </div>
 
             <!-- Segmented Pills replacing short dropdowns -->
@@ -909,18 +960,15 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
             :badge="form.custom_bg || form.custom_bg_mobile || form.custom_script || form.custom_head || form.csp_static || form.csp_api || form.csp_frame_ancestors || (hasExternalTheme && form.theme_options !== '{}') ? t('customized') : t('stateDefault')">
             <div class="space-y-3">
               <div v-for="item in [
-                { field: 'custom_bg', label: t('settingsBgDesktop'), type: 'bg' },
-                { field: 'custom_bg_mobile', label: t('settingsBgMobile'), type: 'bg_mobile' },
-              ]" :key="item.field">
-                <label class="mb-1 block font-medium text-foreground">{{ item.label }}</label>
-                <div class="flex gap-2">
-                  <input v-model="form[item.field]" type="text" placeholder="https://..." class="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
-                  <label class="inline-flex h-9 cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted">
-                    <Icon icon="tabler:upload" width="14" height="14" />
-                    <span>{{ t('settingsUploadBtn') }}</span>
-                    <input type="file" accept="image/*,.ico" class="hidden" @change="e => handleUpload(e, item.field, item.type)">
-                  </label>
-                </div>
+                { field: 'custom_bg', label: t('settingsBgDesktop') },
+                { field: 'custom_bg_mobile', label: t('settingsBgMobile') },
+              ]" :key="item.field" :data-setting-id="item.field">
+                <label class="block font-medium text-foreground">
+                  {{ item.label }}
+                  <input v-model="form[item.field]" type="text" placeholder="https://..." class="setting-input" :aria-invalid="invalidImage(item.field)">
+                </label>
+                <p class="hint">{{ t('imageUrlHint') }}</p>
+                <p v-if="invalidImage(item.field)" role="alert" class="text-xs text-rose-700 dark:text-rose-300">{{ t('imageUrlError') }}</p>
               </div>
             </div>
 
@@ -1335,6 +1383,8 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   <strong>{{ t('visitorHosts') }}</strong>
                   <DdnsDomainTagInput
                     ref="visitorTags"
+                    :protected-hosts="publishedHosts"
+                    :lock-reason="t('svHostLocked')"
                     v-model="form.visitor_only_hosts"
                     v-model:draft="visitorDraft"
                     :validate="normalizeFqdnHost"
@@ -1381,8 +1431,10 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                     v-if="plan.r2"
                     :server-count="d1Usage?.publicServerCount ?? counts?.publicServerCount ?? 0"
                     :config="publication"
+                    :info="binding || {}"
+                    :bound="bound"
+                    :refresh-binding="refreshBinding"
                     :form="form"
-                    :baseline="baseline"
                     :report="report"
                     :dirty="dirty"
                     :locked="locked"
@@ -1540,8 +1592,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 
     <DangerConfirmModal ref="confirmDialog" />
     <!-- Sticky Bottom Frosted Glass Save Bar -->
-    <div v-if="dirty" class="settings-save emerald-surface sticky bottom-0 z-30 border-t border-border/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-      <div class="mx-auto flex max-w-[880px] items-center justify-between gap-2">
+    <div v-if="dirty || conflict" class="settings-save emerald-surface sticky bottom-0 z-30 border-t border-border/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
+      <div v-if="conflict" role="alert" class="mx-auto flex max-w-[880px] flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+        {{ t(conflict) }}
+        <button type="button" class="action" :disabled="loading" @click="loadSettings">{{ t('reloadSettings') }}</button>
+      </div>
+      <div v-else class="mx-auto flex max-w-[880px] items-center justify-between gap-2">
         <span class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground wrap-anywhere">
           <span class="size-2 rounded-full" :class="dirty ? 'bg-amber-500' : 'bg-emerald-500'" />
           <span class="truncate" :title="panel">{{ dirty ? t('settingsUnsavedHint') : panel }}</span>
@@ -1600,7 +1656,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 .settings-page > div { overflow-wrap: anywhere; }
 body:has(.settings-save) .admin-toast { bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
 @media (width < 768px), (pointer: coarse) {
-  .settings-page :is(button:not([role="switch"],[data-topology] button),a,select,label:has(input),input:not([type="checkbox"],[type="file"])) { min-height: 44px; }
+  .settings-page :is(button:not([role="switch"],[data-topology] button),a,select,label:has(input),input:not([type="checkbox"])) { min-height: 44px; }
   .settings-page :is(button:not([role="switch"]),a) { min-width: 44px; }
   .settings-page .setting-input { font-size: 16px; }
 }

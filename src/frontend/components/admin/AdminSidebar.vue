@@ -17,7 +17,7 @@ const router = useRouter()
 const route = useRoute()
 const {
   settingsPaletteOpen, sidebarExpanded, mobileSidebarOpen, activeAdminTab, activeSettingsSection, settingsGroupExpanded,
-  selectedApiIndex, adminFleetCounts, toggleSidebarExpanded, navigateAdmin, toggleVisitorPreview
+  canLeaveSettings, selectedApiIndex, adminFleetCounts, toggleSidebarExpanded, navigateAdmin, toggleVisitorPreview
 } = useAdminSession()
 const { themeMode, cycleThemeMode } = useTheme()
 const themeTitle = computed(() => t({ light: 'themeLight', dark: 'themeDark', auto: 'themeAuto' }[themeMode.value]))
@@ -61,6 +61,11 @@ function move(event) {
 }
 function outside(event) {
   if (!menu.value?.contains(event.target) && !trigger()?.contains(event.target)) hideMenu()
+}
+async function changeSite(event) {
+  const site = Number(event.target.value)
+  event.target.value = String(selectedApiIndex.value)
+  if (await canLeaveSettings()) selectedApiIndex.value = site
 }
 function go(tab, section) {
   hideMenu()
@@ -158,7 +163,7 @@ const utilities = computed(() => [
       </nav>
       <div class="space-y-1 border-t border-border p-2 pb-[max(8px,env(safe-area-inset-bottom))]">
         <label v-if="hasMultipleApiBases() && expanded" class="block px-1 text-xs">{{ t('adminSiteSelector') }}
-          <select v-model.number="selectedApiIndex" class="cf-select mt-1 h-9 w-full rounded-lg border border-input bg-background px-2">
+          <select :value="selectedApiIndex" @change="changeSite" class="cf-select mt-1 h-9 w-full rounded-lg border border-input bg-background px-2">
             <option v-for="(base, idx) in getApiBases()" :key="idx" :value="idx">[{{ idx }}] {{ base }}</option>
           </select>
         </label>

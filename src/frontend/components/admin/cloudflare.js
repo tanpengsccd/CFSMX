@@ -176,7 +176,10 @@ export function routePlan(s) {
   const required = ['zones','analytics']
   if (s.extraAdmin || agent || (visitor && !r2)) required.push('workersScripts')
   if (s.admin_waf_enabled || s.agent_waf_enabled || r2 || (visitor && s.visitor_waf_enabled)) required.push('waf')
-  if (s.cf_access_enabled) required.push('access', 'accessOrg')
+  if (s.cf_access_enabled) {
+    required.push('access')
+    if (!s.cf_access_team_domain?.trim()) required.push('accessOrg')
+  }
   if (s.login || (!r2 && s.global)) required.push('turnstile')
   if (r2) required.push('r2','cache_rules','transform_rules','dns','workers_routes')
   else if (s.cf_dns_enabled) required.push('dns')

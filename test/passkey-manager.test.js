@@ -13,6 +13,7 @@ const script = compileScript(parse(source).descriptor, { id: 'passkey-manager-te
 const createComponent = new Function('dependencies', `
   const LockedControlGuard = {}, DangerConfirmModal = {}, CollapsibleSection = {}, FieldHelpTip = {}, t = key => key
   const { ref, watch, onScopeDispose, startRegistration, WebAuthnAbortService, http, passkeyErrorKey } = dependencies
+  const adminPost = (data, index) => http.postByIndex('/admin/api', data, index)
   ${script.replace(/^import .* from ['"].*['"]\s*$/gm, '').replace('export default', 'return')}
 `)
 

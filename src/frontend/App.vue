@@ -32,6 +32,7 @@ import { applyDefaultLanguage, t } from './utils/i18n.js'
 import { isTruthyConfig, shouldRequireVisitorTurnstile } from './utils/turnstile.js'
 
 // Lazy-loaded Admin Sidebar & Cmd+K Palette (zero JS downloaded for unauthenticated visitors!)
+const AdminSessionDialogs = defineAsyncComponent(() => import('./components/admin/AdminSessionDialogs.vue'))
 const AdminSidebar = defineAsyncComponent(() => import('./components/admin/AdminSidebar.vue'))
 const SettingsCommandPalette = defineAsyncComponent(() => import('./components/admin/SettingsCommandPalette.vue'))
 
@@ -45,6 +46,7 @@ const {
   settingsPaletteOpen,
   visitorPreviewMode,
   selectedApiIndex,
+  canLeaveSettings,
   toastState,
   navigateAdmin
 } = useAdminSession()
@@ -208,7 +210,7 @@ const onAdminLoggedIn = async () => {
 }
 
 const onAdminLogout = async () => {
-  if (staticMode) return
+  if (staticMode || !await canLeaveSettings()) return
   try {
     const { adminLogout } = await import('./utils/adminApi.js')
     await adminLogout(selectedApiIndex.value || 0)
@@ -404,6 +406,7 @@ const showAdminChrome = computed(() => !embedMode.value && showApp.value && isLo
     </div>
 
     <!-- Lazy-Mounted Gen-2 Collapsible Left Sidebar & Cmd+K Settings Search -->
+    <AdminSessionDialogs v-if="showApp && isLoggedIn && !visitorPreviewMode" />
     <AdminSidebar
       v-if="showAdminChrome"
       :site-title="siteTitle"
@@ -416,10 +419,10 @@ const showAdminChrome = computed(() => !embedMode.value && showApp.value && isLo
       <div
         v-if="toastState.message"
         role="status"
-        class="admin-toast fixed bottom-5 right-5 z-[60] flex max-w-[min(24rem,calc(100vw-40px))] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-xl backdrop-blur-md"
+        class="admin-toast fixed bottom-5 right-5 z-[60] flex max-w-[min(24rem,calc(100vw-40px))] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-lg"
         :class="toastState.type === 'error'
-          ? 'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:bg-rose-950/90 dark:text-rose-200'
-          : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:bg-emerald-950/90 dark:text-emerald-200'"
+          ? 'border-rose-500/40 bg-rose-50 text-rose-900 dark:bg-rose-950/95 dark:text-rose-200'
+          : 'border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/95 dark:text-emerald-200'"
       >
         <Icon
           :icon="toastState.type === 'error' ? 'tabler:alert-circle' : 'tabler:circle-check'"
@@ -427,7 +430,7 @@ const showAdminChrome = computed(() => !embedMode.value && showApp.value && isLo
           height="16"
           class="shrink-0"
         />
-        <span class="break-words">{{ toastState.message }}</span>
+        <span class="min-w-0 wrap-anywhere">{{ toastState.message }}</span>
       </div>
     </Transition>
   </div>

@@ -186,7 +186,7 @@ test('备份导入按风险确认，取消、切站和未知格式均不写入',
   const script = compileScript(parse(component('AdminDatabaseView')).descriptor, { id: 'import-test' }).content
   const createView = new Function('deps', `
     const { ref, parseServerBackup, formatServerBackup, buildServerBackupFilename, adminPost } = deps
-    const useSettingFocus = () => {}, CollapsibleSection = {}, Icon = {}, ArchiveMaintenance = {}, DangerConfirmModal = {}, t = key => key, adminDbAction = () => {}
+    const useSettingFocus = () => {}, CollapsibleSection = {}, Icon = {}, Switch = {}, ArchiveMaintenance = {}, DangerConfirmModal = {}, t = key => key, adminDbAction = () => {}
     const getApiBaseByIndex = () => window.location.origin, showAdminToast = () => {}
     ${script.replace(/^import .* from ['"].*['"]\s*$/gm, '').replace('export default', 'return')}
   `)
@@ -206,11 +206,15 @@ test('备份导入按风险确认，取消、切站和未知格式均不写入',
   assert.equal(confirmations.length, 1)
   await load(backup, () => { props.apiIndex = 1; return true })
   assert.equal(saves.length, 0)
-  await load({ ...backup, format: 'cfsm-backup' }, () => true)
+  await load({ ...backup, format: 'cfsm-backup', includeCustomCode: true }, () => true)
+  view.includeCustomCode.value = true
+  await load(backup, () => true)
+  assert.equal(view.includeCustomCode.value, false)
   await load([{ id: 'demo' }], (...args) => { confirmations.push(args); return true })
   assert.deepEqual(confirmations[1], ['dbImportBtn', 'panel.example.com', 'importServersOnly', ''])
   assert.deepEqual(saves, [
     [{ action: 'import_servers', servers: [], settings: backup.settings }, 1],
+    [{ action: 'import_servers', servers: [], settings: backup.settings, includeCustomCode: true }, 1],
     [{ action: 'import_servers', servers: [{ id: 'demo' }], settings: null }, 1]
   ])
 })

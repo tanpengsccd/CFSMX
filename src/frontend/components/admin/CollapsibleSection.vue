@@ -6,6 +6,7 @@ import DependencyChips from './DependencyChips.vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
 
 const props = defineProps({
+  compactBadge: Boolean,
   id: { type: String, required: true },
   title: { type: String, required: true },
   subtitle: String,
@@ -38,7 +39,7 @@ defineExpose({ expand: () => setOpen(true) })
   <section :data-setting-id="id" class="setting-section min-w-0 scroll-my-24 rounded-xl border border-border bg-card text-xs text-foreground"
     :data-locked="locked || undefined" @reveal-setting="setOpen(true)" @invalid.capture="setOpen(true)">
     <div class="flex flex-wrap items-center">
-      <h2 class="min-w-0 flex-1" :class="{ 'basis-96': locked }">
+      <h2 class="min-w-0 grow" :class="locked || $slots.actions ? 'basis-96' : 'basis-0'">
         <button type="button" :aria-disabled="locked" :class="{ 'cursor-not-allowed': locked }" :aria-expanded="expanded" :aria-controls="'body-' + id"
           class="section-trigger flex w-full items-center gap-3 rounded-xl p-4 text-left sm:px-5"
           @click="setOpen(!expanded)">
@@ -50,9 +51,10 @@ defineExpose({ expand: () => setOpen(true) })
               <span class="block text-sm font-semibold leading-5">{{ title }}</span>
               <span v-if="subtitle" class="mt-1 block font-normal text-muted-foreground">{{ subtitle }}</span>
             </span>
-            <span v-if="badge" class="max-w-full rounded-lg px-2 py-1 font-medium tabular-nums wrap-anywhere"
-              :class="tone === 'on' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
-                : tone === 'warning' ? 'bg-amber-500/10 text-amber-900 dark:text-amber-300' : 'bg-muted text-muted-foreground'">{{ badge }}</span>
+            <span v-if="badge" class="max-w-full rounded-lg px-2 py-1 font-medium tabular-nums"
+              :class="[compactBadge ? 'whitespace-nowrap shrink-0' : 'wrap-anywhere',
+              tone === 'on' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                : tone === 'warning' ? 'bg-amber-500/10 text-amber-900 dark:text-amber-300' : 'bg-muted text-muted-foreground']">{{ badge }}</span>
             <DependencyChips v-if="depChips?.length" class="basis-full" :items="depChips" />
             <span v-if="locked" class="basis-full font-medium text-amber-900 dark:text-amber-200">{{ lockReason }}</span>
           </span>

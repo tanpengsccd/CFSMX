@@ -1,7 +1,7 @@
 <script setup>
 import CollapsibleSection from './CollapsibleSection.vue'
 import { computed } from 'vue'
-import { estimateQuota } from '../../../shared/quotaEstimator.js'
+import { estimateQuota, quotaAnomaly, quotaNoiseFloor } from '../../../shared/quotaEstimator.js'
 import { currentLang, t } from './i18n.js'
 const props = defineProps({ draft: Object, usage: Object, counts: Object, busy: Boolean })
 defineEmits(['refresh', 'upgrade'])
@@ -77,9 +77,12 @@ const rows = computed(() => {
     const expected = estimate.value?.[key]
     const checked = Number.isFinite(actual)
     const ratio = checked ? actual / limit : 0
-    const level = u?.anomalies?.find(a => a.key === key)?.level
-    const critical = level === 'critical' || ratio >= 0.85
-    const warning = level === 'warning' || ratio >= 0.7 || (expected > 0 && actual > 2 * expected)
+    const measured = key === 'workersRequests' ? project?.requests ?? actual : actual
+    // Workers 的估算仅对应本项目。即使项目用量很低，账号整体仍可能触及配额。
+    const accountAlert = measured !== actual && quotaAnomaly(key, actual, undefined, limit)
+    const anomaly = accountAlert || quotaAnomaly(key, measured, expected, limit)
+    const critical = anomaly?.level === 'critical'
+    const warning = anomaly?.level === 'warning'
     const used = (zh.value ? '实用 ' : 'Used ') + (checked ? value(actual, key) : zh.value ? '未查' : 'Unchecked')
     const forecast = (zh.value ? '预估 ' : 'Est. ') + value(expected, key)
     const cap = '/ ' + value(limit, key) + (checked ? ' (' + percent(ratio) + ')' : '')
@@ -94,16 +97,20 @@ const rows = computed(() => {
       detail = (zh.value ? '本桶 ' : 'Bucket ') + value(bucket, key)
     }
     return {
-      key, scope, checked, critical, warning, detail, name: metricName(key),
+      key, scope, checked, critical, warning, anomaly, detail, name: metricName(key),
       labels: expected == null ? [used, cap, forecast] : [used, '· ' + forecast, cap],
       fill: { ...width(ratio), minWidth: ratio > 0 ? '4px' : 0 },
       baseline: expected > 0 ? width(expected / limit) : null
     }
   })
 })
+const anomalies = computed(() => [
+  ...rows.value.map(row => row.anomaly).filter(Boolean),
+  ...(props.usage?.anomalies || []).filter(item => !Object.hasOwn(metrics, item.key))
+])
 </script>
 <template>
-  <CollapsibleSection id="cf_quota_test" default-open :title="zh ? '额度预估与实查' : 'Quota & usage'"
+  <CollapsibleSection id="cf_quota_test" compact-badge default-open :title="zh ? '额度预估与实查' : 'Quota & usage'"
     :badge="estimate ? estimate.actualServerCount + (zh ? ' 台节点' : ' nodes') : '—'">
     <template #actions>
       <button type="button" class="action rounded-lg border border-border bg-card px-3 py-2 text-sm" :aria-busy="busy" @click="!busy && $emit('refresh')">
@@ -121,9 +128,9 @@ const rows = computed(() => {
       <span class="flex items-center gap-2"><i class="h-2 w-7 rounded-full bg-emerald-500 dark:bg-emerald-400"></i>{{ zh ? '实际用量' : 'Actual usage' }}</span>
       <span class="flex items-center gap-2"><i class="quota-dash h-2 w-7 rounded-full"></i>{{ zh ? '按当前配置预估' : 'Current estimate' }}</span>
     </div>
-    <p v-for="a in usage?.anomalies" :key="a.key" role="status" class="rounded-lg px-3 py-2 text-xs"
+    <p v-for="a in anomalies" :key="a.key" role="status" class="rounded-lg px-3 py-2 text-xs"
       :class="a.level === 'critical' ? 'bg-rose-50 text-rose-800 dark:bg-rose-950 dark:text-rose-200' : 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200'">
-      ⚠ {{ metricName(a.key) }} · {{ a.reason === 'above_estimate' ? (zh ? '超过预估两倍' : 'Above 2× estimate') : percent(a.ratio) }}
+      ⚠ {{ metricName(a.key) }} · {{ a.reason === 'above_estimate' ? (zh ? '超过预估两倍且高于 ' : 'Above 2× estimate and over ') + value(quotaNoiseFloor(a.key), a.key) : percent(a.ratio) }}
       · {{ value(a.used, a.key) }} / {{ value(a.limit, a.key) }}
     </p>
     <div v-for="issue in warnings" :key="issue.code" class="notice text-sm" role="status">

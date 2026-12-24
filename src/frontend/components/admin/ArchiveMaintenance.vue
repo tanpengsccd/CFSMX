@@ -5,8 +5,10 @@ import { t } from './i18n.js'
 import { adminPost } from '../../utils/adminApi.js'
 import { getApiBaseByIndex } from '../../utils/config.js'
 import DangerConfirmModal from './DangerConfirmModal.vue'
+import { estimateQuota } from '../../../shared/quotaEstimator.js'
 import StorageMeter from './StorageMeter.vue'
 
+const archiveMiB = (estimateQuota({}, 50).archiveGrowthBytes / 1048576).toFixed(2)
 const props = defineProps({ apiIndex: Number })
 const info = ref(null)
 const pending = ref(false)
@@ -57,7 +59,7 @@ onMounted(() => run('status'))
   <CollapsibleSection id="archive" default-open :title="t('archiveTitle')">
     <p v-if="pending" class="text-muted-foreground">{{ t('archiveContinuing') }}</p>
     <StorageMeter v-if="info" :info="info" />
-    <p class="text-muted-foreground">{{ t('archiveSize') }}</p>
+    <p class="text-muted-foreground">{{ t('archiveSize', { size: archiveMiB }) }}</p>
     <fieldset :disabled="busy" class="flex flex-wrap items-center gap-2">
       <button type="button" class="rounded-lg border border-border px-3 py-2" @click="run('run')">
         {{ t('archiveRun') }}

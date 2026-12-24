@@ -83,10 +83,8 @@ const isStaticAdminTab = computed(() =>
   props.showAdminChrome && route.path === '/admin' && activeAdminTab.value !== 'servers'
 )
 const showWsBadge = computed(() => !isAdminLoginRoute.value && !isStaticAdminTab.value && !(props.showAdminChrome && route.name === 'server-detail'))
-const handleLogoClick = () => {
-  if (props.isLoggedIn) {
-    navigateAdmin('servers')
-  }
+const handleLogoClick = async () => {
+  if (props.isLoggedIn && !await navigateAdmin('servers')) return
   router.push(props.showAdminChrome ? '/admin' : '/')
 }
 

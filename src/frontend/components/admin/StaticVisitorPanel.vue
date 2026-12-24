@@ -5,16 +5,21 @@ import Switch from './Switch.vue'
 import { computed, ref, watch } from 'vue'
 import StorageMeter from './StorageMeter.vue'
 import { adminPost } from '../../utils/adminApi.js'
-import { estimateStaticWrites } from '../../../shared/staticVisitor.js'
+import SegmentedControl from './SegmentedControl.vue'
+import { showAdminToast } from '../../composables/useAdminSession.js'
+import { estimateQuota } from '../../../shared/quotaEstimator.js'
+import { STATIC_BASELINE_SERVER_COUNT } from '../../../shared/staticVisitor.js'
 import { currentLang, t } from './i18n.js'
 import { jumpToSetting } from './settingFocus.js'
-import { activationLink, staticError, syncAssets } from './staticVisitor.js'
+import { activationLink, staticError, syncAssets, validBucket } from './staticVisitor.js'
 import LockedControlGuard from './LockedControlGuard.vue'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 
 const props = defineProps({
   config: Object,
-  baseline: Object,
+  info: Object,
+  bound: Boolean,
+  refreshBinding: Function,
   form: Object,
   report: Object,
   apiIndex: Number,
@@ -25,9 +30,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['wizard', 'check', 'mode'])
 const c = props.config
-const bound = computed(() => props.baseline.static_visitor_mode === 'static')
-const info = ref({})
-const status = computed(() => info.value.status || {})
+const status = computed(() => props.info.status || {})
+const bucketInvalid = computed(() => !validBucket(c.static_visitor_r2_bucket))
 const preview = ref(null)
 const problem = ref(null)
 const busy = ref('')
@@ -35,7 +39,14 @@ const completed = ref('')
 const force = ref(false)
 const progress = ref(null)
 const modal = ref(null)
-const restore = ref(false)
+const restore = ref(true)
+const rollbackPlan = ref(null)
+const rollbackError = ref('')
+const warnings = ref([])
+const backups = ref([])
+const incomplete = computed(() => incompleteRecovery(problem.value))
+const failures = computed(() => problem.value?.recoveryFailures || problem.value?.details?.recoveryFailures || [])
+let previewRevision = 0
 const inactive = computed(() => props.report?.r2NotEnabled || problem.value?.code === 'r2_not_enabled')
 const activation = computed(() => {
   const url = problem.value?.activationUrl
@@ -43,8 +54,10 @@ const activation = computed(() => {
     ? url
     : activationLink(props.form.cloudflare_account_id)
 })
-const writes = computed(() => estimateStaticWrites(c, props.serverCount))
-const actual = computed(() => estimateStaticWrites(c, info.value.monthlyWrites?.serverCount ?? 0))
+const count = computed(() => props.info.monthlyWrites?.serverCount ?? props.serverCount)
+const estimate = n => estimateQuota({ ...c, visitor_only_hosts: props.form.visitor_only_hosts }, n, n)
+const writes = computed(() => estimate(count.value))
+const baselineWrites = computed(() => estimate(STATIC_BASELINE_SERVER_COUNT).classA)
 const fields = computed(() => [
   ['refresh_sec', 30, 300],
   ['edge_ttl_sec', 10, 300]
@@ -78,7 +91,7 @@ async function call(name, args = {}) {
     timeoutMs: 60000
   })
   if (!res.data?.success) {
-    const data = res.data || res
+    const data = res.data || res.cloudflareResult || res
     throw Object.assign(new Error(data.error || res.code || 'network_error'), { details: data })
   }
   return res.data
@@ -90,13 +103,29 @@ function download(b) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 30000)
 }
-async function readStatus() {
-  info.value = await call('status')
+function feedback(data) {
+  warnings.value = data?.warnings || data?.details?.warnings || []
+  backups.value = (data?.wafBackups || data?.details?.wafBackups || []).filter(b => b?.snapshot)
 }
-async function run(name) {
+async function failed(err, refresh = false) {
+  feedback(err.details)
+  const changed = ['binding_changed', 'static_not_provisioned', 'settings_conflict'].includes(err.message)
+  problem.value = {
+    ...err.details,
+    code: err.message,
+    retry: completed.value || changed || incompleteRecovery(err.details) ? null : busy.value === 'provision' ? 'preview' : busy.value
+  }
+  if (refresh || changed || incomplete.value) await props.refreshBinding()
+}
+function incompleteRecovery(data) {
+  return data?.recoveryIncomplete || data?.details?.recoveryIncomplete
+}
+async function run(name, rollbackChoice) {
   if (name === 'provision' && !preview.value) return
+  if (name === 'rollback' && (props.dirty || typeof rollbackChoice !== 'boolean')) return
   if (busy.value || (block.value && name !== 'rollback')) return
   busy.value = name
+  feedback(null)
   problem.value = completed.value = progress.value = null
   const plan = preview.value
   preview.value = null
@@ -104,10 +133,15 @@ async function run(name) {
   try {
     if (name === 'preview') {
       preview.value = await call('provision', { dryRun: true })
+      feedback(preview.value)
       return
     }
     if (name === 'rollback') {
-      await call(name, { restoreWorkerMode: restore.value })
+      const result = await call(name, { dryRun: false, restoreWorkerMode: rollbackChoice })
+      feedback(result)
+      backups.value.forEach(download)
+      showAdminToast([t(rollbackChoice ? 'svRestored' : 'svDetached'),
+        warnings.value.includes('invalid_handoff_meta') && t('svMetaWarning')].filter(Boolean).join(' '))
       changedMode = false
     } else if (name === 'provision' || name === 'sync_assets') {
       if (name === 'provision') {
@@ -118,6 +152,8 @@ async function run(name) {
           edgeTtlSec: c.static_visitor_edge_ttl_sec
         })
         changedMode = true
+        await props.refreshBinding()
+        feedback(result)
         result.wafBackups?.filter(b => b?.snapshot).forEach(download)
       }
       busy.value = 'sync_assets'
@@ -135,36 +171,41 @@ async function run(name) {
       } while (offset != null)
     }
     completed.value = name
-    await readStatus()
+    await props.refreshBinding()
   } catch (err) {
-    problem.value = {
-      ...err.details,
-      code: err.message,
-      retry: completed.value ? null : busy.value === 'provision' ? 'preview' : busy.value
-    }
+    await failed(err, changedMode === true)
   } finally {
     busy.value = ''
     if (changedMode !== undefined) emit('mode', changedMode)
   }
 }
-async function rollback() {
-  if (props.dirty || busy.value) return
-  restore.value = false
-  if (await modal.value.confirm(t('svRollback'), props.form.visitor_only_hosts, t('svWarning')))
-    run('rollback')
+async function previewRollback(choice) {
+  const revision = ++previewRevision
+  restore.value = choice
+  rollbackPlan.value = null
+  rollbackError.value = ''
+  try {
+    const plan = await call('rollback', { dryRun: true, restoreWorkerMode: choice })
+    if (revision === previewRevision) rollbackPlan.value = { ...plan, choice }
+  } catch (err) {
+    if (revision !== previewRevision) return
+    rollbackError.value = t(staticError(err.message) || 'svFailure')
+    if (err.message === 'binding_changed') modal.value?.cancel()
+    await failed(err)
+  }
 }
-watch(
-  [() => props.locked, () => props.baseline],
-  () => {
-    if (!props.locked)
-      readStatus().catch((err) => {
-        problem.value = { code: err.message }
-      })
-  },
-  { immediate: true }
-)
+async function rollback() {
+  if (props.dirty || busy.value || !props.bound) return
+  preview.value = null
+  previewRollback(true)
+  const confirmed = await modal.value.confirm(t('svRollbackChoice'), status.value.publishedHosts?.join(', '), t('svWarning'))
+  previewRevision++
+  const plan = rollbackPlan.value
+  if (confirmed && props.bound && plan?.choice === restore.value) await run('rollback', plan.choice)
+}
 watch([() => props.dirty, () => props.report], () => {
   preview.value = problem.value = completed.value = progress.value = null
+  feedback(null)
 })
 const date = (value) => (value ? new Date(value).toLocaleString() : '—')
 </script>
@@ -213,8 +254,9 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         <div class="grid min-w-0 gap-3 sm:grid-cols-2">
           <label data-setting-id="static_visitor_r2_bucket"
             >{{ t('svBucket')
-            }}<input v-model.trim="c.static_visitor_r2_bucket" class="setting-input" maxlength="63" />
-            <span class="hint block">{{ t('svBucketHint') }}</span></label
+            }}<input v-model.trim="c.static_visitor_r2_bucket" class="setting-input" :aria-invalid="bucketInvalid" />
+            <span class="hint block">{{ t('svBucketHint') }}</span>
+            <span v-if="bucketInvalid" role="alert" class="block text-xs text-rose-700 dark:text-rose-300">{{ t('svInvalidBucket') }}</span></label
           >
           <label
             >{{ t('svRegion')
@@ -263,12 +305,11 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         </select>
       </label>
       <p class="tabular-nums">
-        {{ t('svWrites') }} · {{ writes.total.toLocaleString() }} / 1,000,000 · {{ writes.pct }}%
+        {{ t('svWrites', { count }) }} · {{ writes.classA.toLocaleString() }} / {{ writes.limits.classA.toLocaleString() }}
       </p>
-      <progress class="w-full accent-emerald-600" :value="writes.total" max="1000000" />
-      <p v-if="info.monthlyWrites" class="hint">
-        {{ t('svActual') }} · {{ actual.serverCount }} · {{ actual.total.toLocaleString() }} / 1,000,000 ·
-        {{ actual.pct }}%
+      <progress class="w-full accent-emerald-600" :value="writes.classA" :max="writes.limits.classA" />
+      <p v-if="count !== STATIC_BASELINE_SERVER_COUNT && baselineWrites !== writes.classA" class="hint">
+        {{ t('svBaseline', { writes: baselineWrites.toLocaleString() }) }}
       </p>
       <template v-if="bound">
         <label class="flex items-center gap-2"
@@ -279,6 +320,9 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
     </fieldset>
 
     <div v-if="bound" class="space-y-1 rounded-lg bg-muted p-3 tabular-nums">
+      <p v-if="status.bucket">{{ t('svPublishedTarget', {
+        bucket: status.bucket, region: status.jurisdiction || t('stateDefault'), version: status.bindingVersion ?? '—'
+      }) }}</p>
       <p>{{ t('svPushTime') }} · {{ date(status.lastPushAt) }}</p>
       <p>{{ t('svSyncTime') }} · {{ date(status.lastAssetSyncAt) }}</p>
       <p>{{ t('svCounts') }} · {{ status.assetCount || 0 }} / {{ status.serversCount || 0 }}</p>
@@ -319,7 +363,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
           ><StitchCheckbox v-model="force" />{{ t('svForce') }}</label
         >
         <div class="flex flex-wrap gap-2">
-          <button type="button" class="action" :class="{ primary: preview || !bound }" @click="run(preview ? 'provision' : 'preview')">
+          <button type="button" class="action" @click="run(preview ? 'provision' : 'preview')">
             {{ t(preview ? 'svConfirm' : bound ? 'svReplan' : 'svPreview') }}
           </button>
           <template v-if="bound">
@@ -340,8 +384,16 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       </div>
     </div>
     <p v-if="completed" role="status">{{ t('svDone') }}</p>
+    <p v-if="warnings.includes('invalid_handoff_meta')" class="notice" role="alert">{{ t('svMetaWarning') }}</p>
+    <button v-for="b in backups" :key="b.id" class="action" @click="download(b)">{{ t('svBackupDownload') }} · {{ b.zoneName || b.filename }}</button>
     <div v-if="problem" role="alert" class="notice space-y-1">
       <strong>{{ t(staticError(problem.code) || 'svFailure') }}</strong>
+      <div v-if="incomplete" class="space-y-2 rounded-lg bg-rose-50 p-3 text-rose-900 dark:bg-rose-950 dark:text-rose-100">
+        <strong>{{ t('svRecovery') }}</strong>
+        <p v-for="(item, index) in failures" :key="index" class="rounded-md border border-rose-500/30 p-2 wrap-anywhere">
+          {{ item.resource }} · {{ item.target }} · {{ item.error }}
+        </p>
+      </div>
       <p v-if="problem.details?.service">{{ problem.details.service }}</p>
       <p v-if="problem.details?.zoneName">{{ problem.details.zoneName }} · {{ problem.details.used }} / {{ problem.details.limit }}</p>
       <button v-if="['svZone', 'svWorkerPermission'].includes(staticError(problem.code))" type="button" class="action" @click="$emit('wizard')">{{ t('svUpgrade') }}</button>
@@ -364,11 +416,15 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
     >
       {{ t('svRollback') }}
     </button>
-    <DangerConfirmModal ref="modal"
-      ><label class="flex items-center gap-2"
-        ><StitchCheckbox v-model="restore" />{{ t('svRestore') }}</label
-      ></DangerConfirmModal
-    >
+    <DangerConfirmModal ref="modal" :confirm-label="t(restore ? 'svRollback' : 'svDetachOnly')"
+      :confirm-disabled="!rollbackPlan || dirty || !bound">
+      <SegmentedControl :model-value="restore" :aria-label="t('svRollbackChoice')" @update:model-value="previewRollback"
+        :options="[{ value: true, label: t('svRestore') }, { value: false, label: t('svDetachOnly') }]" />
+      <p role="status" class="rounded-lg bg-muted p-3">{{ t(restore ? 'svRestoreImpact' : 'svDetachImpact') }}</p>
+      <p v-if="rollbackError" class="notice" role="alert">{{ rollbackError }}</p>
+      <p v-else-if="!rollbackPlan" class="hint">{{ t('loading') }}</p>
+      <p v-else-if="rollbackPlan.warnings?.includes('invalid_handoff_meta')" role="alert" class="notice">{{ t('svMetaWarning') }}</p>
+    </DangerConfirmModal>
   </CollapsibleSection>
 </template>
 
@@ -377,13 +433,6 @@ section :deep(.action) {
   white-space: normal;
   min-height: 2.75rem;
   height: auto;
-}
-section .action.primary {
-  background: var(--color-emerald-700);
-  color: white;
-}
-section .action.primary:hover {
-  background: var(--color-emerald-800);
 }
 section .hint {
   font-size: 12px;

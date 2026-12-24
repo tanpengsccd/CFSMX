@@ -375,7 +375,7 @@ const loadServer = async ({ initial = false } = {}) => {
   if (initial) loading.value = true
   errorMsg.value = ''
   try {
-    const data = await fetchServerDetail(serverId.value, apiIndex.value)
+    const data = await fetchServerDetail(serverId.value, apiIndex.value, { refresh: !initial })
     if (destroyed || request !== loadRequest) return
     closeSocket()
     observeShield(apiIndex.value, data.shield)

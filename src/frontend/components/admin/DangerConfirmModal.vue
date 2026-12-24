@@ -3,6 +3,7 @@ import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 import { t } from '../../utils/i18n.js'
 
+defineProps({ cancelLabel: String, confirmLabel: String, confirmDisabled: Boolean })
 const dialog = ref(null)
 const request = ref(null)
 const typed = ref('')
@@ -22,7 +23,7 @@ function confirm(title, target, impact, word = '', warning = '') {
   return new Promise(resolve => { settle = resolve })
 }
 onBeforeUnmount(() => finish(false))
-defineExpose({ confirm })
+defineExpose({ confirm, cancel: () => finish(false) })
 </script>
 
 <template>
@@ -39,9 +40,9 @@ defineExpose({ confirm })
         <input v-model="typed" autocomplete="off" class="mt-1 block w-full rounded-lg border border-input bg-background p-2">
       </label>
       <div class="flex flex-wrap justify-end gap-2">
-        <button type="button" autofocus class="rounded-lg border border-border px-4 py-2" @click="finish(false)">{{ t('cancelBtn') }}</button>
+        <button type="button" autofocus class="rounded-lg border border-border px-4 py-2" @click="finish(false)">{{ cancelLabel || t('cancelBtn') }}</button>
         <button type="button" class="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white disabled:opacity-50 dark:bg-rose-300 dark:text-slate-950"
-          :disabled="typed !== request.word" @click="finish(true)">{{ request.title }}</button>
+          :disabled="confirmDisabled || typed !== request.word" @click="finish(true)">{{ confirmLabel || request.title }}</button>
       </div>
     </div>
   </dialog>

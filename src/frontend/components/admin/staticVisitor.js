@@ -1,4 +1,11 @@
-import { STATIC_VISITOR_DEFAULTS } from '../../../shared/staticVisitor.js'
+import { STATIC_VISITOR_DEFAULTS, validateStaticPatch } from '../../../shared/staticVisitor.js'
+
+export function validBucket(static_visitor_r2_bucket) {
+  try {
+    validateStaticPatch({ static_visitor_r2_bucket }, {})
+    return true
+  } catch { return false }
+}
 
 export function visitorSettings(settings) {
   const fields = Object.keys(STATIC_VISITOR_DEFAULTS).filter(
@@ -38,6 +45,8 @@ export async function syncAssets(call, force, progress) {
 }
 
 const errors = {
+  svChanged: 'binding_changed',
+  settingsConflict: 'settings_conflict',
   svActivate: 'r2_not_enabled',
   svCredentials: 'missing_credentials token_missing_r2_permission permission_denied',
   svBinding: 'domain_disabled',

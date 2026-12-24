@@ -2,6 +2,7 @@
 import { Icon } from '@iconify/vue'
 import { computed, nextTick, ref } from 'vue'
 import { isValidFqdn, parseDdnsDomains } from '../../utils/adminApi.js'
+import { showAdminToast } from '../../composables/useAdminSession.js'
 import { t } from '../../utils/i18n.js'
 
 const props = defineProps({
@@ -12,6 +13,8 @@ const props = defineProps({
   validate: { type: Function, default: isValidFqdn },
   label: String,
   hint: String,
+  protectedHosts: { type: Array, default: () => [] },
+  lockReason: String,
   disabled: { type: Boolean, default: false }
 })
 
@@ -22,7 +25,8 @@ const draft = defineModel('draft', { type: String, default: '' })
 const composing = ref(false)
 const invalidHint = ref('')
 
-const domains = computed(() => parseDdnsDomains(props.modelValue))
+const protectedSet = computed(() => new Set(parseDdnsDomains(props.protectedHosts)))
+const domains = computed(() => [...new Set([...parseDdnsDomains(props.modelValue), ...protectedSet.value])])
 
 const commitDraft = () => {
   if (props.disabled || composing.value) return false
@@ -50,6 +54,7 @@ const commitDraft = () => {
 
 const removeDomain = (target) => {
   if (props.disabled) return
+  if (protectedSet.value.has(target)) return showAdminToast(props.lockReason, 'error')
   const next = domains.value.filter(d => d !== target)
   emit('update:modelValue', next.join(','))
 }
@@ -100,8 +105,13 @@ defineExpose({
         class="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border bg-muted/70 px-2 py-0.5 font-mono text-xs font-medium text-foreground"
       >
         <span class="wrap-anywhere">{{ fqdn }}</span>
+        <button v-if="protectedSet.has(fqdn)" type="button" :aria-label="fqdn + ' · ' + lockReason"
+          class="inline-flex size-8 shrink-0 cursor-not-allowed items-center justify-center rounded text-amber-800 dark:text-amber-200"
+          @click.stop="removeDomain(fqdn)">
+          <Icon icon="tabler:lock" width="14" />
+        </button>
         <button
-          v-if="!disabled"
+          v-else-if="!disabled"
           type="button"
           class="inline-flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-rose-500/15 hover:text-rose-500"
           :aria-label="`Remove ${fqdn}`"

@@ -613,7 +613,9 @@ test('实际进度与预估标尺叠加，项目和桶用量留在对应行', as
   assert.equal(rows.length, 9)
   for (const row of rows.slice(0, 3)) assert.match(row, /quota-dash.*z-20.*z-10/s)
   assert.match(rows[0], /width:10%.*width:5%.*bg-emerald-500.*demo.*25\.0%/s)
-  assert.match(rows[1], /bg-amber-500/)
+  // 低于 15 万行噪声下限，超过估算两倍也应保持正常。
+  assert.match(rows[1], /bg-emerald-500/)
+  assert.doesNotMatch(rows[1], /bg-amber-500|Warning|预警/)
   assert.match(rows[2], /bg-rose-500/)
   assert.match(rows[3], /width:0%/)
   assert.match(rows[7], /bg-amber-500.*123/s)
@@ -679,4 +681,184 @@ test('DDNS 通知从双层 inert 区域冒泡，等待两层动画后再聚焦',
 test('托管能力容器沿圆角裁切内容，背景不渗入半透明边框', () => {
   const source = readFileSync(new URL('../src/frontend/components/admin/AdminSettingsView.vue', import.meta.url), 'utf8')
   assert.match(source, /\.routing\.setting-section\s*\{[^}]*overflow-clip[^}]*bg-clip-padding/)
+})
+
+async function setupView(name, props = {}) {
+  const view = await loadView(name)
+  let state
+  const app = createSSRApp({
+    ...view,
+    setup(props, ctx) {
+      state = view.setup(props, ctx)
+      return state
+    }
+  }, props)
+  app.use(createRouter({ history: createMemoryHistory(), routes: [] })).provide('appState', {})
+  await renderToString(app)
+  return state
+}
+
+test('设置保护所有已发布标签，三处图片统一校验并移除上传，冲突须显式重载', async () => {
+  const state = await setupView('AdminSettingsView')
+  const hosts = ['one.example.com', 'two.example.com']
+  state.binding.value = { status: { publishedHosts: hosts } }
+  assert.equal(state.bound.value, true)
+  const html = await render('DdnsDomainTagInput', {
+    protectedHosts: state.publishedHosts.value, lockReason: 'Locked', modelValue: hosts[0] + ',draft.example.com'
+  })
+  assert.equal(html.match(/ · Locked/g)?.length, 2)
+  assert.match(html, /Remove draft.example.com/)
+  assert.doesNotMatch(html, /Remove (one|two)/)
+  state.binding.value = { status: { publishedHosts: [] } }
+  assert.equal(state.bound.value, false)
+  for (const key of ['favicon', 'custom_bg', 'custom_bg_mobile']) {
+    for (const [value, invalid] of [['', false], ['/site.png', false], ['https://example.com/bg.jpg', false],
+      ['data:bad', true], ['//example.com/image', true], ['javascript:void(0)', true]]) {
+      state.form[key] = value
+      assert.equal(state.invalidImage(key), invalid)
+    }
+  }
+  const source = component('AdminSettingsView')
+  assert.match(source, /settings_conflict[\s\S]*rollback_required[\s\S]*invalid_image_url/)
+  assert.match(source, /v-if="conflict"[^]*@click="loadSettings"/)
+  assert.doesNotMatch(source + read('utils/adminApi.js'), /adminUploadImage|handleUpload|\/api\/upload|type="file"/)
+})
+
+test('只有指定 403 启动复验，重试保留原实例和原请求，密码只在顶层', async t => {
+  const { adminPost, registerPasswordPrompt } = await import('../src/frontend/utils/adminApi.js')
+  const { http } = await import('../src/frontend/utils/http.js')
+  let response, prompts = 0
+  const payload = { action: 'save_settings', settings: { site_title: 'Before' } }
+  const calls = []
+  t.mock.method(http, 'postByIndex', async (path, body, index) => {
+    assert.equal(path, '/admin/api')
+    assert.equal(index, 2)
+    calls.push(body)
+    return body.verify_admin_password ? { status: 200 } : response
+  })
+  t.after(registerPasswordPrompt((site, send) => {
+    prompts++
+    assert.equal(site, 2)
+    payload.settings.site_title = 'After'
+    return send('demo_token_placeholder')
+  }))
+  for (response of [{ status: 403, error: 'full_scope_required' }, { status: 401, error: 'password_verification_required' }]) {
+    assert.equal(await adminPost(payload, 2), response)
+  }
+  assert.equal(prompts, 0)
+  response = { status: 403, error: 'password_verification_required' }
+  assert.equal((await adminPost(payload, 2)).status, 200)
+  assert.equal(prompts, 1)
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls[3], { action: 'save_settings', settings: { site_title: 'Before' }, verify_admin_password: 'demo_token_placeholder' })
+  assert.equal(payload.verify_admin_password, undefined)
+  // 嵌入后台会隐藏导航，但密码复验不能随导航一起卸载。
+  assert.match(read('App.vue'), /<AdminSessionDialogs v-if="showApp && isLoggedIn && !visitorPreviewMode"/)
+  assert.doesNotMatch(component('AdminSessionDialogs'), /localStorage|sessionStorage|console\.|v-model/)
+})
+
+test('脏设置可在设置内切换，离开须同意，卸载时清除刷新守卫', async t => {
+  const { registerLeavePrompt } = await import('../src/frontend/composables/useAdminSession.js')
+  const { settingsDirty, navigateAdmin, activeAdminTab, canLeaveSettings } = useAdminSession()
+  const start = activeAdminTab.value
+  t.after(() => { settingsDirty.value = false; activeAdminTab.value = start })
+  let allow = false, prompts = 0
+  t.after(registerLeavePrompt(() => { prompts++; return allow }))
+  settingsDirty.value = true
+  assert.equal(await navigateAdmin('account'), true)
+  assert.equal(prompts, 0)
+  assert.equal(await navigateAdmin('database'), false)
+  assert.equal(activeAdminTab.value, 'account')
+  allow = true
+  assert.equal(await navigateAdmin('database'), true)
+  settingsDirty.value = false
+  assert.equal(await canLeaveSettings(), true)
+  assert.equal(prompts, 2)
+  assert.match(component('AdminSettingsView'), /addEventListener\('beforeunload'[^]*onBeforeUnmount\([^]*removeEventListener\('beforeunload'/)
+  assert.match(component('AdminSidebar'), /await canLeaveSettings\(\)/)
+  assert.match(read('App.vue'), /onAdminLogout[^]*await canLeaveSettings\(\)/)
+})
+
+test('WAF 槽位溢出仅禁应用，全部区域须预检通过，恢复不限 5 条', async () => {
+  const state = await setupView('RulesSummaryPanel')
+  const zone = { success: true, zoneName: 'example.com', preflight: { zone: true, custom: true, rate: true },
+    custom: { diff: {} }, rate: { diff: {} }, slotStatus: { overflow: true, used: 6, limit: 5 } }
+  state.result.value = zone
+  state.reviewed.value = true
+  assert.equal(state.canRemove.value, true)
+  assert.equal(state.canApply.value, false)
+  state.result.value.visitorZones = [{ ...zone, success: false }]
+  assert.equal(state.canRemove.value, false)
+  state.result.value = { ...zone, slotStatus: { used: 9, limit: null, overflow: false }, visitorZones: [] }
+  state.restore.value = { dryRun: true }
+  assert.equal(state.canApply.value, true)
+  assert.match(component('RulesSummaryPanel'), /slotStatus\?\.limit == null/)
+})
+
+test('R2 开关、回退预览、恢复明细与桶名校验遵循共享契约', async () => {
+  const { validBucket, visitorSettings, staticError } = await import('../src/frontend/components/admin/staticVisitor.js')
+  const { estimateQuota } = await import('../src/shared/quotaEstimator.js')
+  for (const value of ['', '-abc', 'ab', 'Aaa', 'aa-', 'a'.repeat(64)]) assert.equal(validBucket(value), false)
+  for (const value of ['a-1', 'a'.repeat(63)]) assert.equal(validBucket(value), true)
+  const config = visitorSettings({ static_visitor_mode: 'static', static_visitor_enabled: 'false' })
+  const form = { visitor_only_hosts: 'status.example.com', is_public: true }
+  const state = await setupView('StaticVisitorPanel', { config, form, info: {}, serverCount: 50 })
+  assert.equal(state.restore.value, true)
+  assert.equal(state.writes.value.classA, 0)
+  assert.equal(staticError('binding_changed'), 'svChanged')
+  state.problem.value = { details: { recoveryIncomplete: true, recoveryFailures: [{ resource: 'DNS' }] } }
+  assert.equal(state.incomplete.value, true)
+  assert.equal(state.failures.value[0].resource, 'DNS')
+  const panel = component('StaticVisitorPanel')
+  assert.match(panel, /dryRun: true, restoreWorkerMode: choice/)
+  assert.match(panel, /plan\?\.choice === restore.value[^]*run\('rollback', plan.choice\)/)
+  assert.match(panel, /dryRun: false, restoreWorkerMode: rollbackChoice/)
+  assert.match(panel, /invalid_handoff_meta/)
+  assert.match(component('AdminSettingsView'), /jumpToSetting\('static_visitor_r2_bucket', 'cloudflare'\)/)
+  const quota = await setupView('CloudflareQuotaPanel', { draft: { ...config, ...form }, counts: { actualServerCount: 50 } })
+  assert.equal(quota.estimate.value.classA, 0)
+  const account = await setupView('CloudflareQuotaPanel', {
+    draft: {}, usage: { actualServerCount: 1, workers: { requests: 90000 }, workersProject: { requests: 100 } }
+  })
+  assert.equal(account.rows.value[0].critical, true)
+  assert.equal((await setupView('ArchiveMaintenance')).archiveMiB, (estimateQuota({}, 50).archiveGrowthBytes / 1048576).toFixed(2))
+})
+
+test('拓扑紧凑展示完整短域名，自填团队域名免查组织，主题预览直用返回地址', async () => {
+  const { routePlan } = await import('../src/frontend/components/admin/cloudflare.js')
+  const { themeCacheLabel } = await import('../src/frontend/utils/themeOptions.js')
+  const draft = { cf_access_enabled: true, cf_access_team_domain: 'team.example.com', visitor_only_hosts: 'status.example.com', agent_report_hosts: 'ingest.example.com' }
+  assert.equal(routePlan(draft).required.includes('accessOrg'), false)
+  assert.equal(routePlan({ ...draft, cf_access_team_domain: '' }).required.includes('accessOrg'), true)
+  const state = await setupView('CloudflareArchitectureDiagram', { draft, saved: draft })
+  assert.equal(state.open.value, false)
+  for (const host of [draft.visitor_only_hosts, draft.agent_report_hosts]) assert.ok(state.graph.value.nodes.some(n => n.sub === host))
+  assert.match(themeCacheLabel('builtin', 'en'), /cache/)
+  const theme = component('AdminThemeStoreView')
+  assert.match(theme, /window.open\(res.data.preview_url,/)
+  assert.doesNotMatch(theme, /JWT_TOKEN|bg-emerald-600\b/)
+  assert.equal(theme.match(/border-emerald-600\/50 bg-emerald-50/g)?.length, 4)
+})
+
+test('双语词典对齐，备份告警、日期、窄屏徽章、Toast 和预加载满足界面约定', async () => {
+  const baseZh = (await import('../src/frontend/locales/zh.js')).default
+  const baseEn = (await import('../src/frontend/locales/en.js')).default
+  for (const [a, b] of [[baseZh, baseEn], [settingsZh, settingsEn], [zh, en]]) {
+    assert.deepEqual(Object.keys(a).sort(), Object.keys(b).sort())
+  }
+  for (const locale of [zh, en]) {
+    assert.match(locale.dbBackupDesc, /Telegram.*Webhook/)
+    assert.ok(locale.importSkipped && locale.importTrust && locale.trafficNextResetDate)
+    assert.match(locale.archiveSize, /\{size\}.*70–80 MiB/)
+  }
+  const detail = read('components/ServerDetailContent.vue')
+  assert.match(detail, /forecast.value.hasLimit && forecast.value.willExceedBeforeReset/)
+  assert.match(detail, /showExhaustion \? 'trafficExhaustDate' : 'trafficNextResetDate'/)
+  assert.match(detail, /onBeforeUnmount\(\(\) => clearTimeout\(copyResetTimer\)\)/)
+  assert.match(read('App.vue'), /bg-rose-50 text-rose-900[^]*bg-emerald-50 text-emerald-900/)
+  assert.match(await render('CloudflareQuotaPanel', { draft: {}, counts: { actualServerCount: 50 } }), /whitespace-nowrap shrink-0[^>]*>50 (nodes|台节点)/)
+  const { resolveDependencies } = (await import('../vite.config.js')).default.build.modulePreload
+  const deps = ['static/index-demo.js', 'static/vue-vendor-demo.js', 'static/index-demo.css']
+  assert.deepEqual(resolveDependencies('', deps, { hostType: 'js' }), deps.slice(1))
+  assert.deepEqual(resolveDependencies('', deps, { hostType: 'html' }), deps)
 })

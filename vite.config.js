@@ -103,6 +103,12 @@ export default defineConfig({
     }
   },
   build: {
+    // 动态分包会反向引用已执行的入口。避免 WebKit 再为该入口插入 modulepreload。
+    modulePreload: {
+      resolveDependencies: (_file, deps, { hostType }) => hostType === 'js'
+        ? deps.filter(dep => !/^static\/index-[^/]+\.js$/.test(dep))
+        : deps
+    },
     manifest: true,
     outDir: 'dist',
     assetsDir: 'static',

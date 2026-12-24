@@ -1,5 +1,5 @@
 import { aggregateArchive } from '../../shared/latencyArchiveRollup.js'
-import { staticMode, snapshot, historyFile, snapshotGeneratedAt } from './staticMode.js'
+import { staticMode, snapshot, historyFile, snapshotGeneratedAt, snapshotRevision, recentServers } from './staticMode.js'
 import { subscriptionFrame } from '../../utils/liveSubscription.js'
 import { safeStorage } from './safeStorage.js'
 import { observeShield, shieldEpoch, shields } from './shieldMonitor.js'
@@ -65,8 +65,14 @@ const HISTORY_CACHE_TTL_MS = 15_000
 const historyCache = new Map()
 const historyInFlight = new Map()
 let historyGeneration = 0
+let historyAbort
+let listRevision = 0
+let initialStaticConfig = true
+const disabledHistory = () => ({ rows: [], points: [], staticHistoryDisabled: true })
 
 export const resetConfigCache = () => {
+  listRevision++
+  initialStaticConfig = true
   listConfig.clear()
   clearHistoryCache()
   cachedSiteConfigs = null
@@ -159,6 +165,36 @@ export const loadSiteConfigsOnce = async () => {
 }
 
 
+// 首次复用启动配置。每轮列表刷新都复查开关，任一快照明确关闭即停用历史。
+async function readStaticList(reuse = false) {
+  const recent = reuse && recentServers()
+  if (recent) return recent
+  const revision = ++listRevision
+  const cached = cachedSiteConfigs?.[0]
+  const config = initialStaticConfig && cached || fetchConfig(location.origin, 0)
+  initialStaticConfig = false
+  // 两个快照独立发布。收到任一关闭信号时立即撤掉曲线，不等待另一个慢请求。
+  let disabled = false
+  function observe(result) {
+    if (revision !== listRevision || disabled) return result
+    if (result.data?.historyEnabled === false || result.data?.static_history_enabled === false) {
+      disabled = true
+      cachedSiteConfigs = [{ ...cached, data: { ...cached?.data, static_history_enabled: false } }]
+      clearHistoryCache()
+      snapshotRevision.value++
+    }
+    return result
+  }
+  const [list, settings] = await Promise.all([snapshot('servers').then(observe), Promise.resolve(config).then(observe)])
+  if (revision !== listRevision) return list
+  const data = { ...(settings.data || cached?.data) }
+  if (disabled || (!list.data && cached?.data?.static_history_enabled === false)) data.static_history_enabled = false
+  if (list.data?.refreshSec) data.static_refresh_sec = list.data.refreshSec
+  cachedSiteConfigs = [{ ...(settings.data ? settings : cached), data }]
+  if (!disabled) snapshotRevision.value++
+  return list
+}
+
 // Claim the one-shot token synchronously. Only the originating site may redeem it,
 // and concurrent callbacks for the same challenge share the response.
 export const exchangeTurnstileToken = (apiIndex, token) => {
@@ -199,7 +235,7 @@ export const updateCachedThemeOptions = (nextThemeOptions, apiIndex = 0) => {
  */
 export const fetchServersAll = async (index) => {
   const options = { includeAuth: true, autoRedirect: true }
-  const results = staticMode ? [await snapshot('servers')] : index === undefined
+  const results = staticMode ? [await readStaticList()] : index === undefined
     ? await http.getAll('/api/servers', options)
     : [await http.getByIndex('/api/servers', index, options)]
 
@@ -327,10 +363,10 @@ export const fetchServersAll = async (index) => {
 /**
  * 3. GET /api/server?id=<id> — standalone detail page only.
  */
-export const fetchServerDetail = async (id, apiIndex = 0) => {
+export const fetchServerDetail = async (id, apiIndex = 0, { refresh = false } = {}) => {
   let result
   if (staticMode) {
-    const list = await snapshot('servers', true)
+    const list = await readStaticList(!refresh)
     const server = list.data?.servers?.find(item => String(item.id) === String(id))
     result = { ...list, data: server && { ...server, server, sysConfig: list.data.sysConfig, latestReportUpdates: [] } }
   } else result = await http.getByIndex(`/api/server?id=${encodeURIComponent(id)}`, apiIndex, {
@@ -362,16 +398,18 @@ export const fetchServerDetail = async (id, apiIndex = 0) => {
 export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiIndex = 0, { force = false } = {}) => {
   if (staticMode) {
     if (cachedSiteConfigs?.[0]?.data?.static_history_enabled === false) {
-      return { rows: [], points: [], staticHistoryDisabled: true }
+      return disabledHistory()
     }
     const archive = hours >= 720
     const file = archive ? historyFile(id).replace('history/', 'archive/') : historyFile(id)
     const key = 'snapshot:' + file
+    const generation = historyGeneration
     let entry = historyCache.get(key)
     if (force || !entry || Date.now() - entry.at >= (archive && !entry.staticHistoryPending ? 1800000 : HISTORY_CACHE_TTL_MS)) {
       if (!historyInFlight.has(key)) {
-        const generation = historyGeneration
-        const pending = snapshot(file).then(result => {
+        historyAbort ??= new AbortController()
+        const pending = snapshot(file, historyAbort.signal).then(result => {
+          if (generation !== historyGeneration) return null
           const staticHistoryPending = result.status === 404
           if (result.error && !staticHistoryPending) throw new Error(result.error)
           const value = { data: result.data, staticHistoryPending, at: Date.now() }
@@ -384,6 +422,7 @@ export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiInde
         historyInFlight.set(key, pending)
       }
       entry = await historyInFlight.get(key)
+      if (generation !== historyGeneration) return disabledHistory()
     }
     const raw = entry.data?.servers ? entry.data.servers[id] : entry.data?.points
     const rows = Array.isArray(raw) ? raw : []
@@ -461,6 +500,11 @@ export const fetchHistoryAll = async (id, hours = DEFAULT_HISTORY_HOURS, apiInde
 
 export const clearHistoryCache = () => {
   historyGeneration++
+  if (staticMode) {
+    historyAbort?.abort()
+    historyAbort = null
+    historyInFlight.clear()
+  }
   historyCache.clear()
 }
 

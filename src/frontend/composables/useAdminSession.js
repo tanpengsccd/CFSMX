@@ -28,6 +28,17 @@ const activeAdminTab = ref('servers') // 'servers' | 'settings' | 'account' | 'a
 const activeSettingsSection = ref('display') // 'display' | 'notifications' | 'cloudflare' | 'security' | 'ping'
 const settingsGroupExpanded = ref(true)
 const selectedApiIndex = ref(0)
+const settingsDirty = ref(false)
+let confirmLeave
+export function registerLeavePrompt(prompt) {
+  confirmLeave = prompt
+  return () => { if (confirmLeave === prompt) confirmLeave = null }
+}
+export async function canLeaveSettings() {
+  return !settingsDirty.value || !!(await confirmLeave?.())
+}
+export const keepsSettings = tab => tab === 'settings' || tab === 'account'
+
 
 // Cmd+K Settings Quick Search & Highlight State
 const settingsPaletteOpen = ref(false)
@@ -59,7 +70,8 @@ export const useAdminSession = () => {
     sidebarExpanded.value = !sidebarExpanded.value
   }
 
-  const navigateAdmin = (tab, settingsSection = '') => {
+  const navigateAdmin = async (tab, settingsSection = '') => {
+    if (settingsDirty.value && !keepsSettings(tab) && !await canLeaveSettings()) return false
     activeAdminTab.value = tab
     if (tab === 'settings') {
       settingsGroupExpanded.value = true
@@ -68,6 +80,7 @@ export const useAdminSession = () => {
       }
     }
     mobileSidebarOpen.value = false
+    return true
   }
 
   const openSettingsPalette = () => {
@@ -87,7 +100,8 @@ export const useAdminSession = () => {
     }, 2600)
   }
 
-  const toggleVisitorPreview = () => {
+  const toggleVisitorPreview = async () => {
+    if (!await canLeaveSettings()) return
     visitorPreviewMode.value = !visitorPreviewMode.value
     mobileSidebarOpen.value = false
   }
@@ -111,6 +125,8 @@ export const useAdminSession = () => {
     activeSettingsSection,
     settingsGroupExpanded,
     selectedApiIndex,
+    settingsDirty,
+    canLeaveSettings,
     settingsPaletteOpen,
     highlightedSettingId,
     adminFleetCounts,

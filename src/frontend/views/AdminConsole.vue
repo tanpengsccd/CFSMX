@@ -1,10 +1,10 @@
 <script setup>
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, h, inject, nextTick, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { settingsSections, legacySecurity } from '../components/admin/navigation.js'
 import AdminLoginView from '../components/admin/AdminLoginView.vue'
-import { useAdminSession } from '../composables/useAdminSession.js'
+import { canLeaveSettings, keepsSettings, useAdminSession } from '../composables/useAdminSession.js'
 import { areAdminRouteQueriesEqual, buildAdminRouteQuery, buildConsumedTokenQuery, parseTokenPrefill, resolveAdminTab } from '../utils/adminApi.js'
 import { isChunkLoadError, tryAutoReloadForChunkError } from '../utils/chunkRecovery.js'
 import { t } from '../utils/i18n.js'
@@ -75,6 +75,15 @@ const isLoggedIn = computed(() => Boolean(appState.isLoggedIn.value))
 const showDashboard = computed(() =>
   isLoggedIn.value && (visitorPreviewMode.value || activeAdminTab.value === 'servers')
 )
+
+onBeforeRouteLeave(() => canLeaveSettings())
+onBeforeRouteUpdate(to => {
+  const { tab, apiIndex, edit } = to.query
+  const next = resolveAdminTab(tab) || activeAdminTab.value
+  if (edit || !keepsSettings(next) || (apiIndex != null && Number(apiIndex) !== selectedApiIndex.value)) {
+    return canLeaveSettings()
+  }
+})
 
 let syncingFromRoute = false
 

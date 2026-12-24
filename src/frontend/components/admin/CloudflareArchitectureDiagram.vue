@@ -5,15 +5,12 @@ import { routePlan, allPermissions } from './cloudflare.js'
 import { flash, jumpToSetting } from './settingFocus.js'
 const props = defineProps({ draft: Object, saved: Object, report: Object, count: Number })
 const zh = computed(() => currentLang.value === 'zh')
-const small = window.matchMedia('(max-width:767px),(max-height:500px)')
-const open = ref(!small.matches),
+const open = ref(false),
   live = ref(false),
   bar = ref(),
   top = ref(0)
-const resize = () => (open.value = !small.matches)
 let observer
 onMounted(() => {
-  small.addEventListener('change', resize)
   const header = document.querySelector('[data-app-header]')
   if (header) {
     observer = new ResizeObserver(() => (top.value = header.getBoundingClientRect().height))
@@ -22,7 +19,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   observer?.disconnect()
-  small.removeEventListener('change', resize)
 })
 const dirty = computed(() => JSON.stringify(props.draft) !== JSON.stringify(props.saved))
 const state = computed(() => (live.value && dirty.value ? props.saved : props.draft))
@@ -63,8 +59,10 @@ const graph = computed(() => {
     visitor = 'visitor_host_mode',
     agent = 'agent_host_mode'
   const own = label('独立 Host ☆', 'Dedicated ☆')
-  const host = (raw, fallback) =>
-    (raw || fallback || '—').split(',')[0].replace(/^(.{4}).{3,}(.{4})$/, '$1…$2')
+  const host = (raw, fallback) => {
+    const name = (raw || fallback || '—').split(',')[0]
+    return name.length <= 22 ? name : name.slice(0, 10) + '…' + name.slice(-11)
+  }
   node(0, 6, 20, 122, label('管理员', 'Admin'), 'Login', admin)
   node(1, 6, 89, 122, label('游客', 'Visitor'), s.is_public === 'true' ? 'Public' : 'Private', visitor)
   node(2, 6, 158, 122, (props.count ?? '—') + ' VPS', label('探针', 'Agents'), agent)
@@ -102,7 +100,7 @@ const graph = computed(() => {
     'Zero Trust',
     s.cf_access_scope === 'whole_host' ? 'Host' : '/admin*',
     'cf_access_enabled',
-    ['access', 'accessOrg'],
+    plan.value.required.includes('accessOrg') ? ['access', 'accessOrg'] : ['access'],
     s.cf_access_enabled
   )
   node(0, 818, 20, 144, 'Turnstile', 'Login', 'sec_turnstile', ['turnstile'], s.login)
@@ -210,7 +208,7 @@ watch(
   >
     <div class="flex items-center gap-1 py-1.5 px-3 text-[11px] whitespace-nowrap">
       <div class="flex flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap">
-        <span v-for="(item, i) in sides" :key="i" :data-side="i" class="h-6 rounded-full bg-muted px-2 py-1">{{
+        <span v-for="(item, i) in sides" :key="i" :data-side="i" class="h-6 shrink-0 rounded-full bg-muted px-2 py-1">{{
           item
         }}</span>
         <span class="px-1" :class="ready === plan.required.length ? 'green' : 'amber'"
@@ -220,7 +218,7 @@ watch(
       <button v-if="dirty" class="h-6 rounded-full bg-muted px-2" :aria-pressed="live" @click="live = !live">
         {{ live ? label('线上实态', 'Live') : label('草稿预览', 'Draft') }} ⇄
       </button>
-      <button class="h-6 font-semibold" :aria-expanded="open" @click="open = !open">
+      <button class="min-h-8 shrink-0 font-semibold" :aria-expanded="open" @click="open = !open">
         {{ open ? label('收起拓扑', 'Collapse') : label('展开拓扑', 'Expand') }} {{ open ? '⌃' : '⌄' }}
       </button>
     </div>
@@ -323,7 +321,7 @@ watch(
                 stroke-width="1.7"
               />
               <text y="-6" class="heading">{{ n.title }}</text>
-              <text y="4">{{ n.sub }}</text>
+              <text y="4" :class="{ 'font-mono': n.title.endsWith(' Host') }">{{ n.sub }}</text>
               <text y="14" :class="n.keys.every(ok) ? 'green' : 'amber'">
                 {{
                   n.keys.length

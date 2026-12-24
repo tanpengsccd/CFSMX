@@ -253,3 +253,44 @@ test('开通前隐藏运维操作，确认后全量同步，错误不显示原�
     'worker_domain_conflict', 'slots', 'zone_account_mismatch', 'zone_unavailable'])
     for (const lang of [zh, en]) assert.ok(lang[staticError(code)] && !lang[staticError(code)].startsWith(code))
 })
+
+test('任一静态快照关闭历史即中止在途分片，恢复时重新取数并丢弃旧曲线', async t => {
+  api.resetConfigCache()
+  t.after(api.resetConfigCache)
+  let config = true, list = true, reads = 0, signal, releaseConfig
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('config.json')) {
+      if (!list) await new Promise(resolve => { releaseConfig = resolve })
+      return Response.json({ static_history_enabled: config })
+    }
+    if (url.endsWith('servers.json')) {
+      return Response.json({ historyEnabled: list, servers: [{ id: 'one', historyShard: 0 }] })
+    }
+    assert.match(url, /history\/s0\.json$/)
+    if (++reads === 2) {
+      signal = init.signal
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    }
+    return Response.json({ servers: { one: [{ timestamp: Date.now(), cpu: reads }] } })
+  })
+  await api.loadSiteConfigsOnce()
+  await api.fetchServersAll()
+  assert.equal((await api.fetchHistoryAll('one')).rows[0].cpu, 1)
+  const pending = api.fetchHistoryAll('one', 1, 0, { force: true })
+  list = false
+  const refresh = api.fetchServersAll()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(signal.aborted, true)
+  assert.equal((await pending).staticHistoryDisabled, true)
+  releaseConfig()
+  await refresh
+  assert.equal((await api.fetchHistoryAll('one', 720)).staticHistoryDisabled, true)
+  list = true
+  config = false
+  await api.fetchServerDetail('one', 0, { refresh: true })
+  assert.equal((await api.fetchHistoryAll('one')).staticHistoryDisabled, true)
+  assert.equal(reads, 2)
+  config = true
+  await api.fetchServersAll()
+  assert.equal((await api.fetchHistoryAll('one')).rows[0].cpu, 3)
+})

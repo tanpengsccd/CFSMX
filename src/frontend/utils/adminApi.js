@@ -1,7 +1,7 @@
 import { hasSplitCredentials, templateKeys } from '../components/admin/cloudflare.js'
 import { adminTabs, settingsSections } from '../components/admin/navigation.js'
 import { getServerIpInfo } from './server.js'
-import { buildAdminEntryUrl, getApiBaseByIndex } from './config.js'
+import { buildAdminEntryUrl } from './config.js'
 import { safeStorage } from './safeStorage.js'
 import { STORAGE } from './constants.js'
 import { http } from './http.js'
@@ -325,13 +325,28 @@ export const normalizeGithubTreeUrl = (value) => {
   }
 }
 
-export const adminPost = (payload, apiIndex = 0, options = {}) => {
-  return http.postByIndex('/admin/api', payload, apiIndex, {
+let passwordPrompt
+export function registerPasswordPrompt(handler) {
+  passwordPrompt = handler
+  return () => { if (passwordPrompt === handler) passwordPrompt = null }
+}
+
+export const needsAdminPassword = res =>
+  res.status === 403 && res.error === 'password_verification_required'
+
+export const adminPost = async (payload, apiIndex = 0, options = {}) => {
+  const prompt = passwordPrompt
+  const send = body => http.postByIndex('/admin/api', body, apiIndex, {
     includeAuth: true,
     includeTurnstileVerified: true,
     autoRedirect: false,
     ...options
   })
+  // 锁定发起时的动作、参数和目标站点，复验期间不再读取可变表单。
+  const body = JSON.parse(JSON.stringify(payload))
+  const result = await send(body)
+  if (!needsAdminPassword(result) || !passwordPrompt || (prompt && prompt !== passwordPrompt)) return result
+  return passwordPrompt(apiIndex, password => send({ ...body, verify_admin_password: password }))
 }
 
 export const saveChangedSettings = (settings, apiIndex) => {
@@ -382,27 +397,6 @@ export const adminLogout = async (apiIndex = 0) => {
   try {
     safeStorage.removeItem(STORAGE.JWT_TOKEN)
   } catch {}
-}
-
-export const adminUploadImage = async (file, type = 'bg', apiIndex = 0) => {
-  const base = getApiBaseByIndex(apiIndex)
-  const formData = new FormData()
-  formData.append('file', file)
-  formData.append('type', type)
-  const headers = {}
-  try {
-    const token = safeStorage.getItem(STORAGE.JWT_TOKEN)
-    if (token) headers.Authorization = `Bearer ${token}`
-  } catch {}
-  const res = await fetch(`${base}/api/upload`, {
-    method: 'POST',
-    headers,
-    body: formData,
-    credentials: 'include'
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) return { error: data?.error || data?.message || `HTTP ${res.status}`, status: res.status }
-  return { data, status: res.status }
 }
 
 export const adminDbAction = async (path, apiIndex = 0, body = {}) => {

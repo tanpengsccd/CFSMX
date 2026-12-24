@@ -6,13 +6,13 @@ let revision = 0
 const pending = shallowRef(null)
 const { navigateAdmin, activeAdminTab, activeSettingsSection, highlightSetting } = useAdminSession()
 
-export function jumpToSetting(id, section = activeSettingsSection.value, tab = 'settings') {
+export async function jumpToSetting(id, section = activeSettingsSection.value, tab = 'settings') {
   if (section?.split('#')[0] === 'security') {
     id = section.split('#')[1] || id || 'sec_report'
     section = 'cloudflare'
   }
-  revision++
-  navigateAdmin(tab, section)
+  const request = ++revision
+  if (!await navigateAdmin(tab, section) || revision !== request) return
   pending.value = { id, tab, section }
 }
 

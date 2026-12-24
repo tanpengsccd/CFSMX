@@ -26,11 +26,12 @@ export const isAdminThemeBypassRequested = (loc = typeof window !== 'undefined' 
   return false
 }
 
-export function themeCacheLabel(value) {
-  if (!value || value === 'builtin') return '内置主题'
-  if (value === 'follow') return '跟随访客主题'
+export function themeCacheLabel(value, lang = 'zh') {
+  const zh = lang === 'zh'
+  if (!value || value === 'builtin') return zh ? '内置主题 · 无外部缓存' : 'Built-in theme · No external cache'
+  if (value === 'follow') return zh ? '跟随访客主题' : 'Follow visitor theme'
   const ref = String(value).split('/tree/')[1]?.split('/')[0]
   return /^[0-9a-f]{40}$/i.test(ref)
-    ? '固定提交 · Worker 缓存 24 小时'
-    : '可变分支或标签 · HTML 缓存 60 秒，资源缓存 1 小时'
+    ? zh ? '固定提交 · Worker 缓存 24 小时' : 'Pinned commit · Worker cache 24 hours'
+    : zh ? '可变分支或标签 · HTML 缓存 60 秒，资源缓存 1 小时' : 'Branch or tag · HTML cached for 60 seconds, assets for 1 hour'
 }

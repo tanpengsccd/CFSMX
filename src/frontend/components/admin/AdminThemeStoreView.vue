@@ -97,23 +97,27 @@ const applyAdminTheme = async (value) => {
     }
     currentAdminTheme.value = res.data?.admin_theme || value
     delete legacyPatch.value.admin_theme
-    showAdminToast('Admin theme saved ✓', 'success')
+    showAdminToast(t('settingsSavedToast'), 'success')
   } finally {
     if (version === generation) busy.value = ''
   }
 }
 
-const previewAdminUrl = async () => {
-  const url = normalizeGithubTreeUrl(customAdminUrl.value)
-  if (!url) { showAdminToast('Invalid GitHub tree URL', 'error'); return }
-  const res = await adminPost({ action: 'start_theme_preview', theme_url: url, scope: 'admin' }, props.apiIndex)
-  if (res.error || !res.data?.preview_url) showAdminToast(res.error || 'Preview failed', 'error')
-  else window.open(res.data.preview_url, '_blank', 'noopener,noreferrer')
+async function previewTheme(rawUrl, scope) {
+  const url = normalizeGithubTreeUrl(rawUrl)
+  if (!url) return showAdminToast(t('invalidTheme'), 'error')
+  const version = generation
+  const res = await adminPost({ action: 'start_theme_preview', theme_url: url, scope }, props.apiIndex)
+  if (generation !== version) return
+  if (res.error || !res.data?.preview_url) return showAdminToast(res.error || t('loadError'), 'error')
+  window.open(res.data.preview_url, '_blank', 'noopener,noreferrer')
 }
+const previewAdminUrl = () => previewTheme(customAdminUrl.value, 'admin')
+const previewVisitorUrl = url => previewTheme(url, 'visitor')
 
 const applyCustomAdmin = async () => {
   const url = normalizeGithubTreeUrl(customAdminUrl.value)
-  if (!url) { showAdminToast('Invalid GitHub tree URL', 'error'); return }
+  if (!url) { showAdminToast(t('invalidTheme'), 'error'); return }
   await applyAdminTheme(url)
 }
 
@@ -136,18 +140,10 @@ const saveVisitorTheme = async (rawUrl, reset = false) => {
     currentThemeUrl.value = themeUrl
     customVisitorUrl.value = themeUrl
     delete legacyPatch.value.theme_url
-    showAdminToast('Visitor theme updated ✓', 'success')
+    showAdminToast(t('settingsSavedToast'), 'success')
   } finally {
     if (version === generation) busy.value = ''
   }
-}
-
-const previewVisitorUrl = async (rawUrl) => {
-  const url = normalizeGithubTreeUrl(rawUrl)
-  if (!url) { showAdminToast('Invalid GitHub tree URL', 'error'); return }
-  const res = await adminPost({ action: 'start_theme_preview', theme_url: url, scope: 'visitor' }, props.apiIndex)
-  if (res.error || !res.data?.preview_url) showAdminToast(res.error || 'Preview failed', 'error')
-  else window.open(res.data.preview_url, '_blank', 'noopener,noreferrer')
 }
 
 const getThemeDesc = (theme) => {
@@ -181,7 +177,7 @@ useSettingFocus(loading)
     <!-- Section 2: Visitor Dashboard Themes -->
     <CollapsibleSection id="visitor_theme" default-open :title="t('themeVisitorTitle')">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
-        <span v-if="currentLang === 'zh'" class="text-muted-foreground">{{ themeCacheLabel(currentThemeUrl) }}</span>
+        <span class="text-muted-foreground">{{ themeCacheLabel(currentThemeUrl, currentLang) }}</span>
         <button v-if="currentThemeUrl" type="button" :disabled="Boolean(busy)" class="h-8 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted" @click="saveVisitorTheme('', true)">
           {{ t('themeResetBuiltinBtn') }}
         </button>
@@ -190,7 +186,7 @@ useSettingFocus(loading)
       <div class="flex flex-wrap gap-2">
         <input ref="visitorField" v-model.trim="customVisitorUrl" :aria-invalid="invalidVisitor" type="text" :placeholder="t('themeAdminCustomPlaceholder')" class="h-9 flex-1 min-w-0 basis-52 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
         <button type="button" :disabled="invalidVisitor || !customVisitorUrl" class="h-9 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted disabled:opacity-50" @click="previewVisitorUrl(customVisitorUrl)">{{ t('themePreviewBtn') }}</button>
-        <button type="button" :disabled="invalidVisitor || !customVisitorUrl || Boolean(busy)" class="h-9 rounded-lg bg-emerald-600 px-4 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950" @click="saveVisitorTheme(customVisitorUrl)">{{ t('themeApplyBtn') }}</button>
+        <button type="button" :disabled="invalidVisitor || !customVisitorUrl || Boolean(busy)" class="h-9 rounded-lg border border-emerald-600/50 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900" @click="saveVisitorTheme(customVisitorUrl)">{{ t('themeApplyBtn') }}</button>
         <p v-if="invalidVisitor" role="alert" class="basis-full text-rose-800 dark:text-rose-200">{{ t('invalidTheme') }}</p>
       </div>
 
@@ -203,12 +199,12 @@ useSettingFocus(loading)
           <div class="flex flex-1 flex-col p-3.5">
             <div class="flex items-center justify-between gap-2">
               <h3 class="truncate font-bold text-foreground">{{ theme.title }}</h3>
-              <span v-if="theme.author" class="text-[11px] text-muted-foreground">{{ theme.author }}</span>
+              <span v-if="theme.author" class="text-xs text-muted-foreground">{{ theme.author }}</span>
             </div>
             <p class="mt-1 line-clamp-2 flex-1 text-muted-foreground">{{ getThemeDesc(theme) }}</p>
             <div class="mt-3 flex gap-2">
-              <button v-if="getThemeLatestUrl(theme)" type="button" class="h-7 flex-1 rounded-lg border border-border bg-card text-[11px] font-medium hover:bg-muted" @click="previewVisitorUrl(getThemeLatestUrl(theme))">{{ t('themePreviewBtn') }}</button>
-              <button v-if="getThemeLatestUrl(theme)" type="button" class="h-7 flex-1 rounded-lg bg-emerald-600 text-[11px] font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="saveVisitorTheme(getThemeLatestUrl(theme))">{{ t('themeApplyBtn') }}</button>
+              <button v-if="getThemeLatestUrl(theme)" type="button" class="min-h-9 flex-1 rounded-lg border border-border bg-card text-xs font-medium hover:bg-muted" @click="previewVisitorUrl(getThemeLatestUrl(theme))">{{ t('themePreviewBtn') }}</button>
+              <button v-if="getThemeLatestUrl(theme)" type="button" class="min-h-9 flex-1 rounded-lg border border-emerald-600/50 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900" @click="saveVisitorTheme(getThemeLatestUrl(theme))">{{ t('themeApplyBtn') }}</button>
             </div>
           </div>
         </div>
@@ -216,7 +212,7 @@ useSettingFocus(loading)
     </CollapsibleSection>
     <CollapsibleSection id="advanced_admin_theme" :title="t('advancedTheme')" :subtitle="t('themeAdminDesc')"
       :badge="currentAdminTheme === 'builtin' ? t('stateDefault') : t('customized')">
-        <span :class="{ 'font-bold': bypassed }" class="rounded-lg bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
+        <span :class="{ 'font-bold': bypassed }" class="rounded-lg bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground">
           {{ t('themeEmergencyHint') }} <code class="font-mono text-emerald-600 dark:text-emerald-400">/admin?adminTheme=builtin</code>
         </span>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -256,7 +252,7 @@ useSettingFocus(loading)
           <button
             type="button"
             :disabled="currentAdminTheme === 'follow' || Boolean(busy)"
-            class="mt-3 h-8 w-fit rounded-lg bg-emerald-600 px-3 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950"
+            class="mt-3 h-8 w-fit rounded-lg border border-emerald-600/50 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900"
             @click="applyAdminTheme('follow')"
           >
             {{ t('themeApplyBtn') }}
@@ -268,7 +264,7 @@ useSettingFocus(loading)
       <div class="flex flex-wrap gap-2 pt-1">
         <input v-model.trim="customAdminUrl" :aria-invalid="invalidAdmin" type="text" :placeholder="t('themeAdminCustomPlaceholder')" class="h-9 flex-1 min-w-0 basis-52 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
         <button type="button" :disabled="invalidAdmin || !customAdminUrl" class="h-9 rounded-lg border border-border bg-card px-3 font-medium text-foreground hover:bg-muted disabled:opacity-50" @click="previewAdminUrl">{{ t('themePreviewBtn') }}</button>
-        <button type="button" :disabled="invalidAdmin || !customAdminUrl || Boolean(busy)" class="h-9 rounded-lg bg-emerald-600 px-4 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950" @click="applyCustomAdmin">{{ t('themeApplyBtn') }}</button>
+        <button type="button" :disabled="invalidAdmin || !customAdminUrl || Boolean(busy)" class="h-9 rounded-lg border border-emerald-600/50 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900" @click="applyCustomAdmin">{{ t('themeApplyBtn') }}</button>
         <p v-if="invalidAdmin" role="alert" class="basis-full text-rose-800 dark:text-rose-200">{{ t('invalidTheme') }}</p>
       </div>
     </CollapsibleSection>

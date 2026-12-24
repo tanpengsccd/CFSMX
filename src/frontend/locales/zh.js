@@ -180,6 +180,7 @@ export default {
   trafficDaysUntilReset: '距下次重置',
   trafficDailyAvg: '周期日均消耗',
   trafficForecast: '按当前速率预估',
+  trafficNextResetDate: '下次重置日期',
   trafficExhaustDate: '预计耗尽日期',
   trafficCalcType: '计费口径',
   trafficUpload: '本周期上行',
@@ -396,7 +397,6 @@ export default {
   settingsBgDesktop: '桌面端背景图 URL',
   settingsBgMobile: '移动端背景图 URL',
   settingsFavicon: '站点图标 (Favicon)',
-  settingsUploadBtn: '上传',
   settingsPublicAccess: '允许公开访客访问',
   settingsAutoDiscovery: '启用探针自动发现',
   settingsShowPrice: '展示价格与剩余价值',
@@ -483,7 +483,7 @@ export default {
 
   // Database Management
   dbBackupTitle: '数据导出与导入备份',
-  dbBackupDesc: '将全部服务器配置与可迁移设置打包导出为 JSON，或从备份文件恢复（不会覆盖凭据与环境密钥）。',
+  dbBackupDesc: '可将节点和可迁移设置导出为 JSON，或从备份恢复。文件可能包含 Telegram Bot Token、SMTP 密码、Webhook 地址和请求头，请加密保管，切勿公开分享。',
   dbExportBtn: '导出完整备份 JSON',
   dbImportBtn: '导入备份 JSON',
   dbMaintenanceTitle: '数据库结构维护',

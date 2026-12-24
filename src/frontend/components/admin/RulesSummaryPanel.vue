@@ -22,14 +22,13 @@ const modal = ref(),
   prompt = ref('')
 const override = computed(() => parseOverride(text.value))
 const zones = computed(() => (result.value ? [result.value, ...(result.value.visitorZones || [])] : []))
-const canApply = computed(
-  () =>
-    reviewed.value &&
-    zones.value.every(
-      (z) => z.success && z.zoneName && z.slotStatus && !z.slotStatus.overflow && z.custom?.diff && z.rate?.diff &&
-        z.preflight?.zone && z.preflight?.custom && z.preflight?.rate
-    )
-)
+const preflightReady = computed(() => reviewed.value && zones.value.length > 0 && zones.value.every(z =>
+  z.success && z.zoneName && z.preflight?.zone && z.preflight?.custom && z.preflight?.rate
+))
+const canRemove = computed(() => preflightReady.value && !restore.value && !text.value)
+const canApply = computed(() => preflightReady.value && zones.value.every(z =>
+  z.slotStatus && !z.slotStatus.overflow && z.custom?.diff && z.rate?.diff
+))
 let revision = 0
 function reset() {
   revision++
@@ -58,7 +57,8 @@ async function run(action, args = {}) {
   const version = revision
   const write = ['cf_waf_apply', 'cf_waf_remove', 'cf_waf_restore'].includes(action) && !args.dryRun
   if (write) {
-    if (!canApply.value || (action === 'cf_waf_apply' && text.value && !confirmed.value)) return
+    if (action === 'cf_waf_remove' ? !canRemove.value : !canApply.value) return
+    if (action === 'cf_waf_apply' && text.value && !confirmed.value) return
     if (
       !(await modal.value.confirm(
         t(action),
@@ -136,22 +136,25 @@ async function copy() {
     </p>
     <p v-if="message || busy" class="notice" role="status">{{ busy ? t('loading') : message }}</p>
     <fieldset :disabled="busy" class="min-w-0 space-y-3">
-      <button class="action" @click="previewSaved">
-        {{ zh ? '读取各 Zone 并预览' : 'Preview zones' }}
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <button class="action" @click="previewSaved">
+          {{ zh ? '读取各 Zone 并预览' : 'Preview zones' }}
+        </button>
+        <button v-if="canRemove" class="action" @click="run('cf_waf_remove')">{{ t('removeEdge') }}</button>
+      </div>
       <div v-for="(z, i) in zones" :key="i" class="space-y-2">
         <strong
-          >{{ z.zoneName }} {{ z.error }} {{ z.slotStatus?.overflow ? '⚠ Overflow' : '' }}
+          >{{ z.zoneName }} {{ z.error }} {{ z.slotStatus?.overflow ? (zh ? '槽位不足' : 'Overflow') : '' }}
           {{ z.warnings?.join(' · ') }}</strong
         >
         <pre v-if="i && z.aiMergePrompt">{{ z.aiMergePrompt }}</pre>
         <div class="flex flex-wrap gap-2">
           <span
             v-for="chip in [
-              'WAF Custom ' + (z.slotStatus?.used ?? '—') + '/5',
+              'WAF Custom ' + (z.slotStatus?.used ?? '—') + (z.slotStatus?.limit == null ? (zh ? ' · 由目标区域校验' : ' · Validated by zone') : '/' + z.slotStatus.limit),
               'Rate Limiting ' +
                 (z.rate?.diff ? (z.fullZoneOverride ? 0 : z.rate.count) + z.rate.diff.after.length : '—') +
-                '/1',
+                (restore ? '' : '/1'),
               'Transform ' + (z.staticRules?.length ? 1 : 0),
               'Cache ' + (z.staticRules?.length ? 3 : 0)
             ]"
@@ -256,7 +259,6 @@ async function copy() {
           >
             {{ t('syncEdge') }}
           </button>
-          <button v-if="!text" class="action" @click="run('cf_waf_remove')">{{ t('removeEdge') }}</button>
         </div></template
       >
     </fieldset>

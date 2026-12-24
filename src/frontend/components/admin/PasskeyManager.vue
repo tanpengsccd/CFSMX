@@ -1,7 +1,7 @@
 <script setup>
 import { onScopeDispose, ref, watch } from 'vue'
 import { startRegistration, WebAuthnAbortService } from '@simplewebauthn/browser'
-import { http } from '../../utils/http.js'
+import { adminPost } from '../../utils/adminApi.js'
 import { passkeyErrorKey } from '../../utils/passkeyErrors.js'
 
 import LockedControlGuard from './LockedControlGuard.vue'
@@ -44,7 +44,7 @@ const resetContext = () => {
 
 onScopeDispose(resetContext)
 
-const request = (data, index = props.apiIndex) => http.postByIndex('/admin/api', data, index, { autoRedirect: false })
+const request = (data, index = props.apiIndex) => adminPost(data, index)
 const formatDate = (value) => {
   const date = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value)
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString()

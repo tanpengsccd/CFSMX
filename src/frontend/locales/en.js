@@ -180,6 +180,7 @@ export default {
   trafficDaysUntilReset: 'Next Reset In',
   trafficDailyAvg: 'Daily Avg Burn',
   trafficForecast: 'Est. Usable Time',
+  trafficNextResetDate: 'Next reset date',
   trafficExhaustDate: 'Est. Exhaust Date',
   trafficCalcType: 'Billing Mode',
   trafficUpload: 'Cycle Upload',
@@ -396,7 +397,6 @@ export default {
   settingsBgDesktop: 'Desktop Background URL',
   settingsBgMobile: 'Mobile Background URL',
   settingsFavicon: 'Site Favicon URL',
-  settingsUploadBtn: 'Upload',
   settingsPublicAccess: 'Public Visitor Access',
   settingsAutoDiscovery: 'Enable Agent Auto-Discovery',
   settingsShowPrice: 'Show Price & Value',
@@ -483,7 +483,7 @@ export default {
 
   // Database Management
   dbBackupTitle: 'Backup Export & Import',
-  dbBackupDesc: 'Export all servers and portable settings to JSON, or restore from backup without overwriting secrets.',
+  dbBackupDesc: 'Export nodes and portable settings to JSON or restore a backup. Files may contain Telegram bot tokens, SMTP passwords, Webhook URLs and headers. Encrypt backups and never share them publicly.',
   dbExportBtn: 'Export Full Backup JSON',
   dbImportBtn: 'Import Backup JSON',
   dbMaintenanceTitle: 'Database Maintenance',

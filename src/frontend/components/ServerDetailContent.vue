@@ -1,7 +1,7 @@
 <script setup>
 import { staticMode, snapshotRevision } from '../utils/staticMode.js'
 import { Icon } from '@iconify/vue'
-import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { showAdminToast } from '../composables/useAdminSession.js'
 import { fetchHistoryAll, getFlagRegionCode, isServerOnline } from '../utils/api.js'
 import { buildAdminEntryUrl, getBackendStaticAssetUrl } from '../utils/config.js'
@@ -100,7 +100,7 @@ const loadHistory = async (hours = selectedHours.value) => {
 }
 
 watch(snapshotRevision, () => {
-  if (staticMode && !document.hidden && !historyLoading.value) loadHistory()
+  if (staticMode && !document.hidden) loadHistory()
 })
 const selectRange = (hours) => {
   if (hours > 24 && hours < 720 && !props.isLoggedIn) {
@@ -157,6 +157,8 @@ const adminLoginUrl = computed(() => buildAdminEntryUrl({ apiIndex: props.server
 
 const copiedIp = ref('')
 let copyResetTimer = null
+onBeforeUnmount(() => clearTimeout(copyResetTimer))
+const showExhaustion = computed(() => forecast.value.hasLimit && forecast.value.willExceedBeforeReset && forecast.value.estimatedExhaustAt)
 const handleCopyIp = async (ip) => {
   if (!ip) return
   const ok = await copyTextToClipboard(ip)
@@ -261,32 +263,32 @@ const handleCopyIp = async (ip) => {
 
         <div class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
           <div class="rounded-lg bg-muted/40 p-2">
-            <div class="text-[10px] text-muted-foreground">{{ t('trafficUsed') }}</div>
+            <div class="text-xs text-muted-foreground">{{ t('trafficUsed') }}</div>
             <div class="font-semibold">
               {{ formatBytes(forecast.usedBytes) }}
               <span v-if="forecast.hasLimit" class="text-[10px] text-muted-foreground">/ {{ formatBytes(forecast.limitBytes) }}</span>
             </div>
           </div>
           <div class="rounded-lg bg-muted/40 p-2">
-            <div class="text-[10px] text-muted-foreground">{{ t('trafficRemaining') }}</div>
+            <div class="text-xs text-muted-foreground">{{ t('trafficRemaining') }}</div>
             <div class="font-semibold">{{ forecast.hasLimit ? formatBytes(forecast.remainingBytes) : '∞' }}</div>
           </div>
           <div class="rounded-lg bg-muted/40 p-2">
-            <div class="text-[10px] text-muted-foreground">{{ t('trafficResetDay') }}</div>
+            <div class="text-xs text-muted-foreground">{{ t('trafficResetDay') }}</div>
             <div class="font-semibold">{{ t('trafficResetDayFmt', { day: forecast.resetDay }) }} ({{ formatDaysLeft(forecast.daysUntilReset, currentLang) }})</div>
           </div>
           <div class="rounded-lg bg-muted/40 p-2">
-            <div class="text-[10px] text-muted-foreground">{{ t('trafficDailyAvg') }}</div>
+            <div class="text-xs text-muted-foreground">{{ t('trafficDailyAvg') }}</div>
             <div class="font-semibold">{{ formatBytes(forecast.dailyAvgBytes) }}/{{ t('trafficDayUnit') }}</div>
           </div>
           <div class="rounded-lg bg-muted/40 p-2">
-            <div class="text-[10px] text-muted-foreground">{{ t('trafficUpload') }} / {{ t('trafficDownload') }}</div>
+            <div class="text-xs text-muted-foreground">{{ t('trafficUpload') }} / {{ t('trafficDownload') }}</div>
             <div class="font-semibold">↑{{ formatBytes(forecast.txMonthly) }} ↓{{ formatBytes(forecast.rxMonthly) }}</div>
           </div>
           <div class="rounded-lg bg-muted/40 p-2">
-            <div class="text-[10px] text-muted-foreground">{{ t('trafficExhaustDate') }}</div>
+            <div class="text-xs text-muted-foreground">{{ t(showExhaustion ? 'trafficExhaustDate' : 'trafficNextResetDate') }}</div>
             <div class="font-semibold">
-              {{ forecast.hasLimit && forecast.willExceedBeforeReset && forecast.estimatedExhaustAt ? formatShortDate(forecast.estimatedExhaustAt) : formatShortDate(forecast.nextResetAt) }}
+              {{ formatShortDate(showExhaustion ? forecast.estimatedExhaustAt : forecast.nextResetAt) }}
             </div>
           </div>
         </div>
