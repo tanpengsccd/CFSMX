@@ -458,7 +458,7 @@ test('导出 → 导入 → 再导出：设置与服务器保持一致', async (
   const env = { API_SECRET: 'secret', DB: target };
   const token = await generateToken(env, SYS);
   const importedRes = await handleAdminAPI(
-    createRequest(token, { action: 'import_servers', servers, settings }),
+    createRequest(token, { action: 'import_servers', servers, settings, includeCustomCode: true }),
     env,
     SYS,
     null,

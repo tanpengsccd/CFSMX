@@ -1,3 +1,6 @@
+import { verifyPreviewTicket } from '../middleware/auth.js';
+import { THEME_PREVIEW_AUTH_TTL_SECONDS } from '../utils/config.js';
+import { safeImageUrl } from '../shared/appearanceUrl.js';
 import {
   ADMIN_THEME_FOLLOW,
   loadSettings,
@@ -76,7 +79,7 @@ function escapeHtml(str) {
 
 function insertBeforeHeadClose(html, content) {
   if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${content}\n</head>`);
+    return html.replace(/<\/head>/i, () => `${content}\n</head>`);
   }
   return `${content}\n${html}`;
 }
@@ -84,13 +87,13 @@ function insertBeforeHeadClose(html, content) {
 function injectTitle(html, title) {
   const safeTitle = escapeHtml(title || DEFAULT_SITE_TITLE);
   if (/<title>.*?<\/title>/is.test(html)) {
-    return html.replace(/<title>.*?<\/title>/is, `<title>${safeTitle}</title>`);
+    return html.replace(/<title>.*?<\/title>/is, () => `<title>${safeTitle}</title>`);
   }
   return insertBeforeHeadClose(html, `<title>${safeTitle}</title>`);
 }
 
 function injectFavicon(html, favicon) {
-  const value = String(favicon || '').trim();
+  const value = safeImageUrl(favicon);
   if (!value) return html;
 
   const safeFavicon = escapeHtml(value);
@@ -355,29 +358,17 @@ function appendClearPreviewCookies(headers, request, primaryName, legacyName) {
   }
 }
 
-async function checkPreviewAuth(request, env, settings) {
-  if (await checkAuth(request, env, settings)) {
-    return true;
-  }
-
+const previewGrants = new WeakMap();
+async function checkPreviewAuth(request, env, settings, theme, scope, asset = false) {
   const token = getCookie(request, PREVIEW_AUTH_COOKIE) || getCookie(request, LEGACY_PREVIEW_AUTH_COOKIE);
-  if (!token) return false;
-
-  try {
-    const authRequest = {
-      headers: {
-        get: (key) => {
-          if (String(key).toLowerCase() === 'authorization') {
-            return `Bearer ${decodeURIComponent(token)}`;
-          }
-          return request.headers.get(key);
-        }
-      }
-    };
-    return await checkAuth(authRequest, env, settings);
-  } catch (_) {
-    return false;
+  if (token) {
+    try {
+      const grant = await verifyPreviewTicket(request, env, settings, theme, scope, decodeURIComponent(token), asset);
+      if (grant?.assetToken) previewGrants.set(request, grant.assetToken);
+      if (grant?.valid) return true;
+    } catch { /* 无效票据仍可由正常管理会话独立鉴权。 */ }
   }
+  return checkAuth(request, env, settings);
 }
 
 function getPreviewThemeUrlFromQuery(url) {
@@ -577,6 +568,13 @@ function buildHtmlResponse(
     headers.set('X-Frame-Options', 'DENY');
   }
 
+  const grant = previewGrants.get(request);
+  if (grant) {
+    const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+    headers.append('Set-Cookie', PREVIEW_AUTH_COOKIE + '=' + encodeURIComponent(grant) +
+      '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + THEME_PREVIEW_AUTH_TTL_SECONDS + secure);
+    headers.set('Cache-Control', 'private, no-store');
+  }
   if (previewThemeUrl) {
     headers.append('Set-Cookie', buildPreviewCookie(request, previewThemeUrl, PREVIEW_COOKIE));
   } else if (getPreviewThemeUrlFromCookie(request)) {
@@ -677,7 +675,7 @@ export async function serveFrontend(request, env, settings = null) {
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
       });
     }
-    if (resolvedAdmin.preview && !await checkPreviewAuth(request, env, settings)) {
+    if (resolvedAdmin.preview && !await checkPreviewAuth(request, env, settings, resolvedAdmin.themeUrl, 'admin', true)) {
       return buildPreviewUnauthorizedResponse(request, true);
     }
     return serveThemeAsset(request, resolvedAdmin.themeUrl, '/admin/assets/');
@@ -691,7 +689,7 @@ export async function serveFrontend(request, env, settings = null) {
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' }
       });
     }
-    if (resolvedTheme.preview && !await checkPreviewAuth(request, env, settings)) {
+    if (resolvedTheme.preview && !await checkPreviewAuth(request, env, settings, resolvedTheme.themeUrl, 'visitor', true)) {
       return buildPreviewUnauthorizedResponse(request, true);
     }
     return serveThemeAsset(request, resolvedTheme.themeUrl, '/assets/');
@@ -703,7 +701,7 @@ export async function serveFrontend(request, env, settings = null) {
     const isEmergencyBypass = url.searchParams.get('adminTheme') === 'builtin';
     if (!isEmergencyBypass) {
       const rawPreviewAdminThemeUrl = getAdminPreviewThemeUrlFromQuery(url);
-      if (rawPreviewAdminThemeUrl && !await checkPreviewAuth(request, env, settings)) {
+      if (rawPreviewAdminThemeUrl && !await checkPreviewAuth(request, env, settings, rawPreviewAdminThemeUrl, 'admin')) {
         return buildPreviewUnauthorizedResponse(request);
       }
 
@@ -737,7 +735,7 @@ export async function serveFrontend(request, env, settings = null) {
   }
 
   const rawPreviewThemeUrl = getPreviewThemeUrlFromQuery(url);
-  if (rawPreviewThemeUrl && !await checkPreviewAuth(request, env, settings)) {
+  if (rawPreviewThemeUrl && !await checkPreviewAuth(request, env, settings, rawPreviewThemeUrl, 'visitor')) {
     return buildPreviewUnauthorizedResponse(request);
   }
 

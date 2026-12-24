@@ -1,5 +1,5 @@
 import { accessAction, hasAccessSession } from '../services/cfAccessService.js';
-import { staticActions, staticAction } from '../services/staticActions.js';
+import { staticActions, staticAction, isStaticRead } from '../services/staticActions.js';
 import { loadSiteSettings, saveSiteOptions } from '../utils/settings.js';
 import { shieldAction } from '../services/surgeShield.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
@@ -35,18 +35,25 @@ export const SECURITY_ACTIONS = new Set([
   'cf_token_check', ...staticActions
 ]);
 
+// 管理免密复验与审计共用写操作分类，演练必须在对应执行器内保证零写入。
+export function isSecurityWrite({ action, dryRun, persist }) {
+  if (dryRun === true || securityRead(action) || isStaticRead(action)) return false;
+  if (action === 'cf_token_check') return persist === true;
+  return !['cf_waf_backup_download', 'cf_waf_preview', 'surge_shield_status'].includes(action);
+}
+
 const hasOwn = (obj, key) => Boolean(obj && Object.prototype.hasOwnProperty.call(obj, key));
 
 export async function handleSecurityAction(request, env, sys, data, ctx, authenticated) {
   const principal = authenticated || (hasAccessSession(request)
-    ? { authenticated: true, canMutate: true, kind: 'access', id: 'admin', name: 'Access' }
+    ? { authenticated: true, canRead: true, canMutate: true, kind: 'access', id: 'admin', name: 'Access' }
     : await authenticateHarnessRequest(request, env, sys, ctx));
   if (!principal.authenticated || !principal.canMutate) {
     return Response.json({ error: 'full_scope_required' }, { status: principal.authenticated ? 403 : 401 });
   }
   if (staticActions.includes(data.action)) {
     const result = await staticAction(env, principal, data.action, data, new URL(request.url).hostname);
-    return Response.json(result, { status: result.error === 'dedicated_visitor_required' ? 422 : 200 });
+    return Response.json(result, { status: result.error === 'settings_conflict' ? 409 : result.error === 'dedicated_visitor_required' ? 422 : 200 });
   }
   if (data.action === 'cf_token_check') {
     let saved = sys || {};
@@ -64,7 +71,7 @@ export async function handleSecurityAction(request, env, sys, data, ctx, authent
       panelHost = '';
     }
     const result = await checkCloudflareToken(saved, data, { panelHost });
-    const wantPersist = data.persist === true;
+    const wantPersist = isSecurityWrite(data);
     if (!wantPersist || !result.success) {
       return Response.json(result);
     }
@@ -156,7 +163,9 @@ export async function handleSecurityAction(request, env, sys, data, ctx, authent
       }
     });
   }
-  const audit = !data.dryRun && ['cf_access_sync','cf_access_remove','cf_worker_domain_bind',
+  if (data.dryRun === true && data.action === 'surge_shield_override')
+    return Response.json({ success: false, error: 'dry_run_unsupported' }, { status: 422 });
+  const audit = isSecurityWrite(data) && ['cf_access_sync','cf_access_remove','cf_worker_domain_bind',
     'cf_waf_apply','cf_waf_sync','cf_waf_remove','cf_waf_rollback','cf_waf_restore'].includes(data.action);
   if (audit) {
     try { await appendSecurityEvent(env.DB, principal, data.action, 'started'); }
@@ -182,7 +191,7 @@ export async function handleSecurityAction(request, env, sys, data, ctx, authent
     try { await appendSecurityEvent(env.DB, principal, data.action, result.success ? 'ok' : result.error || 'failed'); }
     catch { result.auditWarning = 'audit_incomplete'; }
   }
-  if (data.action === 'surge_shield_status') return Response.json(result);
+  if (!isSecurityWrite(data)) return Response.json(result, { status: result.status || 200 });
   await recordAuditLog(env.DB, {
     actorType: principal.kind, actorId: principal.id, actorName: principal.name, ip: principal.ip,
     action: data.action, targetType: 'security', targetId: 'global',

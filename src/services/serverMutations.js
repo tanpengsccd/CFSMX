@@ -11,14 +11,8 @@ import {
   getAssetMetaMap, invalidateAssetMetaCache, isAssetMetaEmpty, mergeAndValidateAssetMeta
 } from './harnessStorage.js';
 
-export class ServiceError extends Error {
-  constructor(code, message, status = 400) {
-    super(message || code);
-    this.name = 'ServiceError';
-    this.code = code;
-    this.status = status;
-  }
-}
+import { ServiceError } from '../utils/serviceError.js';
+export { ServiceError };
 
 export const PING_NODE_FIELDS = ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4'];
 // Only notify MetricsBroadcaster DO when agent-relevant fields actually change

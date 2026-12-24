@@ -241,7 +241,8 @@ test('workerd admin writes only to simulated Cloudflare, merges, removes and rec
   assert.deepEqual(writes, [['PUT', custom], ['PUT', custom], ['POST', zone + '/dns_records'], ['POST', zone + '/workers/routes']]);
   const db = await mf.getD1Database('DB');
   const logs = await db.prepare("SELECT * FROM api_audit_logs WHERE action LIKE 'cf_%'").all();
-  assert.equal(logs.results.length, 4);
+  assert.equal(logs.results.length, 3);
+  assert.ok(logs.results.every(row => row.action !== 'cf_waf_preview'));
   const list = await (await send('/api/v1/cloudflare/waf/backups', 'GET')).json();
   assert.equal(list.data.backups.length, 2);
   const backupId = list.data.backups[0].id;

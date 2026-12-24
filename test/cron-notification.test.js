@@ -541,3 +541,87 @@ test('notification delivery classifies failures, redacts details and respects de
   await assert.rejects(deliver([], 1500), { message: 'network' });
   assert.equal(attempts, 2);
 });
+
+test('离线、恢复全失败可跨分钟补发，成功后去重，连续失败有退避上限', async t => {
+  setup(t);
+  const siteSettings = makeSettings();
+  const db = makeDb(siteSettings);
+  let status = 503, calls = 0;
+  const tick = () => checkOfflineNodes(db, { siteSettings, fetchRetryOptions: {
+    sleep: async () => {}, fetchImpl: async () => { calls++; return new Response(null, { status }); }
+  } });
+  db.timestamps.clear();
+  await tick();
+  const pending = db.offlineState['server-1'];
+  assert.deepEqual(pending, { observedOffline: true, deliveredOffline: false, pendingOffline: true, lastReportTime: null, attempts: 1, nextRetryAt: NOW + MINUTE });
+  assert.equal(calls, 3);
+  status = 200;
+  await tick();
+  assert.equal(calls, 3);
+  t.mock.timers.tick(MINUTE);
+  await tick();
+  await tick();
+  assert.equal(calls, 4);
+  assert.equal(db.offlineState['server-1'], true);
+  db.timestamps.set('server-1', Date.now());
+  status = 503;
+  await tick();
+  assert.equal(db.offlineState['server-1'].deliveredOffline, true);
+  t.mock.timers.tick(MINUTE);
+  status = 200;
+  await tick();
+  assert.deepEqual(db.offlineState, {});
+  assert.equal(calls, 8);
+  status = 503;
+  db.timestamps.clear();
+  for (let i = 0; i < 7; i++) {
+    await tick();
+    t.mock.timers.tick(2 ** i * MINUTE);
+  }
+  assert.equal(db.offlineState['server-1'].attempts, 5);
+  assert.equal(calls, 23);
+});
+
+test('离线部分渠道成功即结束该事件，不重复推送', async t => {
+  setup(t);
+  const siteSettings = makeSettings({ notification_channels: ['one', 'two'].map(id => ({
+    id, type: 'telegram', name: id, enabled: true, config: { bot_token: 'demo_token_placeholder', chat_id: id }
+  })) });
+  const db = makeDb(siteSettings);
+  db.timestamps.clear();
+  const calls = [];
+  const fetchImpl = async (_, init) => {
+    const id = JSON.parse(init.body).chat_id;
+    calls.push(id);
+    return new Response(null, { status: id === 'one' ? 200 : 503 });
+  };
+  for (let i = 0; i < 2; i++) {
+    await checkOfflineNodes(db, { siteSettings, fetchRetryOptions: { fetchImpl, sleep: async () => {} } });
+    t.mock.timers.tick(MINUTE);
+  }
+  assert.equal(calls.filter(id => id === 'one').length, 1);
+  assert.equal(calls.filter(id => id === 'two').length, 3);
+  assert.equal(db.offlineState['server-1'], true);
+});
+
+test('退避期间恢复的短故障仍先补发离线，再投递恢复', async t => {
+  setup(t);
+  const siteSettings = makeSettings(), db = makeDb(siteSettings);
+  db.timestamps.clear();
+  let status = 503;
+  const tick = () => checkOfflineNodes(db, { siteSettings, fetchRetryOptions: {
+    sleep: async () => {}, fetchImpl: async () => new Response(null, { status })
+  } });
+  await tick();
+  db.timestamps.set('server-1', Date.now());
+  await tick();
+  assert.equal(db.offlineState['server-1'].observedOffline, false);
+  assert.equal(db.offlineState['server-1'].pendingOffline, true);
+  status = 200;
+  t.mock.timers.tick(MINUTE);
+  await tick();
+  assert.equal(db.offlineState['server-1'], true);
+  t.mock.timers.tick(MINUTE);
+  await tick();
+  assert.deepEqual(db.offlineState, {});
+});

@@ -1,9 +1,14 @@
-import { STATIC_VISITOR_FIELDS, STATIC_VISITOR_DEFAULTS } from '../shared/staticVisitor.js';
-import { normalizeSecuritySettings, SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
+import { normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../shared/historyPoints.js';
+export { normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS, LONG_HISTORY_POINT_OPTIONS } from '../shared/historyPoints.js';
+import { safeImageUrl, imageFields } from '../shared/appearanceUrl.js';
+import { ServiceError } from './serviceError.js';
+import { guardStaticBinding, bindingStatement } from '../services/staticBinding.js';
+import { validateStaticPatch, STATIC_VISITOR_FIELDS, STATIC_VISITOR_DEFAULTS } from '../shared/staticVisitor.js';
+import { alignRoutingPatch, normalizeSecuritySettings, SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
 import { REPORT_DEFAULTS, normalizeReportSettings } from '../shared/agentReport.js';
 import { normalizeStoredNotificationChannelsValue } from '../shared/notificationChannels.js';
 import { ADMIN_SECRET_FIELDS, isSecretMaskSentinel } from '../shared/secretMask.js';
-import { normalizeVisitorOnlyHosts } from '../shared/visitorHost.js';
+import { validateVisitorHostPolicy, normalizeVisitorOnlyHosts } from '../shared/visitorHost.js';
 export {
   LEGACY_BUILTIN_EMERALD_OWNER,
   LEGACY_BUILTIN_EMERALD_REPO,
@@ -85,8 +90,6 @@ export const TG_NOTIFY_MINUTES_MIN = 2;
 export const TG_NOTIFY_MINUTES_MAX = 30;
 export const TG_NOTIFY_LEGACY_TRUE_MINUTES = 5;
 export const EXPIRE_REMINDER_DAYS_MAX = 365;
-export const LONG_HISTORY_POINT_OPTIONS = [60, 120, 180, 240];
-export const DEFAULT_LONG_HISTORY_POINTS = 120;
 export const FRONTEND_WS_TIMEOUT_MINUTES_MAX = 1440;
 export const DEFAULT_NOTIFICATION_TIMEZONE = 'UTC';
 export { DEFAULT_NOTIFICATION_LANGUAGE };
@@ -228,15 +231,6 @@ const defaults = {
   ...REPORT_DEFAULTS,
   ...SECURITY_DEFAULTS
 };
-
-export function normalizeLongHistoryPoints(value) {
-  const points = Number(value);
-  return String(
-    LONG_HISTORY_POINT_OPTIONS.includes(points)
-      ? points
-      : DEFAULT_LONG_HISTORY_POINTS
-  );
-}
 
 // 自定义 UA 会同时出现在四个载体上：上报请求头、/update 响应头、agent 的 config.conf、
 // 安装命令（shell / PowerShell / docker -e）。因此只放行一套在所有载体上都安全的字符：
@@ -1084,6 +1078,7 @@ export async function loadAppearanceOptions(db) {
     }
     copyFields(result, appearanceOptions, APPEARANCE_FIELDS);
     normalizeAppearanceOptions(result);
+    for (const key of imageFields) result[key] = safeImageUrl(result[key]);
   } catch (e) {
     console.error('加载外观设置失败:', e);
   }
@@ -1107,9 +1102,17 @@ export async function saveThemeOptions(db, themeOptions) {
   return saved.theme_options;
 }
 
+export function validateAppearanceUrls(updates) {
+  for (const field of imageFields) {
+    if (updates[field] !== undefined && updates[field] !== '' && !safeImageUrl(updates[field]))
+      throw new ServiceError('invalid_image_url', '图片地址无效 ' + field, 422);
+  }
+}
+
 // 只归一化本次传入的字段。D1 在同一条语句中合并并返回结果，避免并发保存覆盖其它主题。
 // JSON Merge Patch 按键递归合并对象，数组整体替换，显式 null 删除对应键。
 export async function saveAppearanceOptions(db, updates = {}) {
+  validateAppearanceUrls(updates);
   const patch = {};
   copyFields(patch, updates, APPEARANCE_FIELDS);
   // 外置主题的 card 等非协议值不能把现有模式改回默认值。
@@ -1147,7 +1150,16 @@ function alignHosts(target, source) {
   target.visitor_host_mode = source.visitor_host_mode || (target.visitor_only_hosts ? 'dedicated' : 'follow_admin');
 }
 
-export async function saveSiteOptions(db, updates, extraStatements = []) {
+// 从同一份原始 JSON 重新合并每次补丁。比较整行还能识别旧版本 Worker 的无版本写入。
+export async function saveSiteOptions(db, updates, { binding, currentHost = '' } = {}) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const saved = await trySaveSiteOptions(db, updates, binding, currentHost);
+    if (saved) return saved;
+  }
+  throw new ServiceError('settings_conflict', '设置已被其他操作修改，请刷新后重试', 409);
+}
+
+async function trySaveSiteOptions(db, updates, binding, currentHost) {
   const siteRow = await db.prepare(
     "SELECT value FROM settings WHERE key = 'site_options'"
   ).first();
@@ -1171,7 +1183,9 @@ export async function saveSiteOptions(db, updates, extraStatements = []) {
   if (definedUpdates.cf_waf_token !== undefined && isSecretMaskSentinel(definedUpdates.cf_waf_token)) {
     delete definedUpdates.cf_waf_token;
   }
-  const merged = { ...legacySiteOptions, ...existingSiteOptions, ...definedUpdates };
+  const prior = { ...legacySiteOptions, ...existingSiteOptions };
+  if (!binding) await guardStaticBinding(db, definedUpdates, prior);
+  const merged = { ...prior, ...definedUpdates };
   const siteOptions = {};
   for (const field of SITE_FIELDS) {
     if (field in merged) siteOptions[field] = merged[field];
@@ -1219,12 +1233,29 @@ export async function saveSiteOptions(db, updates, extraStatements = []) {
   if (merged.visitor_host_mode === 'follow_admin') siteOptions.visitor_only_hosts = '';
   alignHosts(siteOptions, merged);
   
-  const write = db.prepare(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  ).bind('site_options', JSON.stringify(siteOptions));
-  if (extraStatements.length) await db.batch([write, ...extraStatements]);
-  else await write.run();
-  
+  if (Object.keys(definedUpdates).some(k => /^(static_visitor_|visitor_|agent_|cf_waf_panel_hosts|is_public)/.test(k))) {
+    const cfg = { ...defaults, ...siteOptions };
+    const conflict = alignRoutingPatch({}, cfg, {}, currentHost);
+    if (conflict) throw new ServiceError(conflict, conflict, 422);
+    const policy = validateVisitorHostPolicy({
+      visitorHostsRaw: cfg.visitor_only_hosts, currentHost, agentReportHost: cfg.agent_report_hosts,
+      wafPanelHostsRaw: cfg.cf_waf_panel_hosts, isPublic: cfg.is_public
+    });
+    if (!policy.ok) throw new ServiceError(policy.code, policy.message, 422);
+    try { validateStaticPatch({}, cfg); }
+    catch (e) { throw new ServiceError(e.code, e.message, 422); }
+  }
+  const revision = (Number(existingSiteOptions._revision) || 0) + 1;
+  const value = JSON.stringify({ ...siteOptions, _revision: revision });
+  const write = db.prepare(`INSERT INTO settings (key, value)
+    SELECT ?, ? WHERE (SELECT value FROM settings WHERE key = 'site_options') IS ?
+      AND (? IS NULL OR coalesce((SELECT json_extract(value,'$.bindingVersion') FROM settings
+        WHERE key = 'static_visitor_status'), 0) = ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+    .bind('site_options', value, siteRow?.value ?? null, binding?.bindingVersion ?? null, binding?.bindingVersion ?? null);
+  const result = binding ? (await db.batch([write, bindingStatement(db, binding)]))[0] : await write.run();
+  if (result?.meta?.changes === 0) return null;
+
   clearSiteSettingsCache();
   return siteOptions;
 }

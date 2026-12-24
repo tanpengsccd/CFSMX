@@ -6,12 +6,34 @@ import {
   provisionSingleHost,
 } from './cfEdgeProtection.js';
 import { backupRules, planCustom } from './wafBackup.js';
-import { staticRules, visitorRule, VISITOR_WAF_RULE_REF } from './cfEdgeRules.js';
+import { generateEdgeRules, generateVisitorEdgeRules, edgeHosts, staticRules, visitorRule, VISITOR_WAF_RULE_REF } from './cfEdgeRules.js';
 import { bucketPath, r2Headers, upstreamError } from './staticPublisher.js';
 import { validateVisitorHostPolicy } from '../shared/visitorHost.js';
 import { STATIC_VISITOR_DEFAULTS, fail, validateStaticPatch, r2Disabled } from '../shared/staticVisitor.js';
 import { saveSiteOptions } from '../utils/settings.js';
-import { readStaticStatus, staticStatusStatement } from './staticSnapshot.js';
+import { readStaticStatus } from './staticBinding.js';
+
+// 压缩后的表达式无法按 ref 局部删除。按目标模式重新编译同区三侧，保留外部规则原序。
+function recompileZone(sys, panel, zone, visitors) {
+  if (!panel && !sys.cf_waf_panel_hosts) fail('zone_unavailable');
+  const { allowed } = edgeHosts(sys, panel);
+  const local = allowed.filter(host => inZone(host, zone.name));
+  if (local.length && local.length !== allowed.length) fail('zone_mismatch');
+  return local.length
+    ? { allowed: [...local, ...visitors], rules: generateEdgeRules(sys, panel, zone.name, { visitorHosts: visitors }).custom }
+    : { allowed: visitors, rules: generateVisitorEdgeRules(visitors, sys, zone.name).custom };
+}
+
+function parseHandoff(raw, warnings) {
+  if (!raw) return [];
+  try {
+    const entries = JSON.parse(raw);
+    if (Array.isArray(entries) && entries.every(d => d && ['hostname', 'service', 'environment', 'zone_id']
+      .every(key => typeof d[key] === 'string' && d[key]))) return entries;
+  } catch {}
+  warnings.push('invalid_handoff_meta');
+  return [];
+}
 
 async function orchestrate(env, settings, options, rollback, fetcher) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
@@ -19,6 +41,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   const previous = await readStaticStatus(env.DB);
   const patch = {
     static_visitor_r2_bucket: rollback && previous.bucket ? previous.bucket : options.bucket ?? sys.static_visitor_r2_bucket,
+    static_visitor_r2_jurisdiction: rollback ? previous.jurisdiction ?? sys.static_visitor_r2_jurisdiction : sys.static_visitor_r2_jurisdiction,
     static_visitor_edge_ttl_sec: options.edgeTtlSec ?? sys.static_visitor_edge_ttl_sec,
     static_visitor_enabled: rollback ? 'false' : 'true',
     static_visitor_mode: rollback ? 'worker' : 'static',
@@ -34,7 +57,8 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   if (!policy.hosts.length) fail('no_visitor_hosts');
   if (
     previous.publishedHosts?.length &&
-    (previous.bucket !== patch.static_visitor_r2_bucket ||
+    ((previous.bucket && previous.bucket !== patch.static_visitor_r2_bucket) ||
+      (previous.jurisdiction !== undefined && previous.jurisdiction !== patch.static_visitor_r2_jurisdiction) ||
       previous.publishedHosts.some((h) => !policy.hosts.includes(h)))
   )
     fail('rollback_required');
@@ -84,21 +108,23 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   });
   if (!Array.isArray(workers)) fail('invalid_response');
   const panels = [options.currentHost, options.panelHost, ...(sys.cf_waf_panel_hosts || '').split(/[,\s]+/)].filter(Boolean);
-  let cache, handoff = [];
+  const warnings = [];
+  let cache, handoff = parseHandoff(sys.static_visitor_handoff_meta, warnings);
   try { cache = JSON.parse(sys.cf_token_check_cache); } catch {}
-  if (sys.static_visitor_handoff_meta) handoff = JSON.parse(sys.static_visitor_handoff_meta);
   const service = panels.map(h => workers.find(d => d.hostname === h)?.service).find(Boolean)
     || (cache?.accountId === account && cache.discoveredWorkerService) || defaultWorkerService;
+  const zoneLookups = new Map();
+  const lookupZone = path => {
+    if (!zoneLookups.has(path)) zoneLookups.set(path, api(path));
+    return zoneLookups.get(path);
+  };
   const zones = new Map(),
     steps = [],
     plans = [];
   for (const host of policy.hosts) {
-    let zone = [...zones.values()].find((z) => inZone(host, z.name));
-    if (!zone) {
-      const resolved = await resolveZoneByHostname(api, host, account);
-      zone = zones.get(resolved.id) || { ...resolved, hosts: [], path: '/zones/' + resolved.id };
-      zones.set(zone.id, zone);
-    }
+    const resolved = await resolveZoneByHostname(lookupZone, host, account);
+    const zone = zones.get(resolved.id) || { ...resolved, hosts: [], path: '/zones/' + resolved.id };
+    zones.set(zone.id, zone);
     zone.hosts.push(host);
     if (rollback) {
       const occupied = workers.find(d => d.hostname === host);
@@ -144,7 +170,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
       const path = zone.path + '/rulesets/phases/' + phase + '/entrypoint';
       const before = await readRules(api, path, phase);
       // 旧游客白名单会拦截快照，仅迁移本项目的游客规则。
-      const kept = before.filter(
+      let kept = before.filter(
         (r) =>
           !r.ref?.startsWith('cfsmx_static_') &&
           !((!rollback || options.restoreWorkerMode) && r.ref === VISITOR_WAF_RULE_REF),
@@ -154,10 +180,17 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
           ? [visitorRule(zone.hosts, sys)]
           : []
         : rules;
+      let allowed = zone.hosts;
+      if (phase === 'http_request_firewall_custom' && before.some(r => r.ref === 'cfsmx_merged_block_guard')) {
+        const compiled = recompileZone(sys, panels[0], zone, rollback && !options.restoreWorkerMode ? [] : zone.hosts);
+        kept = before.filter(r => !r.ref?.startsWith('cfsmx_'));
+        add = compiled.rules;
+        allowed = compiled.allowed;
+      }
       if (!add.length && kept.length === before.length) continue;
       if (phase === 'http_request_firewall_custom') {
         const summary = { zoneName: zone.name };
-        add = planCustom(summary, kept, add, zone.hosts, false);
+        add = planCustom(summary, kept, add, allowed, false);
         if (summary.slotStatus.overflow)
           throw Object.assign(new Error('目标 Zone 的 WAF 规则槽位不足'), {
             code: 'slots', details: { zoneName: zone.name, ...summary.slotStatus },
@@ -171,6 +204,8 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   const result = {
     hosts: policy.hosts,
     bucket: patch.static_visitor_r2_bucket,
+    jurisdiction: patch.static_visitor_r2_jurisdiction,
+    warnings,
     createBucket: !exists,
     zones: [...zones.values()].map((z) => ({ name: z.name, hosts: z.hosts })),
     workerDomainsReadable,
@@ -189,13 +224,21 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
     catch (e) { if (e.details?.status !== 409 || !(await r2(root))) throw e; }
   }
   const undo = [];
+  const remember = (resource, target, restore) => undo.push({ resource, target, restore });
+  // 只撤销本轮创建、且能按 ID 定位的资源。缺少 ID 时禁止按名称盲删。
+  const trackCreated = host => (resource, path, created) => {
+    remember(resource, host, async () => {
+      if (!created?.id) fail('missing_resource_id');
+      await api(path + '/' + encodeURIComponent(created.id), 'DELETE');
+    });
+  };
   try {
     if (rollback) {
       for (const zone of zones.values()) {
         for (const host of zone.hosts) {
           const removed = await r2(domains + '/' + host, 'DELETE');
           if (removed !== null)
-            undo.push(() => r2(domains, 'POST', { domain: host, zoneId: zone.id, enabled: true, minTLS: '1.2' }));
+            remember('r2', host, () => r2(domains, 'POST', { domain: host, zoneId: zone.id, enabled: true, minTLS: '1.2' }));
         }
       }
     }
@@ -203,20 +246,20 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
       if (worker) {
         const original = { hostname: host, service, environment: worker.environment || 'production', zone_id: zone.id };
         await api(workerPath + '/' + encodeURIComponent(worker.id), 'DELETE');
-        undo.push(() => api(workerPath, 'PUT', original));
+        remember('worker', host, () => api(workerPath, 'PUT', original));
         handoff = [...handoff.filter(d => d.hostname !== host), original];
       }
       for (const { id, pattern, script } of matching) {
         await api(zone.path + '/workers/routes/' + encodeURIComponent(id), 'DELETE');
-        undo.push(() => api(zone.path + '/workers/routes', 'POST', { pattern, script }));
+        remember('route', host, () => api(zone.path + '/workers/routes', 'POST', { pattern, script }));
       }
       for (const { id, type, content, proxied, ttl } of dns) {
         await api(zone.path + '/dns_records/' + encodeURIComponent(id), 'DELETE');
-        undo.push(() => api(zone.path + '/dns_records', 'POST', { type, name: host, content, proxied, ttl }));
+        remember('dns', host, () => api(zone.path + '/dns_records', 'POST', { type, name: host, content, proxied, ttl }));
       }
       if (!bound) {
         await r2(domains, 'POST', { domain: host, zoneId: zone.id, enabled: true, minTLS: '1.2' });
-        undo.push(() => r2(domains + '/' + host, 'DELETE'));
+        remember('r2', host, () => r2(domains + '/' + host, 'DELETE'));
       }
     }
     for (const zone of zones.values()) {
@@ -227,37 +270,51 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
     }
     for (const { path, phase, before, rules } of plans) {
       if (JSON.stringify(before) !== JSON.stringify(await readRules(api, path, phase))) fail('changed');
-      await api(path, 'PUT', { rules });
-      undo.push(async () => {
-        const current = await readRules(api, path, phase);
-        if (JSON.stringify(current.map(writableRule)) === JSON.stringify(rules))
-          await api(path, 'PUT', { rules: before.map(writableRule) });
+      // 超时也可能已经生效，先登记核对动作，再发送整表更新。
+      remember('rules', path, async () => {
+        const read = async () => JSON.stringify((await readRules(api, path, phase)).map(writableRule));
+        const current = await read();
+        const prior = before.map(writableRule);
+        if (current === JSON.stringify(prior)) return;
+        if (current !== JSON.stringify(rules)) fail('changed');
+        await api(path, 'PUT', { rules: prior });
+        if (await read() !== JSON.stringify(prior)) fail('restore_unverified');
       });
+      await api(path, 'PUT', { rules });
     }
     if (rollback && options.restoreWorkerMode) {
       for (const zone of zones.values()) {
         for (const host of zone.hosts) {
           const original = handoff.find(d => d.hostname === host && d.zone_id === zone.id)
             || { hostname: host, service, environment: 'production', zone_id: zone.id };
+          if (workers.some(d => d.hostname === host)) continue;
           if (workerDomainsReadable) {
-            try { await api(workerPath, 'PUT', original); continue; }
+            try {
+              const created = await api(workerPath, 'PUT', original);
+              trackCreated(host)('worker', workerPath, created);
+              continue;
+            }
             catch (e) { if (e.error !== 'permission_denied') throw e; }
           }
-          await provisionSingleHost(api, zone.path, zone.name, host, original.service, { allowApex: true });
+          await provisionSingleHost(api, zone.path, zone.name, host, original.service, { allowApex: true, onCreated: trackCreated(host) });
         }
       }
     }
     patch.static_visitor_handoff_meta = rollback ? '' : JSON.stringify(handoff);
-    await saveSiteOptions(env.DB, patch, [staticStatusStatement(env.DB, {
+    await saveSiteOptions(env.DB, patch, { currentHost: options.currentHost, binding: {
       ...previous,
       bucket: result.bucket,
+      jurisdiction: result.jurisdiction,
       publishedHosts: rollback ? [] : policy.hosts,
-    })]);
+    } });
   } catch (error) {
-    for (const restore of undo.reverse()) {
+    const recoveryFailures = [];
+    for (const { resource, target, restore } of undo.reverse()) {
       try { await restore(); }
-      catch { error.details = { ...error.details, recoveryIncomplete: true }; }
+      catch (e) { recoveryFailures.push({ resource, target, error: e.code || e.error || 'restore_failed' }); }
     }
+    error.details = { ...error.details, warnings, wafBackups: result.wafBackups,
+      recoveryIncomplete: recoveryFailures.length > 0, recoveryFailures };
     throw error;
   }
   return result;
@@ -268,8 +325,8 @@ export function provisionStaticVisitorR2(env, sys, options = {}, fetcher = fetch
 export function rollbackStaticVisitorR2(
   env,
   sys,
-  { currentHost, actor, restoreWorkerMode = false } = {},
+  { currentHost, actor, restoreWorkerMode = false, dryRun = false } = {},
   fetcher = fetch,
 ) {
-  return orchestrate(env, sys, { currentHost, actor, restoreWorkerMode }, true, fetcher);
+  return orchestrate(env, sys, { currentHost, actor, restoreWorkerMode, dryRun }, true, fetcher);
 }

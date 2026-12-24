@@ -29,7 +29,7 @@ async function accountChecks(token, account, opts, panelHost) {
       accessOrg: { ...capability('access_acct:read', org), message: '自动识别 Zero Trust 团队域名。未授权时可手填 your-team.cloudflareaccess.com，不影响应用管理。' },
     },
     discovery: { discoveredWorkerService: service, attachedWorkerDomains: list.filter(d => d.service === service).map(d => d.hostname),
-      zeroTrustActivated: inactive ? false : org?.ok ? true : null, accessTeamDomain: org?.json?.result?.auth_domain || '' }
+      zeroTrustActivated: org?.ok || apps?.ok ? true : inactive ? false : null, accessTeamDomain: org?.json?.result?.auth_domain || '' }
   };
 }
 
@@ -184,7 +184,7 @@ function collectCandidateHosts(panelHostsRaw, requestHost) {
   for (const part of String(panelHostsRaw || '').split(',')) {
     push(part);
   }
-  push(requestHost);
+  if (!list.length) push(requestHost);
   return list;
 }
 
@@ -203,7 +203,7 @@ function pickTargetZone(zones, candidateHosts) {
     }
     if (best) return best;
   }
-  return zones[0];
+  return null;
 }
 
 function collectAccountsFromZones(rawZones = []) {
@@ -299,6 +299,38 @@ async function probeAccountsFallback(token, opts) {
     });
   }
   return { accounts, authInvalid: false };
+}
+
+// 先查完整主机，再逐级查父区。额外列举用于账户发现、游客区覆盖和无精确结果的回退。
+async function activeZones(token, hosts, opts) {
+  const zones = new Map();
+  let budget = 16;
+  const incomplete = { ok: false, status: 0, cfErrors: [], incomplete: true };
+  async function collect(name) {
+    const path = '/zones?' + (name ? 'name=' + encodeURIComponent(name) + '&' : '') + 'status=active&per_page=50';
+    for (let page = 1; page <= 10 && budget-- > 0; page++) {
+      const res = await cfGetJson(path + (page > 1 ? '&page=' + page : ''), token, opts);
+      if (!res.ok) return res;
+      const { result, result_info: info } = res.json;
+      if (!Array.isArray(result) || (info?.page && info.page !== page)) return incomplete;
+      for (const zone of result) if (zone?.id && (!zone.status || zone.status === 'active')) zones.set(zone.id, zone);
+      if (info?.total_pages != null ? page >= info.total_pages : result.length < 50) return null;
+    }
+    return incomplete;
+  }
+  const labels = hosts[0]?.split('.') || [];
+  while (labels.length >= 2) {
+    const name = labels.join('.');
+    const failure = await collect(name);
+    if (failure) return failure;
+    if ([...zones.values()].some(z => z.name === name)) break;
+    labels.shift();
+  }
+  if (opts.listAll || !pickTargetZone([...zones.values()], hosts)) {
+    const failure = await collect('');
+    if (failure) return failure;
+  }
+  return { ok: true, json: { result: [...zones.values()] } };
 }
 
 async function probeZones(token, explicitZoneId, candidateHosts, opts) {
@@ -400,7 +432,11 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
     };
   }
 
-  const res = await cfGetJson('/zones?status=active&per_page=50', token, opts);
+  const res = await activeZones(token, candidateHosts, opts);
+  if (res.incomplete) return {
+    targetZone: null, zones: [], discoveredAccounts: [], rawZonesEmpty: false, authInvalid: false,
+    capability: { status: 'error', ok: false, requiredKey: CF_TOKEN_REQUIRED_KEYS.zones, message: 'Zone 列表不完整，请指定 Zone ID' }
+  };
   if (res.networkError) {
     return {
       targetZone: null,
@@ -438,6 +474,10 @@ async function probeZones(token, explicitZoneId, candidateHosts, opts) {
       };
     }
     const targetZone = pickTargetZone(zones, candidateHosts);
+    if (!targetZone) return {
+      targetZone: null, zones, discoveredAccounts, rawZonesEmpty: false, authInvalid: false,
+      capability: { status: 'invalid_zone', ok: false, requiredKey: CF_TOKEN_REQUIRED_KEYS.zones, message: '未找到目标主机所属的活跃 Zone' }
+    };
     return {
       targetZone,
       zones,
@@ -942,7 +982,7 @@ export async function checkCloudflareToken(savedSettings = {}, overrides = {}, {
 
   const detectedTokenKind = detectCloudflareTokenKind(token);
   const candidateHosts = collectCandidateHosts(panelHostsRaw, panelHost);
-  const reqOpts = { fetchImpl, timeoutMs };
+  const reqOpts = { fetchImpl, timeoutMs, listAll: Boolean(draft.visitor_only_hosts ?? saved.visitor_only_hosts) };
 
   // Wave 1: probeZones first so we can auto-discover Account IDs from zone.account
   const zoneProbe = await probeZones(token, explicitZoneId, candidateHosts, reqOpts);

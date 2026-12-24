@@ -114,6 +114,7 @@ export async function accessAction(db, sys, panel, data, fetcher = fetch) {
     if (!data.dryRun) await saveSiteOptions(db, updates);
     return { success: true, appId: updates.cf_access_app_id, aud: updates.cf_access_aud, teamDomain: updates.cf_access_team_domain };
   } catch (e) {
+    if (e.code === 'settings_conflict') return { success: false, error: e.code, status: 409 };
     if (e.error === 'zero_trust_not_activated')
       return { ...failed('zero_trust_not_activated'), signupUrl: 'https://one.dash.cloudflare.com/', message: '请开通 Zero Trust，50 用户内免费' };
     if (e.error === 'organization_read_denied') return { ...failed('missing_permission'), missingPermissions: ['access_acct:read'] };

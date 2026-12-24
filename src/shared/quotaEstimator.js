@@ -1,3 +1,4 @@
+import { normalizeLongHistoryPoints } from './historyPoints.js';
 import { estimateStaticWrites } from './staticVisitor.js';
 
 const limits = {
@@ -11,30 +12,43 @@ export function estimateQuota(settings, actualServerCount = settings.actualServe
   const n = Math.max(0, Math.floor(Number(actualServerCount) || 0));
   const visible = Math.min(n, Math.max(0, Number(publicServerCount) || 0));
   const reports = Math.ceil(settings.dailyReports ?? (n * 86400 / Math.max(1, Number(settings.report_interval) || 60)));
-  const active = settings.visitor_host_mode === 'dedicated' && settings.static_visitor_mode === 'static';
+  const mode = settings.visitor_host_mode || (settings.visitor_only_hosts ? 'dedicated' : 'follow_admin');
+  const active = mode === 'dedicated' && settings.static_visitor_mode === 'static' &&
+    settings.static_visitor_enabled === 'true';
   const writes = active ? estimateStaticWrites(settings, visible) : null;
   const snapshots = writes ? writes.serversWrites / 30 : 0;
   const history = writes ? writes.historyWrites / 30 : 0;
+  const points = Number(normalizeLongHistoryPoints(settings.long_history_points));
+  const archiveWrites = history ? writes.shardCount * 30 : 0;
   const archiveGrowthBytes = n * 3650 * 384;
   const values = {
-    workersRequests: reports, rowsRead: Math.ceil(2 * reports + snapshots * visible + history * Math.min(10, visible) * 120),
+    workersRequests: reports, rowsRead: Math.ceil(2 * reports + snapshots * visible + history * (visible / (writes?.shardCount || 1)) * points),
     rowsWritten: Math.ceil(2 * reports + n + snapshots + history),
     d1Bytes: Number(settings.dbBytes || 0) + archiveGrowthBytes,
     durableObjectsRequests: reports, durableObjectsDuration: Math.ceil(reports * 0.01 * 0.125),
-    classA: writes?.total || 0
+    archiveWrites, classA: (writes?.total || 0) + archiveWrites
   };
   return { actualServerCount: n, publicServerCount: visible, archiveGrowthBytes, limits, ...values };
+}
+
+export function quotaNoiseFloor(key) {
+  return key === 'rowsRead' ? 150000 : key === 'workersRequests' ? 5000 : 1000;
+}
+
+export function quotaAnomaly(key, used, expected, limit = limits[key]) {
+  if (!Number.isFinite(used) || !(limit > 0)) return null;
+  const ratio = used / limit;
+  const excessive = used > quotaNoiseFloor(key) && used > expected * 2;
+  if (ratio < 0.7 && !excessive) return null;
+  return { key, used, expected, limit, ratio, level: ratio >= 0.85 ? 'critical' : 'warning',
+    reason: excessive ? 'above_estimate' : 'quota' };
 }
 
 export function detectQuotaAnomalies(estimated, actual) {
   const alerts = [];
   for (const [key, limit] of Object.entries(limits)) {
-    const used = actual[key], expected = estimated[key];
-    if (!Number.isFinite(used)) continue;
-    const ratio = used / limit;
-    const excessive = used > (key === 'rowsRead' ? 150000 : key === 'workersRequests' ? 5000 : 1000) && used > expected * 2;
-    if (ratio >= 0.7 || excessive) alerts.push({ key, used, expected, limit, ratio,
-      level: ratio >= 0.85 ? 'critical' : 'warning', reason: excessive ? 'above_estimate' : 'quota' });
+    const alert = quotaAnomaly(key, actual[key], estimated[key], limit);
+    if (alert) alerts.push(alert);
   }
   return alerts;
 }

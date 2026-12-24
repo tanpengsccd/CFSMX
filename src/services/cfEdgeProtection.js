@@ -82,7 +82,7 @@ async function resolveZone(api, cfg, panel) {
   return resolveZoneByHostname(api, panel);
 }
 
-async function provisionSingleHost(api, root, zoneName, host, script, { allowApex = false } = {}) {
+async function provisionSingleHost(api, root, zoneName, host, script, { allowApex = false, onCreated } = {}) {
   const depthDiff = host.split('.').length - zoneName.split('.').length;
   if (allowApex ? (depthDiff !== 0 && depthDiff !== 1) : (depthDiff !== 1)) {
     throw failure('wildcard_mismatch', allowApex ? '通配证书只覆盖根域或 Zone 下一级子域' : '通配证书只覆盖 Zone 下一级子域');
@@ -117,14 +117,16 @@ async function provisionSingleHost(api, root, zoneName, host, script, { allowApe
 
   if (!records.length) {
     state.permission = 'Zone DNS Edit';
-    await api(dnsPath, 'POST', { type: 'AAAA', name: host, content: '100::', proxied: true, ttl: 1 })
+    const record = await api(dnsPath, 'POST', { type: 'AAAA', name: host, content: '100::', proxied: true, ttl: 1 })
       .catch(e => { throw Object.assign(e, { state }); });
+    onCreated?.('dns', dnsPath, record);
     state.dns = 'created';
   }
   if (!exact.length) {
     state.permission = 'Workers Routes Edit';
-    await api(routesPath, 'POST', { pattern, script })
+    const route = await api(routesPath, 'POST', { pattern, script })
       .catch(e => { throw Object.assign(e, { state }); });
+    onCreated?.('route', routesPath, route);
     state.route = 'created';
   }
   delete state.permission;
@@ -334,7 +336,7 @@ async function synchronize(api, root, action, result, allowed, context) {
       after = [visitorRule(context.staticHosts, { static_visitor_mode: 'static' })];
     const preserved = full ? [] : before.filter(rule => !managed(rule) && !after.some(next => next.ref === rule.ref));
     if (key === 'rate' && after.some(r => r.expression.length > 4096)) throw failure('invalid_rate', '限流规则超过 4096 字符');
-    if (key === 'custom') after = planCustom(result, preserved, after, allowed, full);
+    if (key === 'custom') after = planCustom(result, preserved, after, allowed, full, Boolean(restore));
     const skip = key === 'rate' && preserved.length && !remove && after.length;
     result[key] = full ? { count: 0, diff: { before, after } } : describe(before, skip ? before.filter(managed) : after);
     if (full) result.fullZoneOverride = true;
@@ -460,6 +462,7 @@ export async function runEdgeAction(settings, panel, data, fetcher = fetch, db, 
   const token = resolveEdgeToken(settings);
   const api = client(token, fetcher);
 
+  if ((route || visitorRoute) && context.dryRun) return { success: false, error: 'dry_run_unsupported', status: 422 };
   if (visitorRoute) {
     if (settings.visitor_host_mode === 'follow_admin') return { success: false, error: 'dedicated_visitor_required', status: 422 };
     if (settings.static_visitor_mode === 'static') return { success: false, error: 'static_mode_active' };

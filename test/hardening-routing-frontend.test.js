@@ -13,6 +13,8 @@ test('三侧按草稿推导，无凭据也可规划，切换跟随隐藏静态�
   Object.assign(s, { static_visitor_mode: 'static', cf_access_enabled: true, login: true })
   assert.equal(templateKeys({ features: routePlan(s).required }).length, 12)
   assert.equal(estimateQuota(s, 3, 2).workersRequests, 4320)
+  assert.equal(estimateQuota(s, 3, 2).classA, 0)
+  s.static_visitor_enabled = 'true'
   assert.ok(estimateQuota(s, 3, 2).classA > 0)
   s.visitor_host_mode = s.agent_host_mode = 'follow_admin'
   assert.equal(estimateQuota(s, 3, 2).classA, 0)

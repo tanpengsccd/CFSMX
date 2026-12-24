@@ -21,7 +21,8 @@ export const staticPaths = {
   '/static-visitor/push': 'static_visitor_push_now',
   '/static-visitor/rollback': 'static_visitor_rollback',
 };
-export const staticActions = Object.values(staticPaths);
+export const staticActions = [...Object.values(staticPaths), 'static_visitor_push_snapshot'];
+export const isStaticRead = action => ['static_visitor_status', 'latency_archive_status'].includes(action);
 async function execute(env, sys, action, data, currentHost, actor) {
   const {
     offset,
@@ -39,8 +40,14 @@ async function execute(env, sys, action, data, currentHost, actor) {
     [force, dryRun, restoreWorkerMode, includeHistory, data.includeArchive].some((v) => v !== undefined && typeof v !== 'boolean')
   )
     fail('invalid_option');
+  if (action === 'static_visitor_push_snapshot') action = 'static_visitor_push_now';
   if (['static_visitor_sync_assets', 'static_visitor_push_now'].includes(action) && sys.static_visitor_mode !== 'static')
     fail('static_not_provisioned');
+  if (dryRun && ['static_visitor_sync_assets', 'static_visitor_push_now'].includes(action)) {
+    const status = await readStaticStatus(env.DB);
+    if (!status.publishedHosts.length) fail('static_not_provisioned');
+    return { dryRun, bindingVersion: status.bindingVersion };
+  }
   switch (action) {
     case 'latency_archive_status':
       return { d1Storage: await inspectD1Storage(env.DB), archiveState: await readState(env.DB, 'latency_archive_state') };
@@ -69,7 +76,7 @@ async function execute(env, sys, action, data, currentHost, actor) {
     case 'static_visitor_provision':
       return provisionStaticVisitorR2(env, sys, { dryRun, bucket, hosts, edgeTtlSec, currentHost, actor });
     case 'static_visitor_rollback':
-      return rollbackStaticVisitorR2(env, sys, { restoreWorkerMode, currentHost, actor });
+      return rollbackStaticVisitorR2(env, sys, { restoreWorkerMode, currentHost, actor, dryRun });
     case 'static_visitor_sync_assets':
       return syncStaticVisitorAssets(env, sys, { offset, limit, force, buildHash });
     case 'static_visitor_push_now':
@@ -79,7 +86,7 @@ async function execute(env, sys, action, data, currentHost, actor) {
   }
 }
 export async function staticAction(env, principal, action, data, currentHost) {
-  const read = action === 'static_visitor_status';
+  const read = isStaticRead(action);
   if (!(read ? principal.canRead : principal.canMutate)) return { success: false, error: 'forbidden' };
   let result;
   const sys = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
@@ -88,11 +95,16 @@ export async function staticAction(env, principal, action, data, currentHost) {
   } catch (e) {
     const error = e.error || e.code || 'static_action_failed';
     result = { success: false, error, message: e.error || e.code ? e.message : error };
+    if (error === 'settings_conflict') result.status = 409;
     if (e.details) result.details = e.details;
+    if (e.details?.recoveryIncomplete) {
+      result.recoveryIncomplete = true;
+      result.recoveryFailures = e.details.recoveryFailures;
+    }
     if (error === 'r2_not_enabled')
       result.activationUrl = 'https://dash.cloudflare.com/' + sys.cloudflare_account_id + '/r2/overview';
   }
-  if (!read)
+  if (!read && data.dryRun !== true)
     await recordAuditLog(env.DB, {
       actorType: principal.kind,
       actorId: principal.id,
@@ -101,7 +113,7 @@ export async function staticAction(env, principal, action, data, currentHost) {
       action,
       targetType: 'security',
       targetId: 'global',
-      summary: (data.dryRun ? 'preview ' : '') + (result.error || 'ok') + (action === 'latency_archive_prune' && result.success ? ' before ' + result.before + ' rows ' + result.removed : ''),
+      summary: (result.error || 'ok') + (action === 'latency_archive_prune' && result.success ? ' before ' + result.before + ' rows ' + result.removed : ''),
     });
   return result;
 }

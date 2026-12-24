@@ -1,8 +1,15 @@
 import { securityPaths, securityRead } from '../handlers/security.js';
-import { staticPaths } from './staticActions.js';
+import { staticPaths, isStaticRead } from './staticActions.js';
 import { CURRENT_VERSION } from '../utils/config.js';
 
 const cloudflareInputs = {
+  static_visitor_provision: { bucket: { type: 'string' }, edgeTtlSec: { type: ['integer', 'string'] },
+    hosts: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] } },
+  static_visitor_rollback: { restoreWorkerMode: { type: 'boolean', default: false } },
+  static_visitor_sync_assets: { offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1 },
+    force: { type: 'boolean' }, buildHash: { type: 'string' } },
+  static_visitor_push_now: { offset: { type: 'integer', minimum: 0 },
+    includeHistory: { type: 'boolean', default: true }, includeArchive: { type: 'boolean', default: true } },
   cf_worker_domain_bind: { side: { enum: ['admin','visitor','agent'] }, hosts: { type: 'array', items: { type: 'string' } }, script: { type: 'string' } },
   cf_waf_backup_download: { backupId: { type: 'integer' } },
   cf_waf_restore: { backupId: { type: 'integer' }, backupJson: { oneOf: [{ type: 'object' }, { type: 'string' }] } },
@@ -375,7 +382,7 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           operationId: 'patchSettings',
           summary: 'Partially update site, appearance, theme, ping nodes, and alert rules',
           requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Updated settings' } }
+          responses: { '200': { description: 'Updated settings' }, '409': { description: 'rollback_required or settings_conflict' }, '422': { description: 'Invalid settings or invalid_image_url' } }
         }
       },
       '/api/v1/notifications/test': {
@@ -411,8 +418,11 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         post: {
           operationId: 'importBackup',
           summary: 'Import servers, settings, and private CMDB asset_meta (supports upsert=true)',
-          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Import summary' } }
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: {
+            includeCustomCode: { type: 'boolean', default: false }, upsert: { type: 'boolean' },
+            servers: { type: 'array', items: { type: 'object' } }, settings: { type: 'object' }, asset_meta: { type: 'object' }
+          } } } } },
+          responses: { '200': { description: 'Import summary including settings_imported.ignoredFields' } }
         }
       },
       '/api/v1/maintenance/upgrade-db': {
@@ -443,12 +453,12 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         }
       }])),
       ...Object.fromEntries(Object.entries(staticPaths).map(([path, action]) => {
-        const read = action === 'static_visitor_status';
-        return ['/api/v1' + path, { [(read || action === 'latency_archive_status') ? 'get' : 'post']: {
+        const read = isStaticRead(action);
+        return ['/api/v1' + path, { [read ? 'get' : 'post']: {
           operationId: action, summary: action + (read ? ' (read)' : ' (full)'),
-          ...(!read && action !== 'latency_archive_status' && { requestBody: { required: action === 'latency_archive_prune', content: { 'application/json': { schema: action === 'latency_archive_prune' ? {
+          ...(!read && { requestBody: { required: action === 'latency_archive_prune', content: { 'application/json': { schema: action === 'latency_archive_prune' ? {
             type: 'object', required: ['retainYears'], properties: { retainYears: { type: 'integer', enum: [1,3,5,10] }, dryRun: { type: 'boolean' } }
-          } : { type: 'object' } } } } }),
+          } : { type: 'object', properties: { dryRun: { type: 'boolean' }, ...cloudflareInputs[action] } } } } } }),
           responses: { '200': { description: 'Static visitor result' }, '422': { description: 'Validation or upstream failure' } }
         } }];
       })),
@@ -500,7 +510,9 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         post: {
           operationId: 'checkCloudflareToken',
           summary: 'Run 12-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes, r2, cache_rules, transform_rules, workersScripts, access, accessOrg) with allTwelvePassed',
-          requestBody: { required: false, content: { 'application/json': { schema: { type: 'object' } } } },
+          requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: {
+            persist: { type: 'boolean', default: false }, dryRun: { type: 'boolean', default: false }
+          } } } } },
           responses: { '200': { description: 'access:edit probes apps only. access_acct:read probes organizations only. Manual team domains are supported. Returns capabilities, allTwelvePassed, discoveredWorkerService, attachedWorkerDomains, zeroTrustActivated and accessTeamDomain' } }
         }
       }

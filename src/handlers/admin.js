@@ -1,9 +1,12 @@
+import { filterImportedAppearance } from '../shared/appearanceUrl.js';
+import { validateAppearanceUrls } from '../utils/settings.js';
+import { guardStaticBinding } from '../services/staticBinding.js';
 import { inspectD1Storage } from '../services/d1StorageGuard.js';
 import { estimateQuota, detectQuotaAnomalies, parseR2Usage } from '../shared/quotaEstimator.js';
 import { hasAccessSession } from '../services/cfAccessService.js';
 import { validateStaticPatch } from '../shared/staticVisitor.js';
 import { syncShieldSettings } from '../services/surgeShield.js';
-import { SECURITY_ACTIONS, handleSecurityAction } from './security.js';
+import { SECURITY_ACTIONS, handleSecurityAction, isSecurityWrite } from './security.js';
 import { normalizeSecuritySettings, alignRoutingPatch } from '../shared/securitySettings.js';
 import { readBoundedJson } from '../utils/requestBody.js';
 import { reserveLogin } from '../utils/loginLimit.js';
@@ -27,7 +30,7 @@ import { applyServerPatches, deleteServers, saveChangedOrder, ServiceError } fro
 import { summarizeDurableObjectsUsage, DURABLE_OBJECTS_WEBSOCKET_MESSAGE_BILLING_RATIO } from '../utils/cfUsageClassifier.js';
 export { estimateDurableObjectsBillableRequests, summarizeDurableObjectsUsage } from '../utils/cfUsageClassifier.js';
 import { routeSampleSnapshot } from '../utils/routeSamples.js';
-import { buildAuthCookie, buildClearAuthCookies, buildUaCookies, buildClearUaCookies, checkAuth, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
+import { buildAuthCookie, buildClearAuthCookies, buildUaCookies, buildClearUaCookies, checkAuth, getAuthenticatedToken, issuePreviewTicket, simpleAuthResponse, validateCredentials, generateToken, hasAppPasswordAccess } from '../middleware/auth.js';
 import { getLegacyEmeraldThemeStatus, isLegacyBuiltinEmeraldThemeUrl } from '../shared/themeFallback.js';
 import { getLatestMetricsForAllServers } from '../database/schema.js';
 import { getAllServers, getServerDetail, clearServersListCache } from '../utils/cache.js';
@@ -205,12 +208,6 @@ function hasAppearanceInput(settings) {
   return APPEARANCE_FIELDS
     .filter(field => field !== 'theme_options')
     .some(field => settings[field] !== undefined);
-}
-
-function extractBearerToken(request) {
-  const authHeader = request.headers.get('Authorization') || '';
-  const parts = authHeader.trim().split(/\s+/);
-  return parts[0] === 'Bearer' && parts[1] ? parts[1] : '';
 }
 
 function buildThemePreviewUrl(request, themeUrl, scope = 'visitor') {
@@ -647,7 +644,7 @@ async function handleGetSettingsAction({ env, sys, loadFullSettings }) {
   }, { 'Cache-Control': 'private, no-store' });
 }
 
-async function handleStartThemePreviewAction({ request, data }) {
+async function handleStartThemePreviewAction({ request, env, sys, data }) {
   const normalizedThemeUrl = normalizeThemeUrl(data.theme_url);
   if (!normalizedThemeUrl) {
     return createBadRequestResponse('invalidThemeUrl');
@@ -656,16 +653,17 @@ async function handleStartThemePreviewAction({ request, data }) {
     return createBadRequestResponse('invalidThemeUrl');
   }
 
-  const token = extractBearerToken(request);
-  if (!token) {
+  if (!hasAccessSession(request) && !await getAuthenticatedToken(request, env, sys)) {
     return simpleAuthResponse();
   }
 
   const scope = data.scope === 'admin' ? 'admin' : 'visitor';
+  const token = await issuePreviewTicket(request, env, sys, normalizedThemeUrl, scope, THEME_PREVIEW_AUTH_TTL_SECONDS);
   return createSuccessResponse({
     success: true,
     preview_url: buildThemePreviewUrl(request, normalizedThemeUrl, scope)
   }, {
+    'Cache-Control': 'private, no-store',
     'Set-Cookie': buildThemePreviewAuthCookie(request, token)
   });
 }
@@ -1455,11 +1453,13 @@ function pickImportableFields(source, allowedFields) {
 
 // 导入设置时只写白名单字段，并按现有保存流程做归一化，避免旧备份把新站点的凭据、
 // Turnstile、UA、告警规则等环境相关配置一起覆盖掉。
-async function applyImportedSettings({ env, sys, settings }) {
+async function applyImportedSettings({ env, sys, settings, includeCustomCode }) {
   const siteSource = settings && typeof settings === 'object' ? settings.site : null;
   const appearanceSource = settings && typeof settings === 'object' ? settings.appearance : null;
   const site = pickImportableFields(siteSource, IMPORTABLE_SITE_FIELDS);
   const appearance = pickImportableFields(appearanceSource, IMPORTABLE_APPEARANCE_FIELDS);
+
+  appearance.ignoredFields.push(...filterImportedAppearance(appearance.picked, includeCustomCode));
 
   // 主题配置必须是对象，否则整份外观设置会写坏，直接丢弃该字段。
   if (appearance.picked.theme_options !== undefined && !isValidThemeOptions(appearance.picked.theme_options)) {
@@ -1515,11 +1515,40 @@ async function applyImportedSettings({ env, sys, settings }) {
   };
 }
 
+const accessSensitiveSettings = [
+  'cloudflare_token', 'cf_dns_token', 'cf_waf_token', 'cf_access_enabled', 'cf_access_emails',
+  'cf_access_skip_password', 'cf_access_scope', 'cf_access_team_domain', 'cf_access_aud'
+];
+
+function requiresAccessPassword(data, sys) {
+  if (SECURITY_ACTIONS.has(data.action)) return isSecurityWrite(data);
+  if (['api_token_list', 'passkey_list', 'passkey_login_options', 'passkey_login_verify'].includes(data.action)) return false;
+  if (/^(passkey_|api_token_|import|export|restore|delete_admin|rotate_|change_password|clear_history|upgrade_db|turnstile_disable_and_delete)/.test(data.action))
+    return true;
+  if (data.action !== 'save_settings' || data.dryRun === true) return false;
+  const patch = data.settings || {};
+  if (['username', 'password', 'jwt_secret'].some(k => Object.hasOwn(patch, k))) return true;
+  return accessSensitiveSettings.some(key => {
+    if (patch[key] === undefined || isSecretMaskSentinel(patch[key])) return false;
+    let value = patch[key];
+    try { value = normalizeSecuritySettings({ [key]: value })[key] ?? value; } catch { return true; }
+    return typeof value !== 'string' || value !== String(sys[key] ?? '');
+  });
+}
+
 export async function handleAdminAPI(request, env, sys, loadFullSettings = null, ctx = null) {
   try {
     const data = await readBoundedJson(request);
 
-    if (SECURITY_ACTIONS.has(data.action)) return handleSecurityAction(request, env, sys, data, ctx);
+    if (data.action === 'save_settings' && data.settings) {
+      for (const key of accessSensitiveSettings) {
+        if (isSecretMaskSentinel(data.settings[key])) delete data.settings[key];
+      }
+    }
+    if (hasAccessSession(request) && requiresAccessPassword(data, sys) &&
+        !(await validateCredentials(sys.username || env.API_USER_NAME || 'admin', data.verify_admin_password || '', env, sys)).valid)
+      return Response.json({ success: false, error: 'password_verification_required' }, { status: 403 });
+    if (SECURITY_ACTIONS.has(data.action)) return await handleSecurityAction(request, env, sys, data, ctx);
 
     if (FULL_SCOPE_TURNSTILE_ACTIONS.has(data.action)) {
       const principal = await authenticateHarnessRequest(request, env, sys, ctx);
@@ -1542,10 +1571,6 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
     }
 
     if (data.action === 'verify') return Response.json({ success: true, authenticated: true });
-    if (hasAccessSession(request) && (/^(passkey_|api_token_|import|restore|delete_admin|rotate_|change_password)/.test(data.action) ||
-        Object.keys(data.settings || {}).some(k => ['password', 'username', 'jwt_secret'].includes(k))) &&
-        !(await validateCredentials(sys.username || env.API_USER_NAME || 'admin', data.verify_admin_password || '', env, sys)).valid)
-      return Response.json({ success: false, error: 'password_verification_required' }, { status: 403 });
     const authenticatedActionHandler = AUTHENTICATED_ADMIN_ACTION_HANDLERS[data.action];
     if (authenticatedActionHandler) {
       return authenticatedActionHandler({ request, env, sys, data, loadFullSettings, ctx });
@@ -1562,6 +1587,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
 
       const currentHost = new URL(request.url).hostname;
+      await guardStaticBinding(env.DB, settings, sys);
       let report;
       try {
         report = normalizeReportSettings(settings, currentHost);
@@ -1718,9 +1744,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
 
       const shouldSaveAppearanceOptions = hasAppearanceInput(settings);
       let savedAppearance = {};
+      const appearanceOptions = {};
 
       if (shouldSaveAppearanceOptions) {
-        const appearanceOptions = {};
         const nestedAppearanceOptions = settings.appearance_options || {};
         for (const field of APPEARANCE_FIELDS) {
           const value = field === 'theme_options' ? nestedAppearanceOptions.theme_options : settings[field];
@@ -1750,7 +1776,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             }
           }
         }
-        savedAppearance = await saveAppearanceOptions(env.DB, appearanceOptions);
+        validateAppearanceUrls(appearanceOptions);
       }
 
       const siteOptions = {};
@@ -1825,7 +1851,9 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       if (cfTokenMutated || cfAccountMutated) {
         siteOptions.cf_token_check_cache = '';
       }
-      const savedSite = await saveSiteOptions(env.DB, siteOptions);
+      if (data.dryRun === true) return Response.json({ success: true, dryRun: true });
+      const savedSite = await saveSiteOptions(env.DB, siteOptions, { currentHost });
+      if (shouldSaveAppearanceOptions) savedAppearance = await saveAppearanceOptions(env.DB, appearanceOptions);
       await syncShieldSettings(env, savedSite, siteOptions, sys);
       // 保存设置后非致命补列：确保 servers 表的告警相关列存在，避免启用月流量阈值后
       // 告警状态因缺列无法持久化而重复发送通知。设置已保存成功，补列失败不回滚、不报错。
@@ -2119,7 +2147,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         clearServersListCache();
       }
 
-      const settingsResult = await applyImportedSettings({ env, sys, settings: importSettings });
+      const settingsResult = await applyImportedSettings({ env, sys, settings: importSettings, includeCustomCode: data.includeCustomCode });
       // 上报开关/时段被覆盖后通知探针切换模式，与保存设置的行为保持一致。
       // 这里用原始输入判断，必须先确认 site 是对象：字符串用 in 会直接抛 TypeError。
       const importedSite = importSettings?.site;
@@ -2150,6 +2178,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
     return createBadRequestResponse('unknownAction');
     
   } catch (e) {
+    if (e instanceof ServiceError)
+      return Response.json({ success: false, error: e.code, code: e.code, message: e.message }, { status: e.status });
     if (e instanceof AppError) return createErrorResponse(e, false);
     return createErrorResponse(e);
   }

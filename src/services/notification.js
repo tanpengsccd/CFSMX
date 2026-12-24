@@ -1537,58 +1537,68 @@ export async function checkOfflineNodes(db, options = {}) {
     const offlineNodes = [];
     const recoveredNodes = [];
 
+    // 已送达离线沿用 true，已送达在线沿用缺键。仅未送达事件需要保存观测与退避状态。
+    let changed = false;
+    const settle = (id, offline) => {
+      if (offline) alertState[id] = true;
+      else delete alertState[id];
+      changed = true;
+    };
     for (const s of servers) {
-      const hasLatestReport = latestTimestampsMap.has(s.id);
       const lastReportTime = latestTimestampsMap.get(s.id);
-
-      let isOffline = true;
-      if (hasLatestReport) {
-        isOffline = now - lastReportTime > offlineThreshold;
+      const observedOffline = !latestTimestampsMap.has(s.id) || now - lastReportTime > offlineThreshold;
+      const previous = alertState[s.id];
+      const deliveredOffline = previous === true || previous?.deliveredOffline === true;
+      const pending = previous?.pendingOffline !== undefined;
+      if (!pending && deliveredOffline === observedOffline) continue;
+      if (pending && previous.attempts >= 5) {
+        if (observedOffline === deliveredOffline) settle(s.id, deliveredOffline);
+        continue;
       }
-
-      if (isOffline && !alertState[s.id]) {
-        offlineNodes.push({
-          name: s.name,
-          lastReportTime
-        });
-        alertState[s.id] = true;
-      } else if (!isOffline && alertState[s.id]) {
-        recoveredNodes.push(s);
-        delete alertState[s.id];
+      // 短暂故障可能在退避期间恢复。仍按事件原顺序补发，下一轮再判定后续转换。
+      if (pending && previous.nextRetryAt > now) {
+        if (observedOffline !== previous.observedOffline) {
+          previous.observedOffline = observedOffline;
+          changed = true;
+        }
+        continue;
       }
-    }
-
-    if (offlineNodes.length > 0 || recoveredNodes.length > 0) {
-      await db.prepare(
-        'INSERT INTO settings (key, value) VALUES ("alert_state", ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-      ).bind(JSON.stringify(alertState)).run();
+      const eventOffline = pending ? previous.pendingOffline : observedOffline;
+      (eventOffline ? offlineNodes : recoveredNodes).push({
+        id: s.id, name: s.name, observedOffline, attempts: previous?.attempts || 0,
+        lastReportTime: pending ? previous.lastReportTime : lastReportTime
+      });
     }
 
     const messages = getNotificationMessages(siteSettings);
-    if (offlineNodes.length > 0) {
-      const nodeList = offlineNodes
-        .map(n => `${n.name}  ${messages.lastReport(formatLastReportTime(n.lastReportTime, siteSettings))}`)
-        .join('\n');
-      const msg = nodeList;
-      await sendNotification(siteSettings, msg, {
-        event: messages.events.offline,
-        emoji: '❌',
-        clients: offlineNodes.map(n => n.name),
-        count: offlineNodes.length,
-        message: nodeList
-      });
+    for (const [nodes, offline] of [[offlineNodes, true], [recoveredNodes, false]]) {
+      if (!nodes.length) continue;
+      const message = nodes.map(n => offline
+        ? n.name + '  ' + messages.lastReport(formatLastReportTime(n.lastReportTime, siteSettings))
+        : n.name).join('\n');
+      const delivery = await sendNotificationDetailed(siteSettings, message, {
+        event: offline ? messages.events.offline : messages.events.recovered,
+        emoji: offline ? '❌' : '✅',
+        clients: nodes.map(n => n.name), count: nodes.length, message
+      }, { fetchRetryOptions: options.fetchRetryOptions }).catch(() => ({ succeeded: 0 }));
+      for (const node of nodes) {
+        if (delivery.succeeded > 0) {
+          settle(node.id, offline);
+        } else {
+          const attempts = node.attempts + 1;
+          alertState[node.id] = {
+            observedOffline: node.observedOffline, deliveredOffline: !offline, pendingOffline: offline,
+            lastReportTime: node.lastReportTime ?? null, attempts,
+            nextRetryAt: attempts < 5 ? now + 60000 * 2 ** (attempts - 1) : null
+          };
+          changed = true;
+        }
+      }
     }
-
-    if (recoveredNodes.length > 0) {
-      const nodeList = recoveredNodes.map(n => n.name).join('\n');
-      const msg = nodeList;
-      await sendNotification(siteSettings, msg, {
-        event: messages.events.recovered,
-        emoji: '✅',
-        clients: recoveredNodes.map(n => n.name),
-        count: recoveredNodes.length,
-        message: nodeList
-      });
+    if (changed) {
+      await db.prepare(
+        'INSERT INTO settings (key, value) VALUES ("alert_state", ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+      ).bind(JSON.stringify(alertState)).run();
     }
   } catch (e) {
     console.error('离线检测失败:', e);

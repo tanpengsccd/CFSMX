@@ -97,10 +97,10 @@ export function alignRoutingPatch(patch, sys, report, panel) {
   }
   if (patch.visitor_only_hosts !== undefined)
     patch.visitor_host_mode ??= patch.visitor_only_hosts ? 'dedicated' : 'follow_admin';
-  const cfg = { ...sys, ...patch };
-  if (cfg.visitor_host_mode === 'follow_admin' && cfg.static_visitor_mode === 'static') return 'dedicated_visitor_required';
   if (patch.visitor_host_mode === 'follow_admin') patch.visitor_only_hosts = '';
   if (patch.agent_host_mode === 'follow_admin') patch.agent_report_hosts = report.agent_report_host = '';
+  const cfg = { ...sys, ...patch, ...report };
+  if (cfg.visitor_host_mode === 'follow_admin' && cfg.static_visitor_mode === 'static') return 'dedicated_visitor_required';
   const panels = [panel, ...(cfg.cf_waf_panel_hosts || '').split(',')];
   if ((cfg.agent_report_hosts || cfg.agent_report_host || '').split(',').some(h => h && panels.includes(h))) return 'agent_host_conflict';
   if (cfg.cf_access_enabled === 'true' && cfg.cf_access_aud && (!cfg.cf_access_emails || !cfg.cf_access_team_domain))

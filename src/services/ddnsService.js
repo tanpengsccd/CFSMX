@@ -155,7 +155,7 @@ async function cfApiRequest(path, token, { method = 'GET', body = null, fetchImp
     'Authorization': `Bearer ${token}`,
     'Content-Type': 'application/json'
   };
-  const init = { method, headers };
+  const init = { method, headers, redirect: 'manual', signal: AbortSignal.timeout(12000) };
   if (body !== null && method !== 'GET') {
     init.body = JSON.stringify(body);
   }
@@ -249,8 +249,16 @@ export async function testCloudflareDdnsConnection(siteSettings, {
       };
     }
 
-    const listRes = await cfApiRequest('/zones?status=active&per_page=50', token, { fetchImpl });
-    const zones = (Array.isArray(listRes.result) ? listRes.result : []).map(z => ({
+    const rawZones = [];
+    for (let page = 1; ; page++) {
+      if (page > 10) throw new Error('Zone 列表不完整，请指定 Zone ID');
+      const path = '/zones?status=active&per_page=50' + (page > 1 ? '&page=' + page : '');
+      const { result, result_info: info } = await cfApiRequest(path, token, { fetchImpl });
+      if (!Array.isArray(result) || (info?.page && info.page !== page)) throw new Error('无法核对 Zone 列表');
+      rawZones.push(...result);
+      if (info?.total_pages != null ? page >= info.total_pages : result.length < 50) break;
+    }
+    const zones = rawZones.map(z => ({
       id: String(z.id),
       name: String(z.name),
       status: String(z.status || 'active')

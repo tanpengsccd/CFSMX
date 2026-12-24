@@ -6,7 +6,7 @@
 // Put multiple widget instances in an iOS widget stack, each with a different server id, to swipe between servers.
 
 const CONFIG = {
-  baseURL: "https://www.exmaple.com", //必填
+  baseURL: "https://panel.example.com", //必填
   serverId: "", //必填，也可以在widgetParameter中指定
   userAgent: "", //可选，填后台「安全设置 - 自定义 UA」；启用 Cloudflare 安全规则后必填
   appPassword: "" //可选，填后台「安全设置 - App 访问口令」；私有站点或需要看隐藏服务器时必填

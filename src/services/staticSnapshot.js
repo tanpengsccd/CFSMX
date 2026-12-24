@@ -1,3 +1,5 @@
+import { readStaticStatus, saveStaticStatus, boundPublisher } from './staticBinding.js';
+export { readStaticStatus, saveStaticStatus };
 import { pushArchive } from './latencyArchive.js';
 import { buildDashboard, omitNullLossProbeFields } from '../handlers/dashboard.js';
 import { injectAppearanceSettings } from '../handlers/frontend.js';
@@ -48,33 +50,6 @@ export async function renderStaticIndex(env, appearance) {
       '<meta name="cfsmx-static-visitor" content="1"><meta name="cfsmx-snapshot-base" content="/snapshot"></head>',
     );
 }
-export async function readStaticStatus(db) {
-  const row = await db.prepare("SELECT value FROM settings WHERE key = 'static_visitor_status'").first();
-  return {
-    lastPushAt: null,
-    lastAssetSyncAt: null,
-    lastBuildHash: '',
-    lastHistorySlot: null,
-    lastError: '',
-    lastErrorCode: '',
-    consecutiveErrors: 0,
-    publishedHosts: [],
-    assetCount: 0,
-    serversCount: 0,
-    historyPushedCount: 0,
-    ...(row ? JSON.parse(row.value) : {}),
-  };
-}
-export function staticStatusStatement(db, state) {
-  return db
-    .prepare(
-      "INSERT INTO settings (key,value) VALUES ('static_visitor_status',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    )
-    .bind(JSON.stringify({ ...state, savedAt: Date.now() }));
-}
-export async function saveStaticStatus(db, state) {
-  await staticStatusStatement(db, state).run();
-}
 const visibleCounts = new WeakMap();
 export async function staticSnapshotDue(db, sys, now) {
   if (sys.is_public !== 'true' || sys.static_visitor_enabled !== 'true' || sys.static_visitor_mode !== 'static')
@@ -100,7 +75,8 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
   const historyEnabled = sys.static_visitor_history_enabled === 'true';
   const home = manual || slot % Math.max(1, Math.round(pushIntervalSec / 60)) === 0;
   if (!home && (!historyEnabled || !(await staticSnapshotDue(env.DB, sys, now)))) return;
-  const old = await readStaticStatus(env.DB);
+  const old = options.binding ?? await readStaticStatus(env.DB);
+  const publisher = boundPublisher(env.DB, sys, old, options.publisher || createStaticPublisher(sys));
   const due =
     !options.scheduled ||
     (!old.lastPushAt && !old.lastErrorCode) ||
@@ -122,7 +98,6 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       rows.length &&
       (manual || slot % intervalMin === 0);
     if (!home && !history) return;
-    const publisher = options.publisher || createStaticPublisher(sys);
     const put = (key, value) => publisher.putObject('snapshot/' + key + '.json', JSON.stringify(value));
     let { target, static_visitor_last_config_hash: configHash } = old;
     let changed = false;
@@ -223,16 +198,19 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       historyPushedCount,
     };
     if (due || changed || old.lastErrorCode) await saveStaticStatus(env.DB, state);
+    else await publisher.check();
     return { ...state, nextOffset: manual && (history || archive) && cursor + batchSize < shardCount ? cursor + batchSize : null };
   } catch (e) {
     const code = e.code || 'snapshot_failed';
-    if (due || old.lastErrorCode !== code)
+    if (code === 'binding_changed') throw e;
+    if (due || old.lastErrorCode !== code) {
       await saveStaticStatus(env.DB, {
         ...old,
         lastError: code,
         lastErrorCode: code,
         consecutiveErrors: (old.consecutiveErrors || 0) + 1,
       });
+    } else await publisher.check();
     throw e;
   }
 }
@@ -250,6 +228,8 @@ export async function syncStaticVisitorAssets(
   { offset = 0, limit = 16, force = false, publisher = createStaticPublisher(sys), buildHash } = {},
 ) {
   if (sys.is_public !== 'true') fail('visitor_host_requires_public');
+  const binding = await readStaticStatus(env.DB);
+  const guarded = boundPublisher(env.DB, sys, binding, publisher);
   const manifest = await visitorManifest(env);
   if (buildHash && manifest.buildHash !== buildHash) fail('build_changed');
   const remote = force === true ? null : await publisher.getObject('snapshot/asset-manifest.json');
@@ -269,17 +249,17 @@ export async function syncStaticVisitorAssets(
   for (const f of batch) {
     const bytes = await (await asset(env, f.path)).arrayBuffer();
     if ((await hash(bytes)) !== f.sha256) fail('asset_hash_mismatch');
-    await publisher.putObject(f.path, bytes, f.contentType);
+    await guarded.putObject(f.path, bytes, f.contentType);
   }
   const nextOffset = offset + batch.length,
     done = nextOffset === diff.length;
   if (done) {
     const html = await renderStaticIndex(env, await loadAppearanceOptions(env.DB));
-    await publisher.putObject('index.html', html, 'text/html; charset=utf-8');
-    await publisher.putObject('snapshot/asset-manifest.json', JSON.stringify(manifest));
+    await guarded.putObject('index.html', html, 'text/html; charset=utf-8');
+    await guarded.putObject('snapshot/asset-manifest.json', JSON.stringify(manifest));
     await pushStaticSnapshot(env, sys, {
       includeHistory: false, includeArchive: false,
-      publisher,
+      publisher, binding,
       sync: {
         lastBuildHash: manifest.buildHash,
         lastAssetSyncAt: new Date().toISOString(),
@@ -287,5 +267,6 @@ export async function syncStaticVisitorAssets(
       },
     });
   }
+  await guarded.check();
   return { done, nextOffset, total: diff.length, uploaded: batch.length, buildHash: manifest.buildHash };
 }

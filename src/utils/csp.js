@@ -1,3 +1,4 @@
+import { safeImageUrl } from '../shared/appearanceUrl.js';
 const TURNSTILE_DOMAIN = 'https://challenges.cloudflare.com';
 const INSIGHTS_DOMAIN = 'https://static.cloudflareinsights.com';
 const FONTS_API_DOMAIN = 'https://fonts.googleapis.com';
@@ -129,10 +130,6 @@ export function injectApiBase(html, apiBases) {
   return `${meta}\n${html}`;
 }
 
-function escapeCssUrl(value) {
-  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
-}
-
 function buildBodyBackgroundRule(safeUrl) {
   return `body{background-image:url('${safeUrl}') !important;background-size:cover !important;background-attachment:fixed !important;background-position:center !important;background-repeat:no-repeat !important;}`;
 }
@@ -142,20 +139,13 @@ function buildMobileFixedBackgroundRules(safeUrl) {
 }
 
 export function buildBackgroundStyle(url, mobileUrl = '') {
-  const desktop = String(url || '').trim();
-  const mobile = String(mobileUrl || '').trim();
+  const desktop = safeImageUrl(url);
+  const mobile = safeImageUrl(mobileUrl);
   if (!desktop && !mobile) return '';
 
   const rules = [];
-  let mobileBackground = '';
-  if (desktop) {
-    const safe = escapeCssUrl(desktop);
-    rules.push(buildBodyBackgroundRule(safe));
-    mobileBackground = safe;
-  }
-  if (mobile) {
-    mobileBackground = escapeCssUrl(mobile);
-  }
+  const mobileBackground = mobile || desktop;
+  if (desktop) rules.push(buildBodyBackgroundRule(desktop));
   if (mobileBackground) {
     rules.push(`@media (max-width: 767px){${buildMobileFixedBackgroundRules(mobileBackground)}}`);
   }

@@ -116,6 +116,36 @@ async function verifyToken(token, env, sys) {
   }
 }
 
+// 预览签名与管理员 JWT 隔离，并绑定站点、主题与页面/资源用途。
+function previewKey(env, sys, request, theme, scope, purpose) {
+  return JSON.stringify(['theme-preview', new URL(request.url).origin, theme, scope, purpose, getJwtSecret(env, sys)]);
+}
+
+export async function issuePreviewTicket(request, env, sys, theme, scope, ttl) {
+  const nonce = crypto.randomUUID();
+  const exp = Math.floor(Date.now() / 1000) + ttl;
+  const db = env.DB;
+  await db.batch([
+    db.prepare('CREATE TABLE IF NOT EXISTS theme_preview_tickets (nonce TEXT PRIMARY KEY, expires INTEGER NOT NULL)'),
+    db.prepare('CREATE INDEX IF NOT EXISTS theme_preview_expiry ON theme_preview_tickets(expires)'),
+    db.prepare('DELETE FROM theme_preview_tickets WHERE expires <= ?').bind(Math.floor(Date.now() / 1000)),
+    db.prepare('INSERT INTO theme_preview_tickets(nonce,expires) VALUES (?,?)').bind(nonce, exp)
+  ]);
+  return signJwt({ nonce, exp }, previewKey(env, sys, request, theme, scope, 'page'));
+}
+
+export async function verifyPreviewTicket(request, env, sys, theme, scope, token, asset) {
+  const key = purpose => previewKey(env, sys, request, theme, scope, purpose);
+  const payload = await verifyJwt(token, key(asset ? 'asset' : 'page'));
+  if (!payload?.nonce || !payload.exp) return null;
+  if (asset) return { valid: true };
+  const consumed = await env.DB.prepare(
+    'DELETE FROM theme_preview_tickets WHERE nonce = ? AND expires > ? RETURNING nonce'
+  ).bind(payload.nonce, Math.floor(Date.now() / 1000)).first();
+  if (!consumed) return null;
+  return { valid: true, assetToken: await signJwt(payload, key('asset')) };
+}
+
 export async function generateToken(env, sys) {
   const payload = {
     sub: 'admin',

@@ -26,12 +26,13 @@ const denied = () => Response.json({ success: false }, { status: 403 });
 const inactive = () => Response.json({ success: false, errors: [{ message: 'Organization not found' }] }, { status: 400 });
 
 test('12 项权限体检只读发现服务、同 Worker 域与团队，区分缺权与未开通', async () => {
-  const probe = response => checkCloudflareToken(sys, {}, { panelHost: panel, fetchImpl: async (url, init) => {
+  const probe = (response, apps = () => ok([])) => checkCloudflareToken(sys, {}, { panelHost: panel, fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/graphql')) return Response.json({ data: { viewer: { accounts: [{}] } } });
     assert.equal(init.method, 'GET');
     if (path.endsWith('/domains')) return ok([{ hostname: panel, service: 'demo' }, { hostname: 'other.example.com', service: 'other' }]);
     if (path.endsWith('/organizations')) return response();
+    if (path.endsWith('/apps')) return apps();
     if (path.endsWith('/zone')) return ok({ id: 'zone', name: 'example.com' });
     if (path.endsWith('/entrypoint')) return ok({ rules: [] });
     return ok([]);
@@ -42,8 +43,10 @@ test('12 项权限体检只读发现服务、同 Worker 域与团队，区分缺
   assert.deepEqual(result.attachedWorkerDomains, [panel]);
   assert.equal(result.accessTeamDomain, team);
   assert.equal(result.zeroTrustActivated, true);
-  assert.equal((await probe(inactive)).zeroTrustActivated, false);
+  assert.equal((await probe(inactive, inactive)).zeroTrustActivated, false);
+  assert.equal((await probe(inactive)).zeroTrustActivated, true);
   const partial = await probe(denied);
+  assert.equal(partial.zeroTrustActivated, true);
   assert.equal(partial.capabilities.access.status, 'ok');
   assert.equal(partial.capabilities.accessOrg.status, 'denied');
   assert.equal(partial.allTwelvePassed, false);
@@ -114,7 +117,7 @@ test('Access 创建、更新、删除及未开通引导，整域排除心跳', a
   assert.deepEqual(calls, ['POST','PUT','DELETE']);
 });
 
-test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async () => {
+test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async t => {
   const alg = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
   const pair = await crypto.subtle.generateKey({ ...alg, modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]) }, true, ['sign','verify']);
   const key = await crypto.subtle.exportKey('jwk', pair.publicKey);
@@ -150,6 +153,46 @@ test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async () => 
     const response = await handleAdminAPI(request, { DB: db }, cfg);
     assert.equal(response.status, action === 'api_token_create' ? 403 : 200);
   }
+  const outbound = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    outbound.push(init?.method || 'GET');
+    return denied();
+  });
+  const invoke = async (action, data = {}) => {
+    const request = new Request(url, { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': await sign({}) },
+      body: JSON.stringify({ action, ...data }) });
+    assert.equal(await guardAccess(request, cfg, certs), undefined);
+    return handleAdminAPI(request, { DB: db, API_SECRET: 'demo_token_placeholder' }, { ...cfg });
+  };
+  const blocked = async response => {
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { success: false, error: 'password_verification_required' });
+  };
+  const actions = ['cf_access_sync','cf_access_remove','cf_worker_domain_bind','cf_waf_apply','cf_waf_sync',
+    'cf_waf_restore','cf_waf_remove','cf_waf_rollback','static_visitor_provision','static_visitor_rollback',
+    'static_visitor_sync_assets','static_visitor_push_snapshot','static_visitor_push_now','latency_archive_run'];
+  for (const action of [...actions, 'export_servers', 'import_servers']) await blocked(await invoke(action));
+  for (const key of ['cloudflare_token','cf_dns_token','cf_waf_token','cf_access_enabled','cf_access_emails',
+    'cf_access_skip_password','cf_access_scope','cf_access_team_domain','cf_access_aud','username','password','jwt_secret'])
+    await blocked(await invoke('save_settings', { settings: { [key]: cfg[key] ? '' : 'demo_token_placeholder' } }));
+  await blocked(await invoke('cf_token_check', { persist: true }));
+  await blocked(await invoke('cf_waf_remove', { dryRun: 'true' }));
+  await blocked(await invoke('cf_access_remove', { verify_admin_password: 'wrong' }));
+  assert.deepEqual(outbound, []);
+  for (const action of actions) assert.notEqual((await invoke(action, { dryRun: true })).status, 403);
+  assert.ok(outbound.every(method => method === 'GET'));
+  assert.equal((await invoke('cf_token_check', { persist: false, cloudflare_token: '' })).status, 200);
+  assert.equal((await invoke('cf_access_status')).status, 200);
+  assert.notEqual((await invoke('save_settings', { settings: {
+    cf_access_enabled: true, cf_access_scope: cfg.cf_access_scope, cf_access_emails: cfg.cf_access_emails,
+    cloudflare_token: '***configured***', cf_waf_token: '••••••'
+  } })).status, 403);
+  assert.notEqual((await invoke('cf_waf_restore', { verify_admin_password: 'demo_token_placeholder' })).status, 403);
+  const { LEGACY_BUILTIN_EMERALD_OWNER, LEGACY_BUILTIN_EMERALD_REPO } = await import('../src/shared/themeFallback.js');
+  const theme = ['https://github.com', LEGACY_BUILTIN_EMERALD_OWNER, LEGACY_BUILTIN_EMERALD_REPO, 'tree', 'dist'].join('/');
+  const preview = await invoke('start_theme_preview', { theme_url: theme, scope: 'admin' });
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get('set-cookie'), /^cfsmx_theme_preview_auth=.*HttpOnly/);
   assert.equal(await verifyAccessJwt(await sign({}, '2'), cfg, certs), true);
   assert.equal(reads, 2);
 });
@@ -230,7 +273,7 @@ test('单次 GraphQL、按真实台数与周期核算、R2 计费分类和告警
   assert.equal(result.actualServerCount, 2);
   assert.equal(result.publicServerCount, 1);
   assert.equal(result.estimated.workersRequests, 2160);
-  const estimate = estimateQuota({ visitor_host_mode: 'dedicated', static_visitor_mode: 'static' }, 0);
+  const estimate = estimateQuota({ visitor_host_mode: 'dedicated', static_visitor_mode: 'static', static_visitor_enabled: 'true' }, 0);
   assert.equal(estimate.workersRequests, 0);
   assert.ok(estimate.classA > 0);
   assert.equal(detectQuotaAnomalies(estimate, { rowsRead: 150000 }).length, 0);
@@ -350,7 +393,7 @@ test('跨 Zone 接管、槽位、补偿、回退与静态规则归属', async ()
       }
       return ok({});
     }
-    if (path.endsWith('/domains')) return scenario === 'denied' ? denied() : ok([
+    if (path.endsWith('/domains')) return scenario === 'denied' ? denied() : scenario === 'detached' ? ok([]) : ok([
       { hostname: currentHost, service: original.service },
       { ...original, id: 'old', service: scenario === 'foreign' ? 'other' : original.service },
     ]);
@@ -396,6 +439,7 @@ test('跨 Zone 接管、槽位、补偿、回退与静态规则归属', async ()
   const report = await checkCloudflareToken(config, {}, { panelHost: currentHost, fetchImpl: mock });
   assert.deepEqual(report.missingVisitorZones, ['example.org']);
   writes.length = 0;
+  scenario = 'detached';
   await rollbackStaticVisitorR2(env, saved, { currentHost, restoreWorkerMode: true }, mock);
   assert.equal(writes[0].method, 'DELETE');
   assert.match(writes.at(-1).path, /workers\/domains$/);

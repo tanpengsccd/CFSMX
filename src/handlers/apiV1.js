@@ -1,5 +1,5 @@
 import { securityPaths, securityRead, handleSecurityAction } from '../handlers/security.js';
-import { staticPaths, staticAction } from '../services/staticActions.js';
+import { staticPaths, staticAction, isStaticRead } from '../services/staticActions.js';
 import { authenticateHarnessRequest } from '../middleware/apiToken.js';
 import { loadSiteSettings } from '../utils/settings.js';
 import { buildOpenApiSpec } from '../services/openapiSpec.js';
@@ -220,12 +220,12 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     }
     if (Object.hasOwn(staticPaths, subPath)) {
       const action = staticPaths[subPath];
-      const read = action === 'static_visitor_status';
-      if (method !== ((read || action === 'latency_archive_status') ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
+      const read = isStaticRead(action);
+      if (method !== (read ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
       if (!(read ? principal.canRead : principal.canMutate)) return errResponse('forbidden', 'Insufficient scope', 403);
       const body = read ? {} : await readOptionalJsonBody(request, { allowEmpty: true });
       const result = await staticAction(env, principal, action, body, url.hostname);
-      return result.success ? okResponse(result) : jsonResponse({ ok: false, error: { ...result, code: result.error } }, 422);
+      return result.success ? okResponse(result) : jsonResponse({ ok: false, error: { ...result, code: result.error } }, result.status || 422);
     }
     // GET /api/v1/me (zero D1/DO overhead; reflects cached authenticated principal)
     if (subPath === '/me') {

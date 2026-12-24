@@ -286,6 +286,25 @@ test('legacy Emerald Light falls back to built-in ASSETS with zero GitHub origin
     assert.equal(restSettings.data.legacy_emerald_theme_detected, true);
     assert.deepEqual(restSettings.data.legacy_emerald_theme_fields, ['theme_url', 'admin_theme']);
 
+    // 预览票据独立于管理会话，未登录的预览窗口只能消费一次。
+    const preview = await worker.fetch(new Request(ORIGIN + '/admin/api', {
+      method: 'POST', headers: { Cookie: 'cfsmx_auth=' + encodeURIComponent(adminJwt), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'start_theme_preview', theme_url: legacyUrl })
+    }), env, { waitUntil() {} });
+    assert.equal(preview.status, 200);
+    const { preview_url } = await preview.json();
+    const cookie = preview.headers.get('set-cookie').split(';')[0];
+    assert.ok(!decodeURIComponent(cookie).includes(adminJwt));
+    const attempt = () => worker.fetch(new Request(preview_url, { headers: { Cookie: cookie } }), env, { waitUntil() {} });
+    const ticket = decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1));
+    const verify = await worker.fetch(new Request(ORIGIN + '/admin/api', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + ticket, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'verify' })
+    }), env, { waitUntil() {} });
+    assert.equal(verify.status, 401);
+    const pages = await Promise.all([attempt(), attempt()]);
+    assert.deepEqual(pages.map(page => page.status).sort(), [200, 401]);
+
     // 4. Saving settings while legacy theme_url is still submitted skips GitHub probe
     const saveRes = await worker.fetch(new Request(`${ORIGIN}/admin/api`, {
       method: 'POST',

@@ -167,7 +167,7 @@ function isTurnstilePermissionError(status, cfErrors = [], message = '') {
 
 async function cfTurnstileRequest(path, token, { method = 'GET', body = null, fetchImpl = fetch } = {}) {
   const init = {
-    method,
+    method, redirect: 'manual', signal: AbortSignal.timeout(12000),
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json'
@@ -284,8 +284,15 @@ export async function autoSetupCloudflareTurnstile({
 
   try {
     // 1. Check existing widgets first so repeated clicks reuse instead of creating duplicates
-    const listRes = await cfTurnstileRequest(`${basePath}?per_page=100`, cleanToken, { fetchImpl });
-    const existingWidgets = Array.isArray(listRes.result) ? listRes.result : [];
+    const existingWidgets = [];
+    for (let page = 1; ; page++) {
+      if (page > 10) throw new Error('组件列表不完整，请手动核对');
+      const path = basePath + '?per_page=100' + (page > 1 ? '&page=' + page : '');
+      const { result, result_info: info } = await cfTurnstileRequest(path, cleanToken, { fetchImpl });
+      if (!Array.isArray(result) || (info?.page && info.page !== page)) throw new Error('无法核对已有组件');
+      existingWidgets.push(...result);
+      if (info?.total_pages != null ? page >= info.total_pages : result.length < 100) break;
+    }
     const matched = findMatchingTurnstileWidget(existingWidgets, parsedDomains.domains);
 
     if (matched?.sitekey) {

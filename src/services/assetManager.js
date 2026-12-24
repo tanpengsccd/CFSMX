@@ -1,3 +1,6 @@
+import { filterImportedAppearance } from '../shared/appearanceUrl.js';
+import { validateAppearanceUrls } from '../utils/settings.js';
+import { guardStaticBinding } from './staticBinding.js';
 import { validateStaticPatch } from '../shared/staticVisitor.js';
 import { syncShieldSettings } from '../services/surgeShield.js';
 import { normalizeSecuritySettings, alignRoutingPatch } from '../shared/securitySettings.js';
@@ -1711,6 +1714,10 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     throw new ServiceError('invalid_report_settings', e.message, 400);
   }
 
+  await initDatabase(env.DB);
+  const sys = await loadSettings(env.DB);
+  await guardStaticBinding(env.DB, patch, sys);
+
   let security;
   try {
     security = normalizeSecuritySettings(patch);
@@ -1730,9 +1737,6 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
       }
     }
   }
-
-  await initDatabase(env.DB);
-  const sys = await loadSettings(env.DB);
 
   Object.assign(patch, security);
   const conflict = alignRoutingPatch(patch, sys, report, currentHost);
@@ -1998,20 +2002,21 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     throw new ServiceError('empty_patch', 'No recognized settings fields provided', 400);
   }
 
+  validateAppearanceUrls(appearanceUpdates);
+  if (Object.keys(siteUpdates).length > 0) {
+    const savedSite = await saveSiteOptions(env.DB, siteUpdates, { currentHost });
+    await syncShieldSettings(env, savedSite, siteUpdates, sys);
+    try {
+      await addServerColumns(env.DB);
+    } catch (_) {}
+  }
+
   if (Object.keys(appearanceUpdates).length > 0) {
     if (Object.keys(appearanceUpdates).length === 1 && appearanceUpdates.theme_options !== undefined) {
       await saveThemeOptions(env.DB, appearanceUpdates.theme_options);
     } else {
       await saveAppearanceOptions(env.DB, appearanceUpdates);
     }
-  }
-
-  if (Object.keys(siteUpdates).length > 0) {
-    const savedSite = await saveSiteOptions(env.DB, siteUpdates);
-    await syncShieldSettings(env, savedSite, siteUpdates, sys);
-    try {
-      await addServerColumns(env.DB);
-    } catch (_) {}
   }
 
   if (hasResourceAlertRulesInput && !resourceAlertEnabled) {
@@ -2301,6 +2306,7 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
 
   let importedSiteCount = 0;
   let importedAppearanceCount = 0;
+  let ignoredFields = [];
   if (importSettings) {
     const siteUpdates = {};
     if (importSettings.site && typeof importSettings.site === 'object' && !Array.isArray(importSettings.site)) {
@@ -2322,6 +2328,7 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
         appearanceUpdates[field] = importSettings.appearance[field];
       }
     }
+    ignoredFields = filterImportedAppearance(appearanceUpdates, payload.includeCustomCode);
     importedSiteCount = Object.keys(siteUpdates).length;
     importedAppearanceCount = Object.keys(appearanceUpdates).length;
     if (importedSiteCount > 0) {
@@ -2349,7 +2356,8 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
     asset_meta_imported: assetMetaCount,
     settings_imported: {
       site_fields: importedSiteCount,
-      appearance_fields: importedAppearanceCount
+      appearance_fields: importedAppearanceCount,
+      ignoredFields
     }
   };
 }

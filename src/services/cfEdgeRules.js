@@ -143,7 +143,7 @@ export function generateEdgeRules(settings, panel, zoneName, { visitorHosts = nu
   if (ingest) deny.push('(' + hosts(ingests) + ' and not ' + valid + ')');
   if (cfg.agent_waf_enabled === 'true') custom.push(makeScopedRule('cfsmx_ingest_guard', allowed, deny.join(' or ')));
 
-  const routes = ['/', '/admin', '/favicon.ico', '/robots.txt', '/manifest.json', '/manifest.webmanifest',
+  const routes = ['/', '/admin', '/admin/', '/favicon.ico', '/robots.txt', '/manifest.json', '/manifest.webmanifest',
     '/apple-touch-icon.png', '/sw.js', '/theme', '/admin/api', '/mcp', '/install-agent.sh', '/install-agent.ps1',
     '/install.sh', ...(sealed ? [] : paths)];
   const prefixes = ['/api/', '/assets/', '/admin/assets/', '/static/', '/flags/', '/os-icons/', '/images/',

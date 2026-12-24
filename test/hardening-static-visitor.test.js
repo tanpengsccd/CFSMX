@@ -38,10 +38,12 @@ const mf = new Miniflare({
 test.after(() => mf.dispose());
 const DB = await mf.getD1Database('DB');
 await initDatabase(DB);
-async function fixture() {
+async function fixture(bound = false) {
   clearAllCaches();
   await DB.prepare('DELETE FROM servers').run();
   await DB.prepare("DELETE FROM settings WHERE key='static_visitor_status'").run();
+  if (bound) await DB.prepare("INSERT INTO settings(key,value) VALUES ('static_visitor_status',?)")
+    .bind(JSON.stringify({ publishedHosts: sys.visitor_only_hosts.split(',') })).run();
   return { DB, API_SECRET: token };
 }
 test('对象路径、请求头、校验、备份排除与错误码', async () => {
@@ -76,7 +78,7 @@ test('对象路径、请求头、校验、备份排除与错误码', async () =>
     );
 });
 test('公开快照合并 DO，保留窗口，轮转历史，增量同步与状态节流', async (t) => {
-  const env = await fixture(t),
+  const env = await fixture(true),
     db = env.DB;
   await db
     .prepare(
@@ -215,7 +217,7 @@ function mockCloud({ dns = false, route = false, disabled = false, bound = false
   return { fetcher, writes: () => calls.filter((c) => c.method !== 'GET') };
 }
 test('跨区预检、冲突硬拒绝、幂等、迁移与回退', async (t) => {
-  const env = await fixture(t);
+  const env = await fixture();
   const preview = mockCloud();
   const result = await provisionStaticVisitorR2(env, sys, { dryRun: true }, preview.fetcher);
   assert.equal(result.zones.length, 2);
@@ -263,7 +265,7 @@ test('跨区预检、冲突硬拒绝、幂等、迁移与回退', async (t) => {
   }
 });
 test('管理和 REST 共享权限与旧设置兼容，Cron 失败隔离、节流与恢复', async (t) => {
-  const env = await fixture(t);
+  const env = await fixture(true);
   env.ASSETS = { fetch: async () => Response.json({ buildHash: 'demo', files: [] }) };
   await saveSiteOptions(env.DB, {
     ...sys,
@@ -322,7 +324,7 @@ test('管理和 REST 共享权限与旧设置兼容，Cron 失败隔离、节流
 });
 
 test('50 台默认五片，按分钟轮转，无游标写入', async () => {
-  const env = await fixture();
+  const env = await fixture(true);
   const baseline = estimateStaticWrites({});
   assert.deepEqual(
     [baseline.serversWrites, baseline.historyWrites, baseline.total, baseline.pct],

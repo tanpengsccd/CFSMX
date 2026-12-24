@@ -1,5 +1,6 @@
 import { getHistoryIdRange } from '../database/indexOptimization.js';
 import { aggregateArchive, archiveStart, dayMs, utcDay } from '../shared/latencyArchiveRollup.js';
+import { boundPublisher, readStaticStatus } from './staticBinding.js';
 import { createStaticPublisher } from './staticPublisher.js';
 
 const ready = new WeakSet();
@@ -240,7 +241,7 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
     if ((manual || state.backfilled) && publish) {
       const visible = servers.filter((s) => String(s.is_hidden) === '0');
       try {
-        const publisher = createStaticPublisher(sys);
+        const publisher = boundPublisher(db, sys, await readStaticStatus(db), createStaticPublisher(sys));
         await pushArchive(db, publisher, visible, now, 20, state.pushOffset || 0);
       } catch (e) {
         state.lastError = e.code || 'archive_push_failed';
