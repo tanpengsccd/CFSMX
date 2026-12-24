@@ -39,16 +39,16 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
   if (!rollback && sys.visitor_host_mode === 'follow_admin') fail('dedicated_visitor_required');
   const previous = await readStaticStatus(env.DB);
+  if (rollback && !previous.publishedHosts.length) fail('static_not_provisioned');
   const publishedJurisdiction = previous.jurisdiction ?? sys.static_visitor_r2_jurisdiction;
   const patch = {
     static_visitor_r2_bucket: rollback && previous.bucket ? previous.bucket : options.bucket ?? sys.static_visitor_r2_bucket,
     static_visitor_r2_jurisdiction: rollback ? publishedJurisdiction : options.jurisdiction ?? sys.static_visitor_r2_jurisdiction,
-    static_visitor_edge_ttl_sec: options.edgeTtlSec ?? sys.static_visitor_edge_ttl_sec,
     static_visitor_enabled: rollback ? 'false' : 'true',
     static_visitor_mode: rollback ? 'worker' : 'static',
   };
   const policy = validateVisitorHostPolicy({
-    visitorHostsRaw: rollback && previous.publishedHosts.length ? previous.publishedHosts : options.hosts ?? sys.visitor_only_hosts,
+    visitorHostsRaw: rollback ? previous.publishedHosts : options.hosts ?? sys.visitor_only_hosts,
     currentHost: options.currentHost,
     agentReportHost: sys.agent_report_hosts || sys.agent_report_host,
     wafPanelHostsRaw: sys.cf_waf_panel_hosts,
@@ -63,7 +63,11 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
       previous.publishedHosts.some((h) => !policy.hosts.includes(h)))
   )
     fail('rollback_required');
-  patch.visitor_only_hosts = policy.value;
+  // 回退只操作已发布域。域名草稿和缓存时长由 saveSiteOptions 从最新 D1 行合并。
+  if (!rollback) {
+    patch.visitor_only_hosts = policy.value;
+    patch.static_visitor_edge_ttl_sec = options.edgeTtlSec ?? sys.static_visitor_edge_ttl_sec;
+  }
   validateStaticPatch(patch, sys);
   Object.assign(sys, patch);
   const root = bucketPath(sys),
@@ -168,7 +172,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   }
   for (const zone of zones.values()) {
     for (const [phase, rules] of Object.entries(
-      staticRules(zone.hosts, +patch.static_visitor_edge_ttl_sec),
+      staticRules(zone.hosts, +sys.static_visitor_edge_ttl_sec),
     )) {
       const path = zone.path + '/rulesets/phases/' + phase + '/entrypoint';
       const before = await readRules(api, path, phase);

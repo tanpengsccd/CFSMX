@@ -43,3 +43,12 @@ export function normalizeAdminEntryUrl() {
   const target = resolveAdminEntryUrl(window.location)
   if (target) window.history.replaceState(null, '', target)
 }
+
+// 直接修改 hash 产生 state 为空的新记录。Vue Router 已用 replace 补齐它，
+// 但沿用了上一页的位置，导致后退取消时算出零步长，无法回到当前表单。
+export function alignAdminHashPosition(history, event) {
+  if (event.state !== null || !/^\/admin(?:[/?#]|$)/.test(history.location)) return
+  if (!Number.isSafeInteger(history.state?.position)) return
+  history.state.position += 1
+  history.replace(history.location)
+}

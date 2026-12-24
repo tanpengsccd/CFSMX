@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   ADMIN_ENTRY_URL,
+  alignAdminHashPosition,
   isAdminPath,
   normalizeAdminEntryUrl,
   resolveAdminEntryUrl
@@ -23,6 +24,20 @@ const resolveHashLocation = (href) => {
 }
 
 const currentUrl = ({ pathname, search = '', hash = '' }) => `${pathname}${search}${hash}`
+
+test('直接写入后台 hash 后退再取消可向前恢复，常规历史和访客页不改位置', () => {
+  const saved = []
+  const history = {
+    location: '/admin?tab=settings', state: { position: 3 },
+    replace(url) { saved.push([url, this.state.position]) }
+  }
+  alignAdminHashPosition(history, { state: null })
+  assert.equal(history.state.position - 3, 1)
+  alignAdminHashPosition(history, { state: { position: 4 } })
+  history.location = '/server/1'
+  alignAdminHashPosition(history, { state: null })
+  assert.deepEqual(saved, [['/admin?tab=settings', 4]])
+})
 
 test('后台入口归一化只在 /admin 前缀生效', () => {
   assert.equal(isAdminPath('/admin'), true)

@@ -35,7 +35,11 @@ export function registerLeavePrompt(prompt) {
   return () => { if (confirmLeave === prompt) confirmLeave = null }
 }
 export async function canLeaveSettings() {
-  return !settingsDirty.value || !!(await confirmLeave?.())
+  if (!settingsDirty.value) return true
+  if (!await confirmLeave?.()) return false
+  // 先释放草稿守卫，避免切页后的 router.replace 在旧表单卸载前再次询问。
+  settingsDirty.value = false
+  return true
 }
 export const keepsSettings = tab => tab === 'settings' || tab === 'account'
 

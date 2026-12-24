@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { createServer } from 'vite'
-import { createSSRApp, h, nextTick, ref } from 'vue'
+import { createSSRApp, h, nextTick, ref, watch } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { adminTabs, settingsSections, adminIcons } from '../src/frontend/components/admin/navigation.js'
 import { settingsCatalog } from '../src/frontend/components/admin/settingsCatalog.js'
 import { changedSettings, createSessionSecret, isPanelHost, reportLock, securityForm, shieldPresets, tokenMask } from '../src/frontend/components/admin/securitySettings.js'
-import { areAdminRouteQueriesEqual, buildAdminRouteQuery, parseDdnsDomains, resolveAdminTab } from '../src/frontend/utils/adminApi.js'
+import { areAdminRouteQueriesEqual, buildAdminRouteQuery, parseDdnsDomains, resolveAdminRoute, resolveAdminTab } from '../src/frontend/utils/adminApi.js'
 import { jumpToSetting, settingErrorTarget, useSettingFocus } from '../src/frontend/components/admin/settingFocus.js'
 import { useAdminSession } from '../src/frontend/composables/useAdminSession.js'
 import { zh, en } from '../src/frontend/components/admin/i18n.js'
@@ -54,6 +54,13 @@ test('后台一级菜单、设置分组、命令索引和 URL 白名单一致', 
   assert.deepEqual(buildAdminRouteQuery(account, previous), previous)
   assert.equal(resolveAdminTab('api_tokens'), 'apiMcp')
   assert.equal(resolveAdminTab('__proto__'), null)
+})
+
+test('历史导航与刷新使用相同的默认实例、页签与旧安全锚点', () => {
+  assert.deepEqual(resolveAdminRoute({ query: {} }), { tab: 'servers', section: 'display', apiIndex: 0, legacy: '' })
+  assert.equal(resolveAdminRoute({ query: { tab: 'settings', edit: 'demo' } }).tab, 'servers')
+  assert.deepEqual(resolveAdminRoute({ query: { apiIndex: '1' }, hash: '#security' }),
+    { tab: 'settings', section: 'cloudflare', apiIndex: 1, legacy: 'sec_report' })
 })
 
 test('访客操作与后台搜索互斥，折叠侧栏和面包屑共享菜单', () => {
@@ -757,23 +764,68 @@ test('只有指定 403 启动复验，重试保留原实例和原请求，密码
   assert.doesNotMatch(component('AdminSessionDialogs'), /localStorage|sessionStorage|console\.|v-model/)
 })
 
-test('脏设置可在设置内切换，离开须同意，卸载时清除刷新守卫', async t => {
+test('回退按最新状态同步访客域与表单基线，不覆盖在途本地编辑', async () => {
+  const state = await setupView('AdminSettingsView')
+  const published = 'one.example.com,two.example.com'
+  const hosts = published + ',draft.example.com'
+  state.form.visitor_only_hosts = published
+  state.applyPublicationMode(true)
+  state.baseline.value = state.serializeSettings()
+  state.binding.value = { hosts, status: { publishedHosts: [] } }
+  state.applyPublicationMode(false)
+  assert.equal(state.form.visitor_only_hosts, hosts)
+  assert.equal(state.baseline.value.visitor_only_hosts, hosts)
+  assert.equal(state.mode.value, 'worker')
+  assert.equal(state.bound.value, false)
+  assert.equal(state.dirty.value, false)
+  state.applyPublicationMode(true)
+  state.form.visitor_only_hosts = published + ',local.example.com'
+  state.binding.value = { hosts: published, status: { publishedHosts: [] } }
+  state.applyPublicationMode(false)
+  assert.equal(state.form.visitor_only_hosts, published + ',local.example.com')
+  assert.equal(state.baseline.value.visitor_only_hosts, published)
+  assert.equal(state.dirty.value, true)
+})
+
+test('设置与账号共用草稿，取消不切页，确认后路由同步前已清脏且只询问一次', async t => {
   const { registerLeavePrompt } = await import('../src/frontend/composables/useAdminSession.js')
   const { settingsDirty, navigateAdmin, activeAdminTab, canLeaveSettings } = useAdminSession()
   const start = activeAdminTab.value
   t.after(() => { settingsDirty.value = false; activeAdminTab.value = start })
   let allow = false, prompts = 0
   t.after(registerLeavePrompt(() => { prompts++; return allow }))
+  activeAdminTab.value = 'settings'
   settingsDirty.value = true
   assert.equal(await navigateAdmin('account'), true)
   assert.equal(prompts, 0)
-  assert.equal(await navigateAdmin('database'), false)
-  assert.equal(activeAdminTab.value, 'account')
-  allow = true
-  assert.equal(await navigateAdmin('database'), true)
-  settingsDirty.value = false
-  assert.equal(await canLeaveSettings(), true)
-  assert.equal(prompts, 2)
+  assert.equal(settingsDirty.value, true)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/admin', component: {} }] })
+  await router.push('/admin?tab=account')
+  router.beforeEach(() => canLeaveSettings())
+  let sync
+  const stop = watch(activeAdminTab, tab => {
+    assert.equal(settingsDirty.value, false)
+    sync = router.replace({ path: '/admin', query: buildAdminRouteQuery({}, { tab }) })
+  }, { flush: 'sync' })
+  t.after(stop)
+  for (const tab of ['database', 'themeStore', 'servers', 'apiMcp']) {
+    await navigateAdmin('account')
+    await sync
+    settingsDirty.value = true
+    const before = prompts
+    allow = false
+    assert.equal(await navigateAdmin(tab), false)
+    assert.equal(settingsDirty.value, true)
+    assert.equal(activeAdminTab.value, 'account')
+    assert.equal(router.currentRoute.value.query.tab, 'account')
+    assert.equal(prompts, before + 1)
+    allow = true
+    assert.equal(await navigateAdmin(tab), true)
+    await sync
+    assert.equal(router.currentRoute.value.query.tab, tab)
+    assert.equal(prompts, before + 2)
+  }
+  stop()
   assert.match(component('AdminSettingsView'), /addEventListener\('beforeunload'[^]*onBeforeUnmount\([^]*removeEventListener\('beforeunload'/)
   assert.match(component('AdminSidebar'), /await canLeaveSettings\(\)/)
   assert.match(read('App.vue'), /onAdminLogout[^]*await canLeaveSettings\(\)/)

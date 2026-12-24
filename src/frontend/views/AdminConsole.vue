@@ -2,10 +2,10 @@
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, h, inject, nextTick, onMounted, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
-import { settingsSections, legacySecurity } from '../components/admin/navigation.js'
+import { legacySecurity } from '../components/admin/navigation.js'
 import AdminLoginView from '../components/admin/AdminLoginView.vue'
 import { canLeaveSettings, keepsSettings, useAdminSession } from '../composables/useAdminSession.js'
-import { areAdminRouteQueriesEqual, buildAdminRouteQuery, buildConsumedTokenQuery, parseTokenPrefill, resolveAdminTab } from '../utils/adminApi.js'
+import { areAdminRouteQueriesEqual, buildAdminRouteQuery, buildConsumedTokenQuery, parseTokenPrefill, resolveAdminRoute } from '../utils/adminApi.js'
 import { isChunkLoadError, tryAutoReloadForChunkError } from '../utils/chunkRecovery.js'
 import { t } from '../utils/i18n.js'
 
@@ -78,9 +78,8 @@ const showDashboard = computed(() =>
 
 onBeforeRouteLeave(() => canLeaveSettings())
 onBeforeRouteUpdate(to => {
-  const { tab, apiIndex, edit } = to.query
-  const next = resolveAdminTab(tab) || activeAdminTab.value
-  if (edit || !keepsSettings(next) || (apiIndex != null && Number(apiIndex) !== selectedApiIndex.value)) {
+  const { tab, apiIndex } = resolveAdminRoute(to)
+  if (!keepsSettings(tab) || apiIndex !== selectedApiIndex.value) {
     return canLeaveSettings()
   }
 })
@@ -90,32 +89,16 @@ let syncingFromRoute = false
 const syncQueryToSession = () => {
   syncingFromRoute = true
   try {
-    const q = route.query || {}
-    const legacy = legacySecurity(q.section, route.hash)
+    const { tab, apiIndex, section, legacy } = resolveAdminRoute(route)
+    selectedApiIndex.value = apiIndex
+    activeAdminTab.value = tab
+    if (tab === 'settings') {
+      settingsGroupExpanded.value = true
+      activeSettingsSection.value = section
+    }
+    if (route.query.tab === 'api_tokens' || tokenPrefill.value) visitorPreviewMode.value = false
     if (legacy) {
-      activeAdminTab.value = 'settings'
-      activeSettingsSection.value = 'cloudflare'
-      router.replace({query:{...q, tab:'settings', section:'cloudflare', focus:q.focus || legacy}})
-      return
-    }
-    if (q.apiIndex !== undefined && q.apiIndex !== '') {
-      const idx = Number(q.apiIndex)
-      if (Number.isInteger(idx) && idx >= 0) {
-        selectedApiIndex.value = idx
-      }
-    }
-    if (q.edit) {
-      activeAdminTab.value = 'servers'
-      return
-    }
-    const tab = resolveAdminTab(q.tab)
-    if (tab) {
-      if (q.tab === 'api_tokens' || tokenPrefill.value) visitorPreviewMode.value = false
-      activeAdminTab.value = tab
-      if (tab === 'settings') settingsGroupExpanded.value = true
-    }
-    if (typeof q.section === 'string' && Object.hasOwn(settingsSections, q.section)) {
-      activeSettingsSection.value = q.section
+      router.replace({ query: { ...route.query, tab, section, focus: route.query.focus || legacy } })
     }
   } finally {
     nextTick(() => {

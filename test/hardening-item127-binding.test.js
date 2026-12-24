@@ -116,6 +116,67 @@ function mockCloud({ fallback, failSecond, failUndo, merged, corruptRules } = {}
 }
 
 const options = { restoreWorkerMode: true, currentHost: panel };
+for (const rest of [false, true]) {
+  for (const restoreWorkerMode of [true, false]) {
+    for (const afterPreview of [false, true]) {
+      test(`${rest ? 'REST' : 'Admin'} ${restoreWorkerMode ? '恢复 Worker' : '仅解绑 R2'}保留演练${afterPreview ? '后' : '前'}保存的未发布域`, async t => {
+        const cloud = mockCloud({ merged: true });
+        t.mock.method(globalThis, 'fetch', cloud.fetcher);
+        await saveSiteOptions(DB, { password: crypto.randomUUID() });
+        const jwt = await generateToken(env, await loadSiteSettings(DB));
+        const invoke = async (path, body, method = 'POST') => {
+          const res = await worker.fetch(new Request('https://' + panel + path, {
+            method, headers: { Authorization: 'Bearer ' + jwt, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          }), env, { waitUntil() {} });
+          const json = await res.json();
+          assert.equal(res.status, 200);
+          assert.ok(rest ? json.ok : json.success);
+          return rest ? json.data : json;
+        };
+        const draft = 'draft.example.com';
+        const settings = { visitor_only_hosts: [...hosts, draft].join(',') };
+        const save = () => rest ? invoke('/api/v1/settings', settings, 'PATCH')
+          : invoke('/admin/api', { action: 'save_settings', settings });
+        const rollback = dryRun => rest ? invoke('/api/v1/static-visitor/rollback', { dryRun, restoreWorkerMode })
+          : invoke('/admin/api', { action: 'static_visitor_rollback', dryRun, restoreWorkerMode });
+
+        if (!afterPreview) await save();
+        assert.deepEqual((await rollback(true)).hosts, hosts);
+        assert.equal(cloud.writes.length, 0);
+        if (afterPreview) await save();
+        assert.equal((await loadSiteSettings(DB, { forceRefresh: true })).visitor_only_hosts, settings.visitor_only_hosts);
+        assert.deepEqual((await rollback(false)).hosts, hosts);
+        assert.deepEqual(cloud.writes.filter(w => w.method === 'DELETE').map(w => w.path.split('/domains/custom/')[1]), hosts);
+        assert.deepEqual(cloud.writes.filter(w => w.path.endsWith('/workers/domains')).map(w => w.body.hostname),
+          restoreWorkerMode ? hosts : []);
+        assert.ok(!JSON.stringify(cloud.writes).includes(draft));
+        assert.deepEqual((await readStaticStatus(DB)).publishedHosts, []);
+        const saved = await loadSiteSettings(DB, { forceRefresh: true });
+        assert.equal(saved.static_visitor_mode, 'worker');
+        assert.equal(saved.static_visitor_enabled, 'false');
+        assert.equal(saved.visitor_only_hosts, settings.visitor_only_hosts);
+      });
+    }
+  }
+}
+
+test('回退在途另存域名和缓存时长仍保留，空绑定重试不触碰草稿', async () => {
+  const cloud = mockCloud();
+  const draft = { visitor_only_hosts: [...hosts, 'draft.example.com'].join(','), static_visitor_edge_ttl_sec: '90' };
+  await rollbackStaticVisitorR2(env, cfg, options, async (url, init) => {
+    if (init.method === 'DELETE' && !cloud.writes.length) await saveSiteOptions(DB, draft);
+    return cloud.fetcher(url, init);
+  });
+  const saved = await loadSiteSettings(DB, { forceRefresh: true });
+  assert.equal(saved.visitor_only_hosts, draft.visitor_only_hosts);
+  assert.equal(saved.static_visitor_edge_ttl_sec, draft.static_visitor_edge_ttl_sec);
+  for (const dryRun of [true, false]) {
+    await assert.rejects(rollbackStaticVisitorR2(env, saved, { ...options, dryRun }, () => assert.fail('不应访问云端')),
+      { code: 'static_not_provisioned' });
+  }
+});
+
 test('回退读取原管辖区，损坏交接信息降级并报告，空管辖区也覆盖当前值', async () => {
   for (const jurisdiction of ['eu', '']) {
     await DB.prepare("UPDATE settings SET value=? WHERE key='static_visitor_status'")

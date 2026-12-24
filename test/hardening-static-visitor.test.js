@@ -251,10 +251,10 @@ test('跨区预检、冲突硬拒绝、幂等、迁移与回退', async (t) => {
   );
   assert.match(waf.expression, /snapshot/);
   assert.doesNotMatch(waf.expression, /\/api/);
-  const bound = mockCloud({ bound: true });
-  await provisionStaticVisitorR2(env, sys, {}, bound.fetcher);
-  assert.ok(bound.writes().every((c) => c.method === 'PUT'));
   for (const restoreWorkerMode of [false, true]) {
+    const bound = mockCloud({ bound: true });
+    await provisionStaticVisitorR2(env, sys, {}, bound.fetcher);
+    assert.ok(bound.writes().every((c) => c.method === 'PUT'));
     const back = mockCloud({ restore: true });
     await rollbackStaticVisitorR2(env, sys, { restoreWorkerMode }, back.fetcher);
     assert.equal(back.writes().filter((c) => c.method === 'DELETE').length, 2);

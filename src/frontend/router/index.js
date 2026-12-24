@@ -1,7 +1,7 @@
 import { staticMode, staticRedirect } from '../utils/staticMode.js'
 import { loadSiteConfigsOnce } from '../utils/api.js'
 import { createRouter, createWebHashHistory } from 'vue-router'
-import { normalizeAdminEntryUrl } from '../utils/adminEntryUrl.js'
+import { alignAdminHashPosition, normalizeAdminEntryUrl } from '../utils/adminEntryUrl.js'
 
 if (!staticMode) normalizeAdminEntryUrl()
 
@@ -27,10 +27,10 @@ const routes = [
   }
 ]
 
-export const router = createRouter({
-  history: createWebHashHistory(),
-  routes
-})
+const history = createWebHashHistory()
+// 必须在 hash history 自身的 popstate 处理之后同步位置。
+if (!staticMode) window.addEventListener('popstate', event => alignAdminHashPosition(history, event))
+export const router = createRouter({ history, routes })
 
 // beforeEach 先于路由组件解析，复用启动时正在请求的公开配置。
 router.beforeEach(async to => {

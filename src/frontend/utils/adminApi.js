@@ -1,5 +1,5 @@
 import { hasSplitCredentials, templateKeys } from '../components/admin/cloudflare.js'
-import { adminTabs, settingsSections } from '../components/admin/navigation.js'
+import { adminTabs, legacySecurity, settingsSections } from '../components/admin/navigation.js'
 import { getServerIpInfo } from './server.js'
 import { buildAdminEntryUrl } from './config.js'
 import { safeStorage } from './safeStorage.js'
@@ -214,6 +214,18 @@ const VALID_SETTINGS_SECTIONS = new Set(Object.keys(settingsSections))
 export const resolveAdminTab = (tab) => {
   if (tab === 'api_tokens') return 'apiMcp'
   return VALID_ADMIN_TABS.has(tab) ? tab : null
+}
+
+// 前进、后退时缺省参数与刷新一致。守卫和视图必须使用同一个目标实例。
+export const resolveAdminRoute = ({ query, hash }) => {
+  const legacy = legacySecurity(query.section, hash)
+  const index = Number(query.apiIndex)
+  return {
+    legacy,
+    tab: legacy ? 'settings' : query.edit ? 'servers' : resolveAdminTab(query.tab) || 'servers',
+    section: legacy ? 'cloudflare' : VALID_SETTINGS_SECTIONS.has(query.section) ? query.section : 'display',
+    apiIndex: Number.isInteger(index) && index >= 0 ? index : 0
+  }
 }
 
 export const parseTokenPrefill = (query) => {

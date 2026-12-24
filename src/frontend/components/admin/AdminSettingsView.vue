@@ -78,9 +78,15 @@ async function refreshBinding() {
 }
 const publication = reactive(visitorSettings({}))
 function applyPublicationMode(enabled) {
-  mode.value=enabled?'static':'worker'
   const patch = { static_visitor_mode: enabled ? 'static' : 'worker', static_visitor_enabled: String(enabled) }
+  mode.value = patch.static_visitor_mode
   Object.assign(publication, patch)
+  // 回退后状态接口的 hosts 是完整配置，回退动作的 hosts 仅含已发布域。
+  const hosts = binding.value?.hosts
+  if (!enabled && typeof hosts === 'string') {
+    if (form.visitor_only_hosts === baseline.value?.visitor_only_hosts) form.visitor_only_hosts = hosts
+    patch.visitor_only_hosts = hosts
+  }
   baseline.value = { ...baseline.value, ...patch }
 }
 const security = reactive(securityForm({}))
