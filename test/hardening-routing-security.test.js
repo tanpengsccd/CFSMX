@@ -92,6 +92,7 @@ test('Access 创建、更新、删除及未开通引导，整域排除心跳', a
   const mock = async (url, init) => {
     if (url.endsWith('/organizations')) return ok({ auth_domain: team });
     calls.push(init.method);
+    if (init.method === 'GET') return ok([]);
     if (init.method === 'DELETE') return new Response(null, { status: 404 });
     const app = JSON.parse(init.body);
     assert.equal(app.policies[0].include[0].email.email, sys.cf_access_emails);
@@ -114,7 +115,7 @@ test('Access 创建、更新、删除及未开通引导，整域排除心跳', a
   assert.equal((await accessAction(db, cfg, panel, sync, mock)).aud, 'aud');
   assert.equal((await accessAction(db, cfg, panel, { action: 'cf_access_remove' }, mock)).success, true);
   assert.equal((await loadSiteSettings(db)).cf_access_enabled, 'false');
-  assert.deepEqual(calls, ['POST','PUT','DELETE']);
+  assert.deepEqual(calls, ['GET','POST','PUT','DELETE']);
 });
 
 test('WebCrypto 验签、免密管理、Tier 2 与独立域放行', async t => {
@@ -445,4 +446,58 @@ test('跨 Zone 接管、槽位、补偿、回退与静态规则归属', async ()
   assert.match(writes.at(-1).path, /workers\/domains$/);
   assert.deepEqual(writes.at(-1).data, original);
   assert.equal((await loadSiteSettings(db)).static_visitor_mode, 'worker');
+});
+
+test('Access 云端已写而 D1 失败，重试分页定位受控域并复用 PUT', async () => {
+  const sync = { action: 'cf_access_sync' };
+  const writes = [];
+  let upstream;
+  const mock = async (url, { method, body }) => {
+    if (url.endsWith('/organizations')) return ok({ auth_domain: team });
+    if (method === 'GET') {
+      const page = Number(new URL(url).searchParams.get('page'));
+      assert.ok(page === 1 || page === 2);
+      return Response.json({ success: true, result_info: { page, total_pages: 2 },
+        result: page === 2 ? (upstream ? [upstream] : []) : [
+          { name: 'CFSMX Managed Admin', domain: panel, id: 'wrong-path' },
+          { name: 'Other', domain: panel + '/admin', id: 'wrong-owner' }
+        ] });
+    }
+    writes.push(method);
+    if (method === 'PUT') assert.ok(url.endsWith('/apps/reused'));
+    upstream = { ...JSON.parse(body), id: 'reused', aud: 'demo-aud' };
+    return ok(upstream);
+  };
+  const badDb = { prepare() { throw new Error('D1 unavailable'); } };
+  const failed = await accessAction(badDb, sys, panel, sync, mock);
+  assert.equal(failed.error, 'access_persist_failed');
+  assert.ok(failed.partialSuccess && failed.retryable && failed.message.includes('重试'));
+  assert.equal(failed.appId, 'reused');
+  assert.equal(failed.aud, 'demo-aud');
+  const saved = await accessAction(db, sys, panel, sync, mock);
+  assert.equal(saved.success, true);
+  assert.equal((await loadSiteSettings(db, { forceRefresh: true })).cf_access_app_id, 'reused');
+  assert.deepEqual(writes, ['POST', 'PUT']);
+  const conflict = await accessAction(db, sys, panel, sync, url => url.endsWith('/organizations')
+    ? ok({ auth_domain: team }) : ok([upstream, { ...upstream, id: 'duplicate' }]));
+  assert.equal(conflict.error, 'access_app_conflict');
+  let pages = 0;
+  const partial = await accessAction(db, sys, panel, sync, (url, { method }) => {
+    assert.equal(method, 'GET');
+    if (url.endsWith('/organizations')) return ok({ auth_domain: team });
+    return Response.json({ success: true, result: [{ name: 'Other' }], result_info: { page: ++pages, total_pages: 11 } });
+  });
+  assert.equal(partial.error, 'partial_response');
+  assert.equal(pages, 10);
+  for (const invalid of [
+    { result: [{ name: 'CFSMX Managed Admin', id: 'missing-domain' }] },
+    { result: [], result_info: { total_pages: 'unknown' } }
+  ]) {
+    const response = await accessAction(db, sys, panel, sync, (url, { method }) => {
+      assert.equal(method, 'GET');
+      return url.endsWith('/organizations') ? ok({ auth_domain: team }) : Response.json({ success: true, ...invalid });
+    });
+    assert.equal(response.error, 'invalid_access_response');
+  }
+  await saveSiteOptions(db, { cf_access_enabled: 'false', cf_access_app_id: '', cf_access_aud: '' });
 });

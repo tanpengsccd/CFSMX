@@ -39,7 +39,7 @@
 
 ### 敏感字段
 
-- 管理员 `get_settings` 返回实际值。REST 和 MCP 默认隐藏上报域名和路径，返回 `agent_report_host_configured` 和 `agent_report_path_configured` 布尔值。已设置的 `cf_waf_token` 显示为 `***configured***`。只有 full 权限可指定 `include_secrets=true` 取值。表单不要回传掩码。
+- 管理员 `get_settings` 仅对非密钥字段返回实际值。凭据按[第 5.2 节](#secret-read-contract)首尾掩码，短值全遮盖。REST 和 MCP 默认隐藏上报域名、路径和 Access 邮箱，用对应的 `*_configured` 表示是否已设置。仅 `full` 可显式指定 `include_secrets=true` 按需读取允许揭示的字段。
 - 六项上报配置以及全部 Cloudflare API 令牌（`cloudflare_token`、`cf_dns_token`、`cf_waf_token`）均排除在便携 JSON 导入导出之外（D1 原生备份仍保留，`cloudflare_account_id` 非密钥可随迁移导出）。`cf_dns_reuse_cf_token` 与 `cf_waf_reuse_cf_token` 默认均为 `"true"`，仅在明确配置独立子令牌或显式关闭复用时才不回退主 `cloudflare_token`。公开配置、HTML 和 OpenAPI 不包含真实凭据。预览表达式及 Diff 可能包含隐藏域、路径和 UA，只能在授权页面显示，勿写入控制台、埋点或浏览器持久缓存。
 - 保存仅改变本地配置和护盾策略。改变域名、UA、迁移开关、路径、限流值后重新预览和显式同步。清空 Token 前先撤销不再使用的规则。已有连接的身份在握手时确定。
 
@@ -49,13 +49,13 @@
 
 ### 令牌权限体检 cf_token_check
 
-十二项无副作用只读体检，不执行任何 Cloudflare 写操作（不创建 Widget、不修改 DNS、不改写 Rulesets/Routes），不写审计日志。主入口为 `POST /admin/api`（`{"action":"cf_token_check", ...}`），要求管理员会话或 `full` API 凭据（匿名返回 HTTP 401，只读 Token 返回 HTTP 403 `{"error":"full_scope_required"}`）；REST 复用入口为 `POST /api/v1/cloudflare/token-check`（需 `full` scope，响应包在 `{"ok":true,"data":{...}}` 内）。
+十二项体检仅向 Cloudflare 发起只读请求。管理员会话或 `full` 凭据可调用 `POST /admin/api` 的 `cf_token_check`，REST 对应 `POST /api/v1/cloudflare/token-check`。默认不写配置和审计。显式传布尔 `persist:true` 且未演练时，可保存有效凭据草稿和体检结果并记录审计。
 
 所有请求字段均可选，支持检测**未保存表单草稿**，未传的键自动回退 D1 最新保存的设置：
 
 - `cloudflare_token`：传入掩码 `"***configured***"` 或省略该键时自动回退 D1 已保存的 `cloudflare_token`；显式传入 `""` 视为清空未配置（返回 `tokenConfigured: false`，12 项能力均标 `missing_token`）；含非法空白或控制字符时返回 `{"success":false,"error":"invalid_token","message":"..."}`。
 - `cloudflare_account_id`：须为 32 位十六进制字符；缺失或格式无效时 `accountIdConfigured: false`，`analytics` 与 `turnstile` 标 `missing_account_id`。
-- `cf_dns_zone_id`（亦兼容 `cf_waf_zone_id`）：显式指定时调用 `GET /zones/{zoneId}`；为空时调用 `GET /zones?status=active&per_page=50`，按 `cf_waf_panel_hosts` → 当前请求 Host → 首个可用 Zone 顺序自动定位 `targetZone`。
+- `cf_dns_zone_id`（亦兼容 `cf_waf_zone_id`）指定时查询单个 Zone。未指定时按面板主机逐级精确查询活跃 Zone，无匹配时不借用其他 Zone 探测。
 - `cf_waf_panel_hosts`：逗号分隔面板域名，辅助在未填 `cf_dns_zone_id` 时精准匹配所属 Zone。
 
 ```json
@@ -706,7 +706,8 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
       "settings": { "...": "..." },
       "legacy_emerald_theme_detected": true,
       "legacy_emerald_theme_fields": ["theme_url"],
-      "api_secret": "..."
+      "api_secret_masked": "••••••",
+      "api_secret_configured": true
     }
     ```
   - `GET /api/v1/settings`（及 MCP `cfsmx_get_settings`）在 `data` 顶层同步返回 `legacy_emerald_theme_detected: boolean` 与 `legacy_emerald_theme_fields: string[]`（可能取值为 `[]`、`["theme_url"]`、`["admin_theme"]`、`["theme_url","admin_theme"]`）。
@@ -805,10 +806,10 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
    - **防升级后意外群发**：若 `notification_webhook_enabled === "true"`，合成的 `legacy_webhook` 为 `enabled: true`，残留的内置渠道为 `enabled: false`；反之内置渠道为 `enabled: true`，残留 `legacy_webhook` 为 `enabled: false`。
 2. **`get_settings` / `GET /api/v1/settings` / MCP `cfsmx_get_settings`**：
    - 均在 `settings.notification_channels` 中返回规范化后的**渠道数组**（老站未保存过也可直接渲染对应卡片，无需重填）。
-   - 管理员 `POST /admin/api`（`get_settings`）返回实际值；REST `/api/v1/settings` 与 MCP `cfsmx_get_settings` 在 `include_secrets !== true` 时将上述敏感子字段（非空项）掩码为 `"***configured***"`，保留 `id`、`type`、`name`、`enabled`、`chat_id`、`host`、`port`、`secure`、`user`、`from`、`to`、`server_url`、`api_url`、`target_type`、`target_id`、`method`、`format`、`body` 等非敏感项。
+   - 管理员 `get_settings` 仅对非密钥字段返回实际值，如渠道名称、类型和启用状态。通知凭据按[第 5.2 节](#secret-read-contract)首尾掩码。REST 和 MCP 默认执行相同脱敏规则。
 3. **`save_settings` / `PATCH /api/v1/settings` 保存与掩码回填**：
    - `notification_channels` 接受 JSON 数组或 JSON 数组字符串；超过 20 条或 JSON 非法返回 HTTP 400。
-   - 若某条渠道的敏感子字段传入 `"***configured***"`，按渠道 `id`（且 `type` 一致）自动从 D1 当前已解析渠道（含老站自动合成的 `legacy_*` 渠道）回填原值；找不到原值时拒绝保存（HTTP 400），杜绝将占位符写入 D1。
+   - 敏感子字段传入首尾掩码或旧哨兵 `***configured***` 时，按相同 `id` 和 `type` 回填 D1 原值。无法匹配时返回 HTTP 400。
    - 对所有 `enabled === true` 的渠道执行上述 Layer 1 合法性校验（如 SMTP 端口 25、非 465/587 `auto`、非法域名、缺 `chat_id`/`target_id` 等），不合法直接返回 HTTP 400。
    - 开启离线通知（`tg_notify`）、到期提醒（`expire_reminder`）或资源负载告警（`resource_alert_rules`）时，在多渠道模式下至少须存在 1 条 `enabled === true` 且合法的渠道（否则返回 `notificationChannelRequired` / `notification_channel_required`）。
 
@@ -933,7 +934,7 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
   - `discoveredAccounts.length === 1` → 自动采用该 Account ID 跑完 `analytics` + `turnstile`，响应返回 `resolvedAccountId`；
   - `discoveredAccounts.length > 1` → 若 D1 已保存 ID 在列表中则沿用，否则返回 `accountSelectionRequired: true` 与 `discoveredAccounts` 供前端下拉选择；
   - `discoveredAccounts.length === 0` → `analytics` / `turnstile` 标 `missing_account_id`。
-- `POST /admin/api` `action: "cf_token_check"` 新增可选 `persist: boolean`（默认 `false` 只读兼容）：
+- 管理动作 `cf_token_check` 和 REST `POST /api/v1/cloudflare/token-check` 均支持可选布尔 `persist`，默认 `false`。演练时禁止持久化。
   - 若 `tokenInvalid === true`（401 或认证彻底无效）：**绝不覆写 D1**，返回 `persisted: false`；
   - 若 Token 身份有效（即使部分可选权限缺失）且 `persist: true`：
     - 传入新明文 Token 时落库 `cloudflare_token` 并自动清空历史拆分令牌（`cf_dns_token=""`、`cf_waf_token=""`、`cf_dns_reuse_cf_token="true"`、`cf_waf_reuse_cf_token="true"`）；
@@ -1043,13 +1044,15 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 - `len >= 16` → 含 `http://` / `https://` 等短协议前缀时返回 `${scheme}••••${s.slice(-4)}`（如 `https://••••path`），其余返回 `${s.slice(0, 4)}••••${s.slice(-4)}`
 - `isSecretMaskSentinel(val)` 同时识别旧哨兵 `"***configured***"` 与任何包含 `"••••"` 的首尾脱敏值。
 
+<a id="secret-read-contract"></a>
+
 #### 5.2 `get_settings` / REST / 写入哨兵防覆写
 
 - `POST /admin/api`（`action: "get_settings"`）彻底禁发完整明文：
   - `cloudflare_token`、`turnstile_secret_key`、`tg_bot_token`、旧版 `notification_webhook_url` 和 `notification_webhook_headers`、`cf_dns_token`、`cf_waf_token`、`app_password` 均输出 `maskSecretPreview(v)`，并附 `settings.secret_configured: { <field>: boolean }`；
   - `settings.notification_channels` 所有敏感子字段均输出 `maskSecretPreview(v)`；
   - **彻底移除响应顶层明文 `api_secret` 字段**，改为下发 `api_secret_masked: maskSecretPreview(apiSecret)` 与 `api_secret_configured: boolean`（`Cache-Control: private, no-store`）。
-- REST `GET /api/v1/settings` 与 MCP `cfsmx_get_settings` 在 `include_secrets !== true` 时同步输出首尾掩码，并附 `api_secret_masked` / `api_secret_configured` / `secret_configured`。
+- REST `GET /api/v1/settings` 与 MCP `cfsmx_get_settings` 默认同步首尾掩码，附 `api_secret_masked`、`api_secret_configured` 和 `settings.secret_configured`。只有 `full` 且显式指定 `include_secrets=true` 才可按需获取允许揭示的值。管理员密码哈希与 `jwt_secret` 始终不返回。管理端复制探针安装命令按第 5.3 节单次揭示。
 - `save_settings`、`PATCH /api/v1/settings`、`saveSiteOptions` 遇到任意敏感字段命中 `isSecretMaskSentinel` 自动跳过覆写保留 D1 原值，仅显式传 `""` 才清空；`cf_token_check`、`d1_usage`、`ddns_test`、`turnstile_auto_setup`、`turnstile_inspect_widget`、`turnstile_disable_and_delete`、`cf_waf_*`、`send_test_notification` 均识别新旧哨兵并回退 D1 原值。
 
 #### 5.3 按需拼装探针安装命令 `get_agent_install_command`
@@ -1121,10 +1124,10 @@ dns 和 route 各自可能是 pending、existing 或 created。遇到其他 DNS 
 |action|REST|请求和响应|
 |---|---|---|
 |static_visitor_status|GET status|返回 enabled、mode、bucket、hosts（逗号分隔）、buildHash、fileCount、status、monthlyWrites（实际公开节点）、baseline50Writes（50 台），两项估算均含 serverCount、shardCount、intervalMin、serversWrites、historyWrites、total、pct。按 30 天连续运行估算服务器和历史写入，不计手动同步与配置变更|
-|static_visitor_provision|POST provision|可选 dryRun、bucket、hosts（数组或逗号串）、edgeTtlSec。先传 dryRun=true，仅预检并返回 hosts、bucket、createBucket、zones、changes。确认后传 false 创建或复用桶、迁移访客路由并保存模式|
+|static_visitor_provision|POST provision|可选 dryRun、bucket、jurisdiction（空串、eu、us）、hosts（数组或逗号串）、edgeTtlSec。省略时沿用配置，先传 dryRun=true 预检并核对 hosts、bucket、jurisdiction、createBucket、zones、changes。确认后传 false 迁移路由并保存模式|
 |static_visitor_sync_assets|POST sync-assets|offset 从 0 开始，limit 默认 16 上限 20，剩余不超过 20 个文件时每批最多 16 个，给末批入口、清单、配置和首页预留 4 次 PUT。返回 done、nextOffset、total、uploaded、buildHash。下批传回 buildHash 和 nextOffset，整个过程保持相同 force，true 跳过远端比对|
 |static_visitor_push_now|POST push|includeHistory 和 includeArchive 默认 true。每批至多 9 组分片，加首页和配置共至多 20 写。传 offset 续推至 nextOffset 为空。关闭历史时不推分片|
-|static_visitor_rollback|POST rollback|restoreWorkerMode 默认 false。解绑自定义域，清除静态规则并保存 worker、false。传 true 优先按内部字段 static_visitor_handoff_meta 恢复 Worker 自定义域名和游客 WAF，缺少脚本权限时才改用代理 AAAA 与路由。返回域名和 Zone 摘要|
+|static_visitor_rollback|POST rollback|先传 dryRun=true 预览。按已发布桶和管辖区解绑并清除静态规则。restoreWorkerMode 默认 false，仅解绑。传 true 优先恢复 Worker 自定义域与游客 WAF，缺少脚本权限时尝试代理 AAAA 和路由。若 recoveryIncomplete 为 true，核对 recoveryFailures 和 wafBackups 后再操作|
 
 R2 使用主 Token 和 Account，跨 Zone 按域名分组。体检通过 missingVisitorZones 提醒授权范围。预检校验账户归属与免费 WAF 五条上限，changes 中的 detach_worker_domain 表示解绑本服务的自定义域名。只读 DNS 由平台清理，仅手动删除本项目精确路由及旧占位 AAAA。域名迁移后、写规则前逐区备份自定义与限流规则，返回 wafBackups 供下载。绑定失败时尝试恢复原绑定。模式与发布状态在 D1 同批提交，随后管理端全量同步并推送首份快照。旧 Worker 游客白名单会阻止快照，迁移时由静态白名单接管。其他用户规则保序，整表写前复读检查变更。常规 WAF 同步在 static 模式允许快照、封锁 API，拒绝创建 Worker 游客路由。根路径改写到首页。快照浏览器 TTL 为边缘值与 15 秒的较小值，首页边缘 60 秒、浏览器 30 秒，资源均为 86400 秒。外部 API 无跨区事务，中途失败应先重新预览并核对已写入的域名。缩减已绑定域名或换桶前先回退。
 
@@ -1161,10 +1164,10 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。体检通过 missing
 |入口|前置条件|行为|
 |---|---|---|
 |GET /api/history/archive|公开可见节点或已认证，游客域忽略凭证|仅查日表，30/90/365/1095/1825/3650 天，按日、ISO 周、半月、月聚合|
-|整点任务|历史分区已分配|先回填最早日期，再轮换。首次每批最多七天，未完成或聚合失败推迟轮换。清短期历史不动日表|
+|整点任务|历史分区已分配|从最早日期回填，自动每批最多三天，手动最多七天并刷新当日。UTC 周日回填到周六后补轮换，按 rotatedAt 合并过渡窗口的双表样本。清短期历史不动十年日归档|
 |静态发布|公开、静态模式、开启历史|按 ID 分片，列表保持后台顺序。50 台每日五片，30 天额外 150 写。关闭发布或裁剪不删除既有对象|
-|维护接口 /api/v1/maintenance/latency-archive/|管理权限|GET status、POST run、POST prune 对应 latency_archive_status/run/prune，要求 canMutate 并审计。裁剪仅允许保留 1、3、5、10 年，支持 dryRun 预览|
-|容量告警|每日归档后|500 MB 基线，70% 或归档 80 MB 或 30 万行预警，85% 高危。同级 24 小时冷却，恢复复位|
+|维护接口 /api/v1/maintenance/latency-archive/|REST 状态需 read，维护需 full|GET status、POST run、POST prune 对应 latency_archive_status/run/prune。裁剪可保留 1、3、5、10 年，先 dryRun 预览。只读与演练不写动作审计|
+|容量告警|与归档独立调度|按 UTC 日记录 lastCheckedAt，失败下个整点重试。500 MB 基线，70% 或归档 80 MB 或 30 万行预警，85% 高危。同级通知 24 小时冷却，恢复复位|
 
 ## Item 114 阶段 11 · 路由、安全和额度契约
 
@@ -1186,7 +1189,20 @@ R2 使用主 Token 和 Account，跨 Zone 按域名分组。体检通过 missing
 | cf_access_team_domain | 空，可手填单标签团队域，后缀为 cloudflareaccess.com。同步自动读取组织 auth_domain，已填值优先 |
 | cf_access_app_id、cf_access_aud | 空，后端托管，只能通过同步或删除更新。普通保存忽略这两键和 cf_token_check_cache |
 
-Access 保护中的管理域配置需包含当前登录域。修改管理域、上报路径、邮箱或范围后重新同步云端。仅关本地开关不会删除云端应用。独立游客域和上报域先执行隔离。验签失败返回 403 和 code=cf_access_required。验签通过且开启免密时，verify 与 get_settings 可直接调用，涉及密码、用户名、JWT、Passkey、Token 和导入恢复等高权限管理操作需在顶层传 verify_admin_password 复验。未通过返回 password_verification_required。原有本地会话与探针协议不变。
+Access 保护中的管理域配置须包含当前登录域。修改管理域、上报路径、邮箱或范围后重新同步云端。仅关本地开关不会删除云端应用。独立游客域和上报域先执行隔离。验签失败返回 403 和 `code=cf_access_required`。
+
+### Access 免密复验与设置冲突
+
+- 管理端免密会话可直接读取设置。写入 Access、WAF、域名绑定、静态发布、归档维护、手动防护、持久化体检，以及账号、Passkey、API Token、导入导出等高危操作须复验。支持演练的安全动作传布尔 `dryRun:true` 免复验。导入导出不适用此豁免。
+- `save_settings` 包含用户名、密码或 JWT 密钥，或实际更改 Cloudflare 主令牌、DNS/WAF 令牌及 Access 配置时须复验。未变化值和掩码保留原值。收到 HTTP 403 `{"success":false,"error":"password_verification_required"}` 时，将本次管理员密码放在原请求顶层 `verify_admin_password` 后重试，禁止缓存或写日志。
+- 无本地应用 ID 时，按账户、托管名称及完整保护路径集合有界查重。云端写入后 D1 保存失败返回 `partialSuccess:true`、`retryable:true`、`appId` 和 `aud`。核对保护目标后按相同配置重试。多条匹配或分页不完整时停止写入。
+- 已发布 R2 绑定时，普通保存不得换桶、改管辖区、移除已发布域、切回 Worker 或跟随管理域。可增域或暂停推送。管理端与 REST 设置接口返回 HTTP 409 `rollback_required` 时先回退绑定。HTTP 409 `settings_conflict` 表示并发冲突，请刷新并核对差异。管理端读 `error`，REST 读 `error.code`。静态开通动作本身的 `rollback_required` 在 REST 为 422。
+
+### 便携备份与代码导入
+
+便携 JSON 按[导入导出字段清单](../src/utils/settings.js)保留 `tg_bot_token`、`notification_webhook_url` 和 `notification_webhook_headers`。文件可能含 Telegram Token、SMTP 密码和 Webhook 鉴权信息，请加密保存，勿公开分享。Cloudflare 令牌、App 访问口令和多渠道数组不随文件迁移。
+
+管理端 `import_servers` 和 REST `POST /api/v1/backup/import` 默认保留原有 `custom_head` 和 `custom_script`。仅对已确认可信的来源显式传入顶层布尔 `includeCustomCode:true`。检查管理端 `settings.ignoredFields` 或 REST `data.settings_imported.ignoredFields`。
 
 ### 操作与 REST 映射
 

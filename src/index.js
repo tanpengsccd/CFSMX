@@ -1,7 +1,7 @@
 import { guardAccess } from './services/cfAccessService.js';
 import { archiveDays, utcDay } from './shared/latencyArchiveRollup.js';
 import { queryArchive, runDailyLatencyArchive, readState } from './services/latencyArchive.js';
-import { checkAndNotifyD1Storage } from './services/d1StorageGuard.js';
+import { checkDailyD1Storage } from './services/d1StorageGuard.js';
 import { runScheduledStaticSnapshotPush, staticSnapshotDue } from './services/staticSnapshot.js';
 import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
@@ -597,18 +597,18 @@ export default {
         }
       }
     } else if (cron === '0 * * * *') {
-      let archived = false;
+      let archived = false, sys;
       try {
-        const sys = await loadSettings(env.DB);
-        const previous = await readState(env.DB, 'latency_archive_state');
+        sys = await loadSettings(env.DB);
         const state = await runDailyLatencyArchive(env, sys, now);
         archived = state.backfilled;
-        if (!previous.lastRunAt || utcDay(previous.lastRunAt) !== utcDay(now))
-          await checkAndNotifyD1Storage(env, sys, now);
-      } catch { console.error('[Cron] 延迟归档或容量检查失败'); }
+      } catch { console.error('[Cron] 延迟归档失败'); }
+      try {
+        await checkDailyD1Storage(env, sys ?? await loadSettings(env.DB), now);
+      } catch { console.error('[Cron] 容量检查或通知失败，下个整点重试'); }
       if (day === 0 && archived && (hour === 0 || !(await readState(env.DB, 'history_rotation:' + utcDay(now), null)))) {
         debug('[Cron] 开始执行每周数据清理任务（表轮换）');
-        await runHistoryRotation(env.DB, now);
+        await runHistoryRotation(env.DB, new Date());
       }
       debug('[Cron] 检查是否到达服务器到期检测时间');
       await checkExpiringServers(env.DB, { scheduled: true, now: now.getTime() });

@@ -59,6 +59,41 @@ export function tokenCache(sys) {
 }
 
 const failed = error => ({ success: false, error, status: 422 });
+
+// 限定账户、托管名称及全部受保护路径，避免接管同名的其他面板。
+async function findManagedApp(api, apps, target) {
+  const expected = new Set(target.destinations.map(d => d.uri));
+  let match = '', seen = 0;
+  const perPage = 50;
+  for (let page = 1; page <= 10; page++) {
+    const { result, info } = await api(`${apps}?page=${page}&per_page=${perPage}`, 'GET', null, { withPageInfo: true });
+    if (!Array.isArray(result) || (info.page != null && Number(info.page) !== page) ||
+        [info.total_pages, info.total_count, info.per_page].some(n => n != null && (!Number.isSafeInteger(n) || n < 0)))
+      throw { error: 'invalid_access_response' };
+    for (const app of result) {
+      if (app?.name !== target.name || (app.type && app.type !== target.type)) continue;
+      const paths = app.destinations?.length ? app.destinations.map(d => d?.uri)
+        : app.self_hosted_domains?.length ? app.self_hosted_domains : [app.domain];
+      if (!Array.isArray(paths) || paths.some(uri => typeof uri !== 'string' || !uri))
+        throw { error: 'invalid_access_response' };
+      if (!paths.some(uri => expected.has(uri))) continue;
+      if (paths.length !== expected.size || new Set(paths).size !== expected.size ||
+          paths.some(uri => !expected.has(uri)) || !app.id || match)
+        throw { error: 'access_app_conflict' };
+      match = app.id;
+    }
+    seen += result.length;
+    const more = info.total_pages != null ? page < info.total_pages
+      : info.total_count != null ? seen < info.total_count : result.length >= (info.per_page || perPage);
+    if (!more) {
+      if (seen < info.total_count) throw { error: 'partial_response' };
+      return match;
+    }
+    if (!result.length) break;
+  }
+  throw { error: 'partial_response' };
+}
+
 export async function accessAction(db, sys, panel, data, fetcher = fetch) {
   if (data.dryRun !== undefined && typeof data.dryRun !== 'boolean') return failed('invalid_dry_run');
   const id = sys.cf_access_app_id;
@@ -103,17 +138,28 @@ export async function accessAction(db, sys, panel, data, fetcher = fetch) {
       const app = { type: 'self_hosted', name: 'CFSMX Managed Admin', domain: destinations[0].uri, destinations,
         policies: [{ name: 'CFSMX Managed Admin', decision: 'allow', precedence: 1,
           include: emails.map(email => ({ email: { email } })) }] };
+      const appId = id || await findManagedApp(api, apps, app);
       if (data.dryRun === true) {
-        await api(root + 'apps');
+        if (id) await api(apps);
         return { success: true, destinations, emailCount: emails.length, teamDomain: team };
       }
-      const saved = await api(apps, id ? 'PUT' : 'POST', app);
+      const path = appId ? root + 'apps/' + encodeURIComponent(appId) : apps;
+      const saved = await api(path, appId ? 'PUT' : 'POST', app);
       if (!saved?.id || !saved.aud) return failed('invalid_access_response');
       updates = { cf_access_enabled: 'true', cf_access_app_id: saved.id, cf_access_aud: saved.aud, cf_access_team_domain: team };
     }
     if (!data.dryRun) await saveSiteOptions(db, updates);
     return { success: true, appId: updates.cf_access_app_id, aud: updates.cf_access_aud, teamDomain: updates.cf_access_team_domain };
   } catch (e) {
+    if (!remove && updates?.cf_access_app_id) {
+      const conflict = e.code === 'settings_conflict';
+      return {
+        success: false, partialSuccess: true, retryable: true,
+        error: conflict ? e.code : 'access_persist_failed', status: conflict ? 409 : 422,
+        appId: updates.cf_access_app_id, aud: updates.cf_access_aud,
+        message: '云端应用已生效，本地配置未保存。请刷新并核对保护范围，保持相同配置重试同步即可复用应用。'
+      };
+    }
     if (e.code === 'settings_conflict') return { success: false, error: e.code, status: 409 };
     if (e.error === 'zero_trust_not_activated')
       return { ...failed('zero_trust_not_activated'), signupUrl: 'https://one.dash.cloudflare.com/', message: '请开通 Zero Trust，50 用户内免费' };

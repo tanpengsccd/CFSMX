@@ -30,7 +30,7 @@ test('周日按三天回填，归档至周六后只轮换一次', async (t) => {
     t.mock.timers.tick(3600000);
   }
   await tick();
-  assert.equal(await marker(), 1);
+  assert.deepEqual(await marker(), { rotatedAt: now + 4 * 3600000 });
   assert.equal((await inspectD1Storage(db)).archiveRows, 7);
   t.mock.timers.tick(3600000);
   await tick();

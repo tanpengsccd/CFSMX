@@ -25,7 +25,7 @@ function resolveEdgeToken(settings) {
 }
 
 function client(token, fetcher) {
-  return async (path, method = 'GET', body = null) => {
+  return async (path, method = 'GET', body = null, { withPageInfo = false } = {}) => {
     if (!token) throw failure('missing_token', '请配置 WAF Token 或启用复用');
     let response;
     try {
@@ -52,6 +52,7 @@ function client(token, fetcher) {
       if (/quota|maximum|too many|exceed|limit.*rules|rules.*limit/i.test(detail)) throw failure('slots', '规则槽位不足');
       throw Object.assign(failure('cloudflare_error', 'Cloudflare 操作失败，HTTP ' + response.status + '，请检查权限、配置及套餐'), { status: response.status });
     }
+    if (withPageInfo) return { result: json.result, info: json.result_info || {} };
     if (json.result_info?.total_pages > 1) throw failure('partial_response', '存在多页记录，请手工核对');
     return json.result;
   };

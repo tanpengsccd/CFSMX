@@ -501,6 +501,7 @@ test('WSS agent context asks the agent to retry when lookup throws before auth',
   const sent = [];
   const closed = [];
   const broadcaster = makeBroadcaster([], {
+    API_SECRET: 'demo_token_placeholder',
     DB: {
       prepare() {
         return {
@@ -528,7 +529,7 @@ test('WSS agent context asks the agent to retry when lookup throws before auth',
     authenticated: false,
     serverId: ''
   }, {
-    id: 'degraded-server-2'
+    id: 'degraded-server-2', secret: 'demo_token_placeholder'
   });
 
   assert.equal(context, null);
@@ -1718,4 +1719,28 @@ test('WSS traffic alert write patches shared serverDetailCache alongside DO cach
     globalThis.fetch = originalFetch;
     clearAllCaches();
   }
+});
+
+test('游客专域 WS 清理所有令牌参数，保留订阅且不透传认证态', async () => {
+  clearSiteSettingsCache();
+  let forwarded;
+  const env = makeWebSocketEnv({ is_public: 'true' }, request => { forwarded = request; });
+  const request = makeWebSocketUpgradeRequest('https://status.example.com/api/ws?token=a&subscribe=all&auth_token=b&ws_token=c&token=d');
+  assert.equal((await handleWebSocketUpgrade(request, env, { visitorOnly: true })).status, 101);
+  assert.equal(new URL(forwarded.url).search, '?subscribe=all');
+  assert.equal(forwarded.headers.get('X-CFSMX-Authenticated'), '0');
+});
+
+test('探针 WS 首帧拒绝缺失、错误及非字符串密钥，正确密钥可认证', async () => {
+  const secret = 'demo_token_placeholder';
+  const broadcaster = makeBroadcaster([], { DB: {}, API_SECRET: secret });
+  const id = 'demo';
+  broadcaster.agentServerDetails.set(id, { data: { id, history_partition_id: 1 }, time: Date.now() });
+  const errors = [];
+  broadcaster._closeWsWithError = (_, message, status) => errors.push(status);
+  const ws = { serializeAttachment() {} };
+  for (const value of [undefined, '', [secret], 'incorrect'])
+    assert.equal(await broadcaster._resolveAgentContext(ws, {}, { id, secret: value }), null);
+  assert.deepEqual(errors, [401, 401, 401, 401]);
+  assert.ok(await broadcaster._resolveAgentContext(ws, {}, { id, secret }));
 });

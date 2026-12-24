@@ -1,15 +1,76 @@
 import { securityPaths, securityRead } from '../handlers/security.js';
 import { staticPaths, isStaticRead } from './staticActions.js';
 import { CURRENT_VERSION } from '../utils/config.js';
+import { STATIC_VISITOR_DEFAULTS } from '../shared/staticVisitor.js';
+
+const string = { type: 'string' };
+const boolean = { type: 'boolean' };
+const count = { type: 'integer', minimum: 0 };
+const offset = { ...count, default: 0 };
+const dryRun = { ...boolean, default: false };
+const strings = { type: 'array', items: string };
+const jurisdiction = { ...string, enum: ['', 'eu', 'us'] };
+const bucket = { ...string, pattern: '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' };
+const credentials = { cloudflare_token: { ...string, writeOnly: true }, cloudflare_account_id: string };
+const object = (properties, required = []) => ({ type: 'object', properties, ...(required.length && { required }) });
+const jsonContent = schema => ({ content: { 'application/json': { schema } } });
+const response = (description, schema) => ({ description, ...jsonContent(schema) });
+const success = data => response('成功', object({ ok: { const: true }, data }, ['ok', 'data']));
+const recoveryFailures = { type: 'array', items: object({ resource: string, target: string, error: string }) };
+const wafBackups = { type: 'array', items: object({
+  id: count, createdAt: count, zoneId: string, zoneName: string, filename: string, snapshot: { type: 'object' }
+}) };
+const failure = (description, codes) => response(description, object({
+  ok: { const: false },
+  error: object({
+    code: codes ? { ...string, enum: codes } : string, message: string, activationUrl: string,
+    recoveryIncomplete: boolean, recoveryFailures, partialSuccess: boolean, retryable: boolean,
+    appId: string, aud: string, details: object({ warnings: strings, wafBackups, recoveryIncomplete: boolean, recoveryFailures })
+  }, ['code'])
+}, ['ok', 'error']));
+const conflict = failure('settings_conflict，刷新后重试', ['settings_conflict']);
+const validation = failure('参数无效或上游操作失败，检查 error.code');
+const plan = object({
+  success: { const: true }, dryRun: boolean, hosts: strings, bucket, jurisdiction, warnings: strings,
+  createBucket: boolean, workerDomainsReadable: boolean, wafBackups,
+  zones: { type: 'array', items: object({ name: string, hosts: strings }, ['name', 'hosts']) },
+  changes: { type: 'array', items: object({
+    action: { ...string, enum: ['detach_worker_domain', 'keep', 'bind_r2'] },
+    host: string, bound: boolean, deleteDns: count, deleteRoutes: count
+  }) }
+}, ['success', 'hosts', 'bucket', 'jurisdiction', 'zones', 'changes', 'warnings', 'wafBackups']);
+const bindingCheck = object({ success: { const: true }, dryRun: { const: true }, bindingVersion: count },
+  ['success', 'dryRun', 'bindingVersion']);
+const staticResults = {
+  static_visitor_provision: plan,
+  static_visitor_rollback: plan,
+  static_visitor_sync_assets: { oneOf: [bindingCheck, object({
+    success: { const: true }, done: boolean, nextOffset: count, total: count, uploaded: count, buildHash: string
+  }, ['success', 'done', 'nextOffset', 'total', 'uploaded', 'buildHash'])] },
+  static_visitor_push_now: { oneOf: [bindingCheck, object({
+    success: { const: true }, nextOffset: { type: ['integer', 'null'], minimum: 0 },
+    target: string, static_visitor_last_config_hash: string, lastPushAt: { ...string, format: 'date-time' },
+    lastHistorySlot: { type: ['integer', 'null'] }, lastAssetSyncAt: { type: ['string', 'null'] },
+    lastBuildHash: string, lastError: string, lastErrorCode: string, consecutiveErrors: count, savedAt: count,
+    serversCount: count, historyPushedCount: count, assetCount: count, bindingVersion: count,
+    publishedHosts: strings, bucket, jurisdiction
+  }, ['success', 'nextOffset', 'lastPushAt', 'serversCount', 'historyPushedCount', 'bindingVersion'])] }
+};
 
 const cloudflareInputs = {
-  static_visitor_provision: { bucket: { type: 'string' }, edgeTtlSec: { type: ['integer', 'string'] },
-    hosts: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] } },
-  static_visitor_rollback: { restoreWorkerMode: { type: 'boolean', default: false } },
-  static_visitor_sync_assets: { offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1 },
-    force: { type: 'boolean' }, buildHash: { type: 'string' } },
-  static_visitor_push_now: { offset: { type: 'integer', minimum: 0 },
-    includeHistory: { type: 'boolean', default: true }, includeArchive: { type: 'boolean', default: true } },
+  static_visitor_provision: {
+    bucket: { ...bucket, default: STATIC_VISITOR_DEFAULTS.static_visitor_r2_bucket, description: '省略时沿用已保存的桶' },
+    jurisdiction: { ...jurisdiction, default: STATIC_VISITOR_DEFAULTS.static_visitor_r2_jurisdiction, description: '省略时沿用已保存的管辖区' },
+    edgeTtlSec: { oneOf: [{ type: 'integer', minimum: 10, maximum: 300 }, { ...string, pattern: '^0*([1-9][0-9]|[12][0-9]{2}|300)$' }],
+      default: Number(STATIC_VISITOR_DEFAULTS.static_visitor_edge_ttl_sec), description: '省略时沿用已保存的边缘 TTL' },
+    hosts: { oneOf: [string, { ...strings, minItems: 1, maxItems: 10 }], description: '域名数组或逗号串，省略时沿用游客域名' }
+  },
+  static_visitor_rollback: { restoreWorkerMode: { ...boolean, default: false, description: '默认仅解绑，传 true 尝试恢复 Worker' } },
+  static_visitor_sync_assets: {
+    offset, limit: { type: 'integer', minimum: 1, default: 16, description: '每批最多 20 个文件，剩余不超过 20 个时最多上传 16 个' },
+    force: { ...boolean, default: false }, buildHash: { ...string, description: '首批可省略，续传使用前一批返回的构建哈希' }
+  },
+  static_visitor_push_now: { offset, includeHistory: { ...boolean, default: true }, includeArchive: { ...boolean, default: true } },
   cf_worker_domain_bind: { side: { enum: ['admin','visitor','agent'] }, hosts: { type: 'array', items: { type: 'string' } }, script: { type: 'string' } },
   cf_waf_backup_download: { backupId: { type: 'integer' } },
   cf_waf_restore: { backupId: { type: 'integer' }, backupJson: { oneOf: [{ type: 'object' }, { type: 'string' }] } },
@@ -25,7 +86,7 @@ cloudflareInputs.cf_waf_preview = { customRulesOverride: override };
 cloudflareInputs.cf_waf_apply = { customRulesOverride: override, confirmFullOverride: { type: 'boolean' } };
 
 export function buildOpenApiSpec(origin = 'https://localhost:8787') {
-  return {
+  const spec = {
     openapi: '3.1.0',
     info: {
       title: 'CFSMX Harness Asset Management API',
@@ -117,6 +178,12 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       }
     },
     paths: {
+      '/api/v1/openapi.json': {
+        get: {
+          operationId: 'getOpenApiSpec', security: [], summary: '公开 OpenAPI 3.1 规范',
+          responses: { '200': response('直接返回规范对象', { type: 'object', required: ['openapi', 'info', 'paths'] }) }
+        }
+      },
       '/api/v1/me': {
         get: {
           operationId: 'getCurrentPrincipal',
@@ -270,19 +337,11 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         put: {
           operationId: 'reorderServers',
           summary: 'Update server display sort order',
-          requestBody: {
-            required: true,
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  required: ['ids'],
-                  properties: { ids: { type: 'array', items: { type: 'string' } } }
-                }
-              }
-            }
-          },
-          responses: { '200': { description: 'Updated order' } }
+          requestBody: { required: true, ...jsonContent({
+            ...object({ ids: { ...strings, minItems: 1 }, orders: { ...strings, minItems: 1 } }),
+            anyOf: [{ required: ['ids'] }, { required: ['orders'] }]
+          }) },
+          responses: { '200': success(object({ ordered_ids: strings, changed_count: count })) }
         }
       },
       '/api/v1/servers/{id}': {
@@ -382,7 +441,8 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           operationId: 'patchSettings',
           summary: 'Partially update site, appearance, theme, ping nodes, and alert rules',
           requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Updated settings' }, '409': { description: 'rollback_required or settings_conflict' }, '422': { description: 'Invalid settings or invalid_image_url' } }
+          responses: { '200': { description: 'Updated settings' }, '409': failure('rollback_required 或 settings_conflict', ['rollback_required', 'settings_conflict']),
+            '422': failure('设置校验失败，包括 invalid_image_url 和域名冲突') }
         }
       },
       '/api/v1/notifications/test': {
@@ -397,7 +457,12 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         get: {
           operationId: 'getCloudflareUsage',
           summary: 'Query Cloudflare D1, Workers, and Durable Objects usage for today and yesterday',
-          responses: { '200': { description: 'Usage breakdown' } }
+          responses: { '200': success(object({ usage: { type: 'object' } })) }
+        },
+        post: {
+          operationId: 'queryCloudflareUsage', summary: '使用可选 Token 和账户草稿查询用量（read）',
+          requestBody: { required: false, ...jsonContent(object(credentials)) },
+          responses: { '200': success(object({ usage: { type: 'object' } })), '400': failure('usage_query_failed') }
         }
       },
       '/api/v1/themes': {
@@ -419,10 +484,16 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           operationId: 'importBackup',
           summary: 'Import servers, settings, and private CMDB asset_meta (supports upsert=true)',
           requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', properties: {
-            includeCustomCode: { type: 'boolean', default: false }, upsert: { type: 'boolean' },
+            includeCustomCode: { ...boolean, default: false, description: '仅在确认来源可信时显式导入自定义代码' }, upsert: { ...boolean, default: false },
             servers: { type: 'array', items: { type: 'object' } }, settings: { type: 'object' }, asset_meta: { type: 'object' }
           } } } } },
-          responses: { '200': { description: 'Import summary including settings_imported.ignoredFields' } }
+          responses: {
+            '200': success(object({
+              imported: count, updated: count, skipped: count, skipped_ids: strings, asset_meta_imported: count,
+              settings_imported: object({ site_fields: count, appearance_fields: count, ignoredFields: strings })
+            })),
+            '409': conflict, '422': validation
+          }
         }
       },
       '/api/v1/maintenance/upgrade-db': {
@@ -446,10 +517,13 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       ...Object.fromEntries(Object.entries(securityPaths).map(([path, action]) => ['/api/v1' + path, {
         [securityRead(action) ? 'get' : 'post']: {
           operationId: action, summary: action + ' (full)',
+          ...(action === 'cf_waf_backup_list' && { parameters: [{ name: 'zoneId', in: 'query', schema: string }] }),
           ...(!securityRead(action) && { requestBody: { content: { 'application/json': { schema: {
-            type: 'object', properties: { dryRun: { type: 'boolean' }, ...cloudflareInputs[action] }
+            type: 'object', properties: { dryRun, ...cloudflareInputs[action] }
           } } } } }),
-          responses: { '200': { description: 'Cloudflare result' }, '422': { description: 'Validation or upstream failure' } }
+          responses: { '200': { description: 'Cloudflare result' }, '422': validation,
+            ...(['cf_access_sync', 'cf_access_remove'].includes(action) && { '409': conflict })
+          }
         }
       }])),
       ...Object.fromEntries(Object.entries(staticPaths).map(([path, action]) => {
@@ -457,9 +531,13 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
         return ['/api/v1' + path, { [read ? 'get' : 'post']: {
           operationId: action, summary: action + (read ? ' (read)' : ' (full)'),
           ...(!read && { requestBody: { required: action === 'latency_archive_prune', content: { 'application/json': { schema: action === 'latency_archive_prune' ? {
-            type: 'object', required: ['retainYears'], properties: { retainYears: { type: 'integer', enum: [1,3,5,10] }, dryRun: { type: 'boolean' } }
-          } : { type: 'object', properties: { dryRun: { type: 'boolean' }, ...cloudflareInputs[action] } } } } } }),
-          responses: { '200': { description: 'Static visitor result' }, '422': { description: 'Validation or upstream failure' } }
+            type: 'object', required: ['retainYears'], properties: { retainYears: { type: 'integer', enum: [1,3,5,10] }, dryRun }
+          } : { type: 'object', properties: { dryRun, ...cloudflareInputs[action] } } } } } }),
+          responses: {
+            '200': success(staticResults[action] || { type: 'object' }),
+            ...(['static_visitor_provision', 'static_visitor_rollback'].includes(action) && { '409': conflict }),
+            '422': staticResults[action] ? failure('静态发布校验或执行失败，含 invalid_option、rollback_required、binding_changed、static_not_provisioned 等') : validation
+          }
         } }];
       })),
       '/api/v1/audit-logs': {
@@ -486,8 +564,12 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
           operationId: 'configureServerDdns',
           summary: 'Create or update per-server Cloudflare DDNS rule',
           parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
-          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object' } } } },
-          responses: { '200': { description: 'Updated DDNS rule' } }
+          requestBody: { required: true, ...jsonContent(object({
+            enabled: boolean, domain: string, domains: { oneOf: [string, { ...strings, maxItems: 20 }] },
+            record_types: { ...string, enum: ['A', 'AAAA', 'both'] }, proxied: boolean,
+            ttl: { type: 'integer', oneOf: [{ const: 1 }, { minimum: 60, maximum: 86400 }] }, zone_id: string
+          })) },
+          responses: { '200': success(object({ server_id: string, server_name: string, config: { type: 'object' } })) }
         }
       },
       '/api/v1/ddns/sync': {
@@ -509,13 +591,26 @@ export function buildOpenApiSpec(origin = 'https://localhost:8787') {
       '/api/v1/cloudflare/token-check': {
         post: {
           operationId: 'checkCloudflareToken',
-          summary: 'Run 12-dimension read-only Cloudflare API Token capability check (zones, analytics, dns, turnstile, waf, workers_routes, r2, cache_rules, transform_rules, workersScripts, access, accessOrg) with allTwelvePassed',
+          summary: 'Run 12-dimension Cloudflare API Token capability check (full, optional local persistence) (zones, analytics, dns, turnstile, waf, workers_routes, r2, cache_rules, transform_rules, workersScripts, access, accessOrg) with allTwelvePassed',
           requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', properties: {
-            persist: { type: 'boolean', default: false }, dryRun: { type: 'boolean', default: false }
+            ...credentials, cf_dns_zone_id: string, cf_waf_zone_id: string, cf_waf_panel_hosts: string,
+            visitor_only_hosts: string, persist: { ...boolean, default: false, description: '仅 full，布尔 true 且未演练时保存体检缓存与有效凭据草稿' }, dryRun
           } } } } },
-          responses: { '200': { description: 'access:edit probes apps only. access_acct:read probes organizations only. Manual team domains are supported. Returns capabilities, allTwelvePassed, discoveredWorkerService, attachedWorkerDomains, zeroTrustActivated and accessTeamDomain' } }
+          responses: { '400': failure('只读体检参数错误'), '409': conflict, '422': failure('持久化体检参数错误'),
+            '200': { description: 'access:edit probes apps only. access_acct:read probes organizations only. Manual team domains are supported. Returns capabilities, allTwelvePassed, discoveredWorkerService, attachedWorkerDomains, zeroTrustActivated and accessTeamDomain' } }
         }
       }
     }
   };
+  // 与主操作共用请求体、权限和响应，保持 operationId 唯一。
+  for (const [path, source, method, operationId] of [
+    ['servers/order', 'put', 'post', 'postServerOrder'],
+    ['servers/{id}/ddns', 'put', 'patch', 'patchServerDdns'],
+    ['servers/{id}', 'patch', 'put', 'putServer'],
+    ['settings', 'patch', 'put', 'putSettings'],
+  ]) {
+    const operations = spec.paths['/api/v1/' + path];
+    operations[method] = { ...operations[source], operationId };
+  }
+  return spec;
 }

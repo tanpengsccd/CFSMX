@@ -20,7 +20,7 @@ flowchart LR
     Edge["Cloudflare 边缘节点"]
     Worker["CFSMX Worker<br/>(Web + REST API v1 + MCP + OAuth 2.1)"]
     Assets["Workers Assets<br/>(前端静态页面与引导脚本)"]
-    D1[("D1 SQLite 数据库<br/>(节点 / 月表历史 / 私有 CMDB)")]
+    D1[("D1 SQLite 数据库<br/>(节点 / 周表明细 / 十年日归档 / 私有 CMDB)")]
     DO["Durable Object<br/>(MetricsBroadcaster 按需 WSS)"]
   end
 
@@ -52,7 +52,7 @@ flowchart LR
 - **云端方案**将控制端托管在你的 Cloudflare 账号里：不需要额外购买中控 VPS、不需要配 Nginx 或维护 SSL 证书。
   - **Cloudflare Workers**：运行服务端逻辑（监控接口、管理后台、REST API v1、MCP、OAuth 2.1、定时巡检 Cron）。
   - **Workers Assets**：托管编译后的前端静态资源与多面板引导脚本（`/install-agent.sh`、`/install-agent.ps1`）。
-  - **Cloudflare D1**：保存服务器列表、系统配置、审计日志、私有 CMDB 台账和按月自动轮换的监控历史。
+  - **Cloudflare D1** 保存服务器列表、系统配置、审计日志与私有 CMDB 台账。UTC 周日按周轮换短期历史，若零点仍在回填，则在当日回填完成后补轮换。切表时间与表变更同批记录，延迟窗口按主键合并新旧表样本。十年日归档独立存入 `latency_daily_rollup`。
   - **Durable Objects（`MetricsBroadcaster`）**：仅在有人打开页面看实时曲线时接管 WebSocket 广播，平时自动休眠。
 - **Docker 自托管**在 VPS 或 NAS 上用 Miniflare 启动 workerd，运行同一份 Worker 和静态资源。D1 与 Durable Objects 的 SQLite 数据保存在宿主机数据卷，容器负责定时巡检。具体见 [Compose、反代与备份](DEPLOY.md)。
 - **被监控小鸡上只跑一个极轻的 Go 探针**：单二进制文件、常驻内存约 **~12 MB**、无数据库、无 Web 服务。

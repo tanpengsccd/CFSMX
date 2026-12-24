@@ -31,6 +31,7 @@ async function execute(env, sys, action, data, currentHost, actor) {
     buildHash,
     dryRun,
     bucket,
+    jurisdiction,
     hosts,
     edgeTtlSec,
     restoreWorkerMode,
@@ -74,7 +75,7 @@ async function execute(env, sys, action, data, currentHost, actor) {
       };
     }
     case 'static_visitor_provision':
-      return provisionStaticVisitorR2(env, sys, { dryRun, bucket, hosts, edgeTtlSec, currentHost, actor });
+      return provisionStaticVisitorR2(env, sys, { dryRun, bucket, jurisdiction, hosts, edgeTtlSec, currentHost, actor });
     case 'static_visitor_rollback':
       return rollbackStaticVisitorR2(env, sys, { restoreWorkerMode, currentHost, actor, dryRun });
     case 'static_visitor_sync_assets':

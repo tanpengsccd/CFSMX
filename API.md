@@ -127,7 +127,7 @@
 
 浏览器原生 WebSocket 不能自定义 `Authorization` Header。内置前端同域连接走 `cfsmx_auth`（兼容 `cfsm_auth`）Cookie，跨域连接才追加 `token=<jwt>` 查询参数。服务端会在转发到 Durable Object 前完成私有站点权限校验；公开站点不要求 JWT。
 
-#### E. App 访问口令（第三方 App / iOS 小组件）
+#### E. App 访问口令（旧客户端兼容，已弃用）
 
 - **使用位置**：`GET /api/servers`、`GET /api/server`、`GET /api/history/all`、`GET /api/ws` 的只读可见范围
 - **方式**：`X-App-Password: <app_password>` Header
@@ -143,14 +143,14 @@ curl https://status.example.com/api/servers \
 
 ### 0.2 Turnstile 人机验证
 
-当 `site_options.turnstile_enabled === 'true'` 时，**所有** **`/api/*`** **与** **`/admin/api`** **公共接口**（除了下方 bypass 列表）都需要先验证 Cloudflare Turnstile Token。
+启用 `turnstile_enabled` 后，未认证的动态访客请求须通过人机验证。游客专域忽略登录凭据与 App 口令。REST v1 使用独立鉴权。
 
-**Bypass 列表**（无需 Turnstile）：
+**各入口的验证规则**
 
-- `/admin/api`（`/admin/api` 走另一套 Turnstile：见 `action: login`）
-- `/api/ws`（WebSocket 升级）
-- 请求头 `X-App-Password` 与站点 `site_options.app_password` 一致（第三方 App / iOS 小组件）；登录 `action: login` 的 Turnstile 校验不受此放行影响
-- `/api/config` 在 **不携带** `X-Turnstile-Token` 与 `X-Turnstile-Verified` 时（用于初始化判断是否需要验证）
+- `/admin/api` 单独检查登录。全局或登录 Turnstile 任一开启时，`login` 和 `passkey_login_options` 默认要求有效的 `X-Turnstile-Token`。
+- `/api/ws` 在升级处理器内检查访客验证票据。游客专域转发前剥离 `token`、`auth_token`、`ws_token` 及认证请求头。
+- 在管理域携带已配置且匹配的 `X-App-Password` 会跳过全局及登录 Turnstile。密码登录仍须提供正确用户名和密码，Passkey 登录仍须完成挑战验签。App 口令本身不授予管理权限。
+- `/api/config` 未携带 `X-Turnstile-Token` 时可用于初始化验证状态。
 
 **验证流程**：
 
@@ -918,7 +918,7 @@ intervalMs = max(10_000, ceil(hours * 60 * 60 * 1000 / long_history_points))
 
 > 历史查询使用 `ROW_NUMBER() OVER (PARTITION BY ts/interval ORDER BY ts)` 取每个采样窗口的第一条。
 
-~~**跨月查询**：当查询早于当月 1 日时读取旧表。~~ **2026-07-26 修订**：历史表在每周日 00:00 UTC 轮换；当查询起点早于本周日且存在 `metrics_history_old` 时，自动 `UNION ALL` 当前表和旧表。
+**跨周查询**。UTC 周日回填完毕后轮换。周日零点至实际切表时刻 `rotatedAt` 的窗口会同时查询新旧表，按主键取样去重。旧库标记缺少时间时默认以周日零点为界。
 
 **缓存**：命中内存缓存时返回 `X-Cache: HIT`，反之 `MISS`。TTL 取决于 `hours`：
 
@@ -964,7 +964,7 @@ Content-Type: application/json
 
 - 公开站点：无需 JWT。
 - 私有站点：必须通过 WebSocket JWT 认证，认证来源支持 `Authorization: Bearer <jwt>`、`Cookie: cfsmx_auth=<jwt>`（兼容 `cfsm_auth`）、查询参数 `token` / `auth_token` / `ws_token`。浏览器前端同域走 Cookie，跨域走查询参数。
-- 私有站点也可以改用请求头 `X-App-Password: <app_password>`（后台「安全设置 → App 访问口令」），适合第三方 App / iOS 小组件。
+- 旧客户端仍可使用 `X-App-Password` 读取私有数据。新集成优先使用独立的 `read` API Token。
 - `ids` 只控制订阅过滤范围，不是服务端鉴权。
 
 **Response** `101 Switching Protocols`（WebSocket 握手）
@@ -1196,8 +1196,7 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 
 **Turnstile**：
 
-- `action: login` 和 `action: passkey_login_options` 在 `turnstile_enabled` **或** `turnstile_login_enabled` 为 `true` 时要求请求头 `X-Turnstile-Token`；其他 action 不单独重复验证。
-- 与现有登录流程一致，正确的 App 访问口令可绕过此人机验证，但不能替代密码或 Passkey 凭据。
+- `login` 和 `passkey_login_options` 在全局或登录 Turnstile 开启时要求 `X-Turnstile-Token`。已配置且匹配的 `X-App-Password` 可跳过这一步，账号密码或 Passkey 仍须验证。
 
 **Response**：~~所有响应统一为 `200 OK`。~~ **2026-07-26 修订**：成功响应通常为 `200`；参数、鉴权、Turnstile 或未捕获异常分别使用实际的 `4xx/5xx` 状态码。具体结构见下文各小节。
 
@@ -1234,7 +1233,7 @@ https://github.com/<owner>/<theme-repo>/tree/<commit-or-branch>[/theme-subdir]
 }
 ```
 
-Header：`X-Turnstile-Token: <token>`（当 `site_options.turnstile_enabled` 或 `turnstile_login_enabled` 为 `true` 时**必填**）
+全局或登录 Turnstile 开启且未携带正确 App 口令时，必须传入 `X-Turnstile-Token: <token>`。
 
 **Response 200**
 
@@ -1270,15 +1269,16 @@ Header：`X-Turnstile-Token: <token>`（当 `site_options.turnstile_enabled` 或
 {
   "success": true,
   "settings": { /* Settings 对象（不含 password），并包含 password_configured，见 5.4 */ },
-  "api_secret": "<env.API_SECRET>"
+  "api_secret_masked": "••••••",
+  "api_secret_configured": true
 }
 ```
 
 `settings.password` 不会返回；`settings.password_configured` 表示是否已配置独立管理员密码。
 
-> `api_secret` 仅在 `get_settings` 中返回，方便前端展示/复制。
->
-> ~~`settings` 包含 `jwt_secret`。~~ **2026-09-19 修订**：后端会从返回对象中剔除 `jwt_secret`、`password`；其他敏感值（如 Cloudflare Token、Turnstile Secret）仍可能存在，必须使用 HTTPS 并限制管理 Token。
+仅返回 `api_secret_masked` 与 `api_secret_configured`。复制完整探针命令时用 `get_agent_install_command` 按需请求。
+
+管理员的非密钥字段返回实际值。已配置的凭据和通知渠道敏感字段仅返回掩码，详见[读取设置与按需揭示](docs/security-ui-contract.md#secret-read-contract)。
 
 ***
 
@@ -1789,13 +1789,13 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
 | 字段 | 原因 |
 | --- | --- |
 | `username` `password` `jwt_secret` | 凭据失效，当前会话被强制退出 |
-| `turnstile_*`（4 项） | 站点密钥绑定域名白名单 |
+| `turnstile_*`、`app_password`、Cloudflare 令牌、`notification_channels` | 与部署环境绑定或包含敏感凭据 |
 | `ua` | 与域名防护规则配套，覆盖后上报全部失败 |
 | `resource_alert_rules` | 规则内是服务器 ID |
 | `csp_static` `csp_api` | CSP 白名单按域名配置 |
 | `servers_optimized` | 分区迁移标记，覆盖会重排 `history_partition_id` |
 
-> `cloudflare_account_id` / `cloudflare_token` 会导出（同账号迁移需要），备份文件因此含明文 API 令牌。
+**备份含敏感信息**。可导出 `cloudflare_account_id`，排除 Cloudflare API 令牌。便携备份保留 `tg_bot_token`、`notification_webhook_url`、`notification_webhook_headers`，可能包含 Telegram Token、SMTP 密码与 Webhook 鉴权头。请加密保存，勿公开分享。
 
 **失败返回**：`400 serversExportFailed`。
 
@@ -1823,7 +1823,7 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
 **行为说明**：
 
 - `servers`：UUID 非法、重复或非对象记录跳过；`history_partition_id` 冲突时重新分配，无可用分区跳过；不导入 `metrics_history`；单条失败跳过并继续
-- `settings`：只写白名单字段，其余字段记入 `settings.ignoredFields`
+- `settings` 只写白名单字段，其余字段记入 `settings.ignoredFields`。默认跳过 `custom_head` 与 `custom_script`。仅在确认来源可信时显式传入顶层布尔 `includeCustomCode:true`。
 - `settings` 按字段覆盖，复用 `saveSiteOptions` / `saveAppearanceOptions` 的归一化，不重复 `save_settings` 的 Turnstile / 通知 / UA 前置校验
 - 只导入 `settings` 时不访问 `servers` 表
 - `wss_report_enabled` / `wss_report_hours` 变更后下发上报模式变更
@@ -2010,7 +2010,7 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
 
 ### 5.4 Settings 对象
 
-> ~~`get_settings` 直接返回 `site_options` 的全部字段，包括 `jwt_secret`。~~ **2026-07-26 修订**：返回前会明确删除 `jwt_secret`，但 `cloudflare_token`、密码哈希、Turnstile Secret 等其他敏感字段仍可能返回，请只通过 HTTPS 调用并严格保护管理 JWT。
+`get_settings` 不返回 `password` 或 `jwt_secret`，其他凭据使用首尾掩码，短值全遮盖。
 
 ```ts
 {
@@ -2041,7 +2041,7 @@ UUID 缺失或格式非法时返回 `400 { "error": "invalidServerId", "code": 4
   turnstile_secret_key: string,
   username: string,
   password: string,              // PBKDF2 哈希值；旧版 MD5 哈希会在成功登录后自动升级；get_settings 不返回此字段
-  app_password: string,          // 第三方 App / iOS 小组件口令，16-32 位可见 ASCII；空 = 不启用；get_settings 返回明文
+  app_password: string,          // 旧版 App 口令，留空停用，get_settings 仅返回掩码
   cloudflare_account_id: string,
   cloudflare_token: string,
   custom_ct: string,             // 电信测速节点 host[:port]
@@ -2083,7 +2083,8 @@ Worker 同时注册了 cron 触发器（`scheduled` handler），可在 `wrangle
 | ------------- | --------------- | -------------------------------------------------------------- |
 | `*/1 * * * *` | 每分钟：检测离线节点、资源告警 | `checkOfflineNodes`、`checkResourceAlerts`（通知） |
 | `0 * * * *`   | 每小时：根据 UTC 日期分支 | 见下表                                                            |
-| <br />        | 每周日 0 点：表轮换    | `weeklyCleanup`（删除旧表、重命名 metrics\_history → metrics\_history\_old、创建新表） |
+| <br /> | UTC 周日按周轮换 | 回填至周六后才切表，零点未完成时在当日后续整点补轮换。日归档独立保留，支持十年查询 |
+| <br /> | D1 容量检查 | 独立记录 UTC 当日成功时间。检查或通知失败时下个整点重试 |
 | <br />        | 每小时按通知时区/到期提醒时间判断是否执行到期检测 | `checkExpiringServers` |
 
 每周日 00:00–00:04 UTC 的表轮换窗口内，分钟任务会跳过离线节点检测。
@@ -2188,7 +2189,7 @@ curl "https://status.example.com/api/history/all?id=9b2c4d3e-1a2b-4c5d-9e8f-7a6b
   -H "X-App-Password: <app_password>"
 ```
 
-`User-Agent` 是可选的，只有启用了 Cloudflare 安全规则时才需要填后台的自定义 UA。携带正确口令时全局 Turnstile 也会放行，无需再带 `X-Turnstile-Token`；登录接口（`action: login`）的 Turnstile 校验不受影响。
+按站点规则设置 `User-Agent`。正确的旧版 App 口令可跳过全局和登录 Turnstile。密码登录仍须正确的管理员账号和密码。
 
 ### 8.6 管理：登录
 
@@ -2352,7 +2353,7 @@ curl -X POST https://status.example.com/admin/api \
   - `full`：在 `read` 基础上支持创建/增量修改/批量修改/排序/删除服务器、读写私有 CMDB `asset_meta`、生成探针安装/卸载命令（内含 `API_SECRET`）、增量修改站点/外观/主题/告警配置、导入导出备份及执行数据库维护。
 - **安全隔离硬规则**：
   - 任何 API Token（包括 `full` 与 `MCP_API_KEY`）**均不可访问 `/admin/api` 的凭据/Passkey/Token 管理动作，也不可通过 `/api/v1/settings` 修改 `username`、`password`、`jwt_secret`**（返回 `403 credential_modification_forbidden`）。
-  - 读取设置默认将 `tg_bot_token`、`cloudflare_token`、`turnstile_secret_key`、`app_password`、`api_secret` 脱敏为 `"***configured***"`；仅 `full` 权限显式携带 `include_secrets=true` 时返回明文（`password` 哈希与 `jwt_secret` 永不返回）。
+  - 默认对凭据使用首尾掩码，短值全遮盖。仅 `full` 且显式传入 `include_secrets=true` 可按需读取允许揭示的值。密码哈希和 `jwt_secret` 始终不返回。
   - 删除服务器（`DELETE /api/v1/servers/:id`、`batch-delete`）与清空历史表（`clear-history`）强制要求显式传入 `confirm=true`。
 
 ### 9.2 RESTful API v1 端点速查（`/api/v1/*`）
@@ -2369,8 +2370,11 @@ curl -X POST https://status.example.com/admin/api \
 - `POST /api/v1/servers/batch-patch` / `POST /api/v1/servers/batch-delete` / `PUT /api/v1/servers/order`：单次 `env.DB.batch` 批量更新、批量删除（需 `confirm=true`）与排序。
 - `GET /api/v1/servers/:id/history?hours=24&metrics=all`：按指标组（`cpu,ram,disk,net,ping,loss,connections` 或 `all`）查询历史序列。
 - `POST /api/v1/servers/:id/agent-command` & `POST /api/v1/agent-command/auto-discovery`：生成 `linux` / `docker` / `windows` / `mac` 探针安装、卸载或自动发现命令。
-- `GET /api/v1/settings` & `PATCH /api/v1/settings`：读取或增量合并站点、外观、主题与告警配置。
-- `POST /api/v1/notifications/test`、`GET /api/v1/usage`、`GET /api/v1/themes`。
+- `GET /api/v1/settings` 读取设置，`PATCH` 或 `PUT` 增量更新。HTTP 409 `rollback_required` 要求先回退 R2 绑定，`settings_conflict` 要求重读后核对差异。非法图片返回 HTTP 422 `invalid_image_url`。
+- `POST /api/v1/notifications/test`、`GET /api/v1/themes`。用量查询支持 `GET` 或 `POST /api/v1/usage`，后者可传账户与令牌草稿。
+- `POST /api/v1/cloudflare/token-check` 需 `full`，布尔 `persist:true` 可保存有效草稿与体检缓存，`dryRun:true` 仅预检。
+- `GET /api/v1/maintenance/latency-archive/status` 支持只读令牌。归档维护与静态发布详见[安全操作契约](docs/security-ui-contract.md)。
+- 节点修改兼容 `PUT`，排序兼容 `POST`，节点 DDNS 使用 `PUT` 或 `PATCH /api/v1/servers/{id}/ddns`。
 - `GET /api/v1/backup/export` & `POST /api/v1/backup/import`：包含 `asset_meta` 的全量备份与恢复（支持 `upsert=true`）。
 - `POST /api/v1/maintenance/upgrade-db` & `POST /api/v1/maintenance/clear-history`（需 `confirm=true`）。
 - `GET /api/v1/audit-logs`：查询最近 500 条智能体与 API 写操作审计记录。
@@ -2410,7 +2414,7 @@ curl -X POST https://status.example.com/admin/api \
 ## 10. 版本与变更说明
 
 - **2026-12-03**：新增面向智能体 Harness 的完整资产管理体系：D1 多 API Token 管理（`api_tokens`）与 `MCP_API_KEY` 兜底、私有 CMDB 资产元数据侧挂表（`server_asset_meta`）、环形写操作审计日志（`api_audit_logs`）、RESTful API v1（`/api/v1/*` + `/api/v1/openapi.json`）、Worker 原生无状态 Streamable HTTP MCP（`/mcp`，19 个工具 + Resources + Prompts）以及本地单/多站点 `stdio` 桥接脚本 `scripts/mcp-stdio-bridge.mjs`。
-- **2026-11-13**：新增 `app_password` 站点设置（后台「安全设置 → App 访问口令」）：第三方 App / iOS 小组件通过 `X-App-Password` 请求头获得只读权限，可访问私有站点、隐藏服务器和超过 24 小时的历史；长度 16-32 位，留空不启用。携带正确口令时同样跳过全局 Turnstile，登录验证不受影响。
+- **2026-11-13** 引入旧版 App 访问口令。当前兼容行为见[登录与 Turnstile](#02-turnstile-人机验证)。
 - **2026-09-07**：统一 Ping/丢包取值约定并与 WSS 对齐：`false` / 字段缺失表示未配置、未上报或未取样（前端不显示）；`null` 表示该轮探测超时/未取到有效 RTT（前端显示 Timeout）。历史接口读取旧数据时按同行的 `loss=100` 归位，不再把“未上报”误显示成超时。
 - **2026-08-20**：新增 `frontend_ws_timeout_minutes` 站点设置与 `/api/config` 字段；默认 `0` 不超时，正整数表示前端实时订阅连接的分钟级寿命上限。
 - **2026-07-26**：重新同步 `main` 源码；当前 Workers 版本为 `2.8.0 Beta`，Agent 版本为 `1.3.2`。补充主题商店、主题代理、最新批次缓存、测试通知、服务器导入/导出及探针动态配置，修正鉴权、历史查询、WebSocket、数据库维护和数据结构说明。

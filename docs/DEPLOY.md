@@ -171,7 +171,7 @@ npm run deploy
 3. **推荐安全组合**：
    - 绑定 **Passkey（FIDO2）** 免密硬件/生物登录；
    - 开启 **Cloudflare Turnstile** 人机校验与自定义 **User-Agent 防扫规则**；
-   - 为第三方 App / iOS 小组件设置独立 **App 访问口令**（`X-App-Password`，16–32 位只读凭证）；
+   - 为支持 API Token 的只读客户端单独签发 `read` 令牌，按需撤销。旧版 App 访问口令已弃用。
    - 高危操作（签发/吊销 Token、清空历史等）内置 **Tier 2 管理员密码复核** 与全量 **操作审计日志**。
 4. **私有 CMDB 数据隔离**：厂商、实例 ID、SSH 别名/端口/用户、续费与控制面板链接存储在独立侧挂表 `server_asset_meta`，公开首页 API 零泄露，仅管理后台与受权 API/MCP 可见。
 
@@ -204,7 +204,7 @@ CFSMX 针对 Cloudflare 免费额度做了多项内建护航，建议按需在�
 
 - **按需 WSS 时段调度**：仅在配置的高峰时段或有前台活跃订阅时启用 Agent WSS 上报，其余时段自动降频回落 HTTP POST，避免空耗 Durable Objects 时长；并支持设置 `frontend_ws_timeout_minutes` 限制单条前端长连接寿命。
 - **Isolate 120s 鉴权缓存 & Token 写库节流**：高频 API/MCP 请求命中 Isolate 内存缓存，`last_used_at` 写库做 60 分钟节流，大幅压低 D1 写入行数。
-- **历史数据按月分表轮换**：由每小时 Cron 自动完成月表轮换与旧表清理，保持查询稳定与 D1 存储体积可控。
+- **短期历史按周轮换**。UTC 周日从 00:00 起，整点任务先将截至周六的延迟和丢包回填到 `latency_daily_rollup`。未完成时保留原表，回填完成后在当日整点补轮换。日归档可查询最近十年（3650 天），清空短期明细不会清除日归档。
 - **版本升级建表**：升级代码若涉及新增字段，在后台或通过 `POST /updateDatabase` 执行一键结构迁移。
 
 ---

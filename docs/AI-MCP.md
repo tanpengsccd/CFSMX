@@ -132,8 +132,10 @@ CFSMX 在 Cloudflare Worker 内置无状态 **Streamable HTTP MCP（`/mcp`，22 
 
 如管理页显示的规范地址缺少 v1，请使用上方地址并替换管理域。
 
-- `/api/v1/*` 共提供 **29 个端点**（28 个业务操作 + 1 个 OpenAPI 3.1 规范端点）。规范端点直接返回规范，其余操作的成功响应为 `{ "ok": true, "data": ... }`。
-- `POST /api/v1/cloudflare/token-check` 需要 `full` 权限。发送空对象 `{}` 可检查已保存的主令牌，返回账户、区域、12 项能力与缺失权限。此接口仅探测，不写入配置。要持久化结果，请在管理页校验。
+- 规范共列出 **43 条路径、52 个操作**，包括公开的 `GET /api/v1/openapi.json` 和 51 个业务操作。规范端点直接返回规范，业务成功响应使用 `{"ok":true,"data":...}`。
+- `POST /api/v1/cloudflare/token-check` 要求 `full`。空对象检查已保存的主令牌。显式传 `{"persist":true}` 可将体检结果、有效令牌草稿及解析出的账户写入 D1，检查响应的 `persisted`。传布尔 `dryRun:true` 仅预检。
+- `GET /api/v1/maintenance/latency-archive/status` 接受 `read` 令牌。手动归档和裁剪需要 `full`，可先传 `dryRun:true`。
+- 导出的便携备份可能含通知口令及 Webhook 凭据，请勿上传到对话或公开工单。导入默认跳过自定义代码，仅对可信文件显式传顶层布尔 `includeCustomCode:true`。
 - 部分接口支持弱 ETag 条件请求。基础用法见 [API 手册](../API.md)，当前端点以实时规范为准。连接后调用 `tools/list` 可查看授权范围内的工具（读写 22 个，只读 9 个）。
 
 ---

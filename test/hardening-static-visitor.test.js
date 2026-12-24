@@ -364,3 +364,31 @@ test('50 台默认五片，按分钟轮转，无游标写入', async () => {
     if (minute % 3 === 0) assert.equal(writes.at(-1)[0], 'snapshot/history/s' + ((minute / 3) % 5) + '.json');
   }
 });
+
+test('同账户父子 Zone 逐主机取最长匹配，正反序预检一致并缓存精确命中', async () => {
+  const env = await fixture();
+  async function preview(hosts) {
+    const queries = [];
+    const result = await provisionStaticVisitorR2(env, sys, { hosts, dryRun: true }, async (url, { method }) => {
+      assert.equal(method, 'GET');
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.includes('/r2/')) return new Response(null, { status: 404 });
+      const name = searchParams.get('name');
+      let result = [];
+      if (pathname.endsWith('/zones')) {
+        queries.push(name);
+        if (['example.com', 'sub.example.com'].includes(name))
+          result = [{ id: name.replaceAll('.', '_'), name, account: { id: sys.cloudflare_account_id } }];
+      }
+      if (pathname.endsWith('/entrypoint')) result = { rules: [] };
+      return Response.json({ success: true, result });
+    });
+    assert.equal(new Set(queries).size, queries.length);
+    return result;
+  }
+  const hosts = ['a.example.com', 'b.sub.example.com'];
+  const forward = await preview(hosts);
+  assert.deepEqual(forward.zones, [{ name: 'example.com', hosts: [hosts[0]] }, { name: 'sub.example.com', hosts: [hosts[1]] }]);
+  assert.deepEqual(await preview([...hosts].reverse()), forward);
+  assert.equal((await preview([...hosts, 'c.example.com'])).zones.length, 2);
+});

@@ -55,10 +55,14 @@ async function historyTables(db) {
 }
 
 export async function rollupLatencyDay(db, day, servers, tables) {
+  await ensureLatencyArchiveTable(db);
+  await ensureArchiveStats(db);
+  return aggregateDay(db, day, servers, tables ?? await historyTables(db));
+}
+
+async function aggregateDay(db, day, servers, tables) {
   const start = Date.parse(day);
   if (utcDay(start) !== day) throw new Error('invalid_day');
-  await ensureLatencyArchiveTable(db);
-  tables ??= await historyTables(db);
   if (!tables.length) return 0;
   const active = servers.filter((s) => s.history_partition_id > 0);
   let count = 0;
@@ -93,17 +97,9 @@ export async function rollupLatencyDay(db, day, servers, tables) {
       values.push([batch[index].id, samples, JSON.stringify(summary)]);
     }
     if (!values.length) continue;
-    await db
-      .prepare(
-        `INSERT INTO latency_daily_rollup(server_id,day,samples,summary_json,updated_at)
-      SELECT value->>0,?,value->>1,value->>2,? FROM json_each(?) WHERE true
-      ON CONFLICT(server_id,day) DO UPDATE SET samples=excluded.samples,summary_json=excluded.summary_json,updated_at=excluded.updated_at`,
-      )
-      .bind(day, Date.now(), JSON.stringify(values))
-      .run();
+    await writeDailyRows(db, day, values);
     count += values.length;
   }
-  caches.delete(db);
   return count;
 }
 
@@ -163,36 +159,106 @@ export async function pushArchive(db, publisher, rows, now, limit = 20, offset =
   }
 }
 
+// 按主键跳到下一个节点，包含已从 servers 删除但仍保留归档的节点。
+const archiveIds = `WITH RECURSIVE nodes(id) AS (
+  SELECT MIN(server_id) FROM latency_daily_rollup WHERE server_id >= ''
+  UNION ALL
+  SELECT (SELECT MIN(server_id) FROM latency_daily_rollup WHERE server_id > nodes.id)
+  FROM nodes WHERE id IS NOT NULL
+)`;
+const rowBytes = 'LENGTH(server_id)+LENGTH(day)+LENGTH(summary_json)+40';
+const archiveKey = 'latency_archive_state';
+
+// 仅旧库缺少摘要或显式对账时逐节点重建。日常读取只查 settings 主键。
 export function archiveStats(db) {
-  return db
-      .prepare(
-        `SELECT COUNT(*) archiveRows, COALESCE(SUM(LENGTH(server_id)+LENGTH(day)+LENGTH(summary_json)+40),0) archiveBytes,
-      MIN(day) earliestDay, MAX(day) latestDay FROM latency_daily_rollup`,
+  return db.prepare(`${archiveIds}
+    SELECT COUNT(*) archiveRows, COALESCE(SUM(${rowBytes}),0) archiveBytes,
+      MIN(day) earliestDay, MAX(day) latestDay
+    FROM nodes CROSS JOIN latency_daily_rollup WHERE server_id=nodes.id`).first();
+}
+
+async function ensureArchiveStats(db) {
+  const state = await readState(db, archiveKey);
+  if (state.stats) return;
+  const stats = { ...await archiveStats(db), updatedAt: Date.now() };
+  await db.prepare(`INSERT INTO settings(key,value) VALUES (?,json_object('stats',json(?)))
+    ON CONFLICT(key) DO UPDATE SET value=json_set(value,'$.stats',json_extract(excluded.value,'$.stats'))
+    WHERE json_extract(value,'$.stats') IS NULL`).bind(archiveKey, JSON.stringify(stats)).run();
+}
+
+async function writeDailyRows(db, day, values) {
+  const rows = JSON.stringify(values);
+  const now = Date.now();
+  // 仅查当天将覆盖的主键。增量和 UPSERT 同批提交，重放或失败都不会重复计数。
+  await db.batch([
+    db.prepare(`WITH incoming AS (
+        SELECT value->>0 AS id, value->>2 AS summary, ? AS date FROM json_each(?)
+      ), delta AS (
+        SELECT COUNT(*) - COUNT(server_id) AS n,
+          SUM(LENGTH(id)+LENGTH(date)+LENGTH(summary)+40-COALESCE(${rowBytes},0)) AS bytes
+        FROM incoming LEFT JOIN latency_daily_rollup ON server_id=id AND day=date
       )
-      .first();
+      UPDATE settings SET value=json_set(value,
+        '$.stats.archiveRows', json_extract(value,'$.stats.archiveRows')+(SELECT n FROM delta),
+        '$.stats.archiveBytes', json_extract(value,'$.stats.archiveBytes')+(SELECT bytes FROM delta),
+        '$.stats.earliestDay', MIN(COALESCE(json_extract(value,'$.stats.earliestDay'),?),?),
+        '$.stats.latestDay', MAX(COALESCE(json_extract(value,'$.stats.latestDay'),?),?),
+        '$.stats.updatedAt', ?)
+      WHERE key=?`).bind(day, rows, day, day, day, day, now, archiveKey),
+    db.prepare(`INSERT INTO latency_daily_rollup(server_id,day,samples,summary_json,updated_at)
+      SELECT value->>0,?,value->>1,value->>2,? FROM json_each(?) WHERE true
+      ON CONFLICT(server_id,day) DO UPDATE SET samples=excluded.samples,summary_json=excluded.summary_json,updated_at=excluded.updated_at`)
+      .bind(day, now, rows),
+  ]);
+  caches.delete(db);
 }
 
 export async function pruneArchive(db, years, dryRun = false, now = new Date()) {
   if (![1, 3, 5, 10].includes(years))
     throw Object.assign(new Error('invalid_retention'), { code: 'invalid_retention' });
-  if (!dryRun) await ensureLatencyArchiveTable(db);
+  if (!dryRun) {
+    await ensureLatencyArchiveTable(db);
+    await ensureArchiveStats(db);
+  }
   const cutoff = new Date(now);
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - years);
   const before = utcDay(cutoff);
-  const sql = (dryRun ? 'SELECT COUNT(*) AS n FROM' : 'DELETE FROM') + ' latency_daily_rollup WHERE day<?';
-  const statement = db.prepare(sql).bind(before);
-  let removed;
+  let removed = 0, nodes;
   try {
-    removed = dryRun ? (await statement.first()).n : (await statement.run()).meta.changes;
+    nodes = (await db.prepare(`${archiveIds} SELECT id FROM nodes WHERE id IS NOT NULL`).all()).results;
   } catch (e) {
     if (!dryRun || !/no such table: latency_daily_rollup/.test(e.message)) throw e;
-    removed = 0;
+    return { before, removed };
   }
-  caches.delete(db);
-  if (!dryRun) {
-    const state = await readState(db, 'latency_archive_state');
-    state.stats = { ...await archiveStats(db), updatedAt: Date.now() };
-    await writeState(db, 'latency_archive_state', state);
+  // 每批最多 50 条语句。先扣减本批摘要，删除后只按节点定位首日。
+  for (let i = 0; i < nodes.length; i += 48) {
+    const ids = nodes.slice(i, i + 48).map(node => node.id);
+    if (dryRun) {
+      const counts = await db.batch(ids.map(id => db.prepare(
+        'SELECT COUNT(*) AS n FROM latency_daily_rollup WHERE server_id=? AND day<?'
+      ).bind(id, before)));
+      removed += counts.reduce((n, row) => n + row.results[0].n, 0);
+      continue;
+    }
+    const results = await db.batch([
+      db.prepare(`WITH delta AS (
+          SELECT COUNT(*) AS n, COALESCE(SUM(${rowBytes}),0) AS bytes FROM latency_daily_rollup
+          WHERE server_id IN (SELECT value FROM json_each(?)) AND day<?
+        )
+        UPDATE settings SET value=json_set(value,
+          '$.stats.archiveRows', json_extract(value,'$.stats.archiveRows')-(SELECT n FROM delta),
+          '$.stats.archiveBytes', json_extract(value,'$.stats.archiveBytes')-(SELECT bytes FROM delta),
+          '$.stats.updatedAt', ?)
+        WHERE key=?`).bind(JSON.stringify(ids), before, Date.now(), archiveKey),
+      ...ids.map(id => db.prepare('DELETE FROM latency_daily_rollup WHERE server_id=? AND day<?').bind(id, before)),
+      db.prepare(`${archiveIds}
+        UPDATE settings SET value=json_set(value,
+          '$.stats.earliestDay', (SELECT MIN((SELECT MIN(day) FROM latency_daily_rollup WHERE server_id=nodes.id)) FROM nodes),
+          '$.stats.latestDay', CASE WHEN json_extract(value,'$.stats.archiveRows')>0 THEN json_extract(value,'$.stats.latestDay') END)
+        WHERE key=?`).bind(archiveKey),
+    ]);
+    removed += results.slice(1, -1).reduce((n, result) => n + result.meta.changes, 0);
+    caches.delete(db);
   }
   return { before, removed };
 }
@@ -202,7 +268,7 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
     now = +date,
     today = utcDay(now),
     yesterday = utcDay(now - dayMs);
-  const key = 'latency_archive_state';
+  const key = archiveKey;
   const state = {
     backfilled: false,
     lastArchivedDay: '',
@@ -217,6 +283,7 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
   if (!manual && state.backfilled && state.lastArchivedDay >= yesterday && !publish && state.stats) return state;
   try {
     await ensureLatencyArchiveTable(db);
+    if (!state.stats) await ensureArchiveStats(db);
     const days = Array.from({ length: 14 }, (_, i) => utcDay(now - (14 - i) * dayMs))
       .filter(day => day > state.lastArchivedDay);
     const limit = manual ? 7 : 3;
@@ -230,14 +297,12 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
       const rotated = tables.includes('metrics_history_old') && await readState(db, 'history_rotation:' + sunday, null);
       const sources = day => tables.filter(table => table === 'metrics_history' || day < sunday || (day === sunday && rotated));
       for (const day of days.slice(0, limit)) {
-        await rollupLatencyDay(db, day, servers, sources(day));
+        await aggregateDay(db, day, servers, sources(day));
         state.lastArchivedDay = day;
       }
-      if (manual) await rollupLatencyDay(db, today, servers, sources(today));
+      if (manual) await aggregateDay(db, today, servers, sources(today));
     }
     state.backfilled = days.length <= limit;
-    if (days.length || manual || !state.stats)
-      state.stats = { ...await archiveStats(db), updatedAt: now };
     if ((manual || state.backfilled) && publish) {
       const visible = servers.filter((s) => String(s.is_hidden) === '0');
       try {
@@ -258,6 +323,11 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
     state.lastError = e.code || 'archive_failed';
     throw e;
   } finally {
-    await writeState(db, key, state);
+    // 只更新游标，保留已提交的摘要，避免回写旧快照覆盖并发裁剪。
+    const { stats, ...progress } = state;
+    const saved = await db.prepare(`INSERT INTO settings(key,value) VALUES (?,?)
+      ON CONFLICT(key) DO UPDATE SET value=json_patch(value,excluded.value)
+      RETURNING value`).bind(key, JSON.stringify(progress)).first();
+    state.stats = JSON.parse(saved.value).stats;
   }
 }

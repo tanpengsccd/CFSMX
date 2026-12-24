@@ -391,6 +391,8 @@ async function forwardWebSocketUpgrade(request, env, internalPath, logPrefix, ad
   const url = new URL(request.url);
   if (viewer?.visitorOnly) {
     url.searchParams.delete('token');
+    url.searchParams.delete('auth_token');
+    url.searchParams.delete('ws_token');
   }
   const qs = url.search || '';
   try {

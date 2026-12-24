@@ -39,9 +39,10 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   const sys = { ...STATIC_VISITOR_DEFAULTS, ...settings };
   if (!rollback && sys.visitor_host_mode === 'follow_admin') fail('dedicated_visitor_required');
   const previous = await readStaticStatus(env.DB);
+  const publishedJurisdiction = previous.jurisdiction ?? sys.static_visitor_r2_jurisdiction;
   const patch = {
     static_visitor_r2_bucket: rollback && previous.bucket ? previous.bucket : options.bucket ?? sys.static_visitor_r2_bucket,
-    static_visitor_r2_jurisdiction: rollback ? previous.jurisdiction ?? sys.static_visitor_r2_jurisdiction : sys.static_visitor_r2_jurisdiction,
+    static_visitor_r2_jurisdiction: rollback ? publishedJurisdiction : options.jurisdiction ?? sys.static_visitor_r2_jurisdiction,
     static_visitor_edge_ttl_sec: options.edgeTtlSec ?? sys.static_visitor_edge_ttl_sec,
     static_visitor_enabled: rollback ? 'false' : 'true',
     static_visitor_mode: rollback ? 'worker' : 'static',
@@ -58,7 +59,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   if (
     previous.publishedHosts?.length &&
     ((previous.bucket && previous.bucket !== patch.static_visitor_r2_bucket) ||
-      (previous.jurisdiction !== undefined && previous.jurisdiction !== patch.static_visitor_r2_jurisdiction) ||
+      publishedJurisdiction !== patch.static_visitor_r2_jurisdiction ||
       previous.publishedHosts.some((h) => !policy.hosts.includes(h)))
   )
     fail('rollback_required');
@@ -121,7 +122,9 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
   const zones = new Map(),
     steps = [],
     plans = [];
-  for (const host of policy.hosts) {
+  // 逐主机从最长域名查起，仅缓存精确查询。固定编排次序，保留用户的配置顺序。
+  const plannedHosts = rollback ? policy.hosts : [...policy.hosts].sort();
+  for (const host of plannedHosts) {
     const resolved = await resolveZoneByHostname(lookupZone, host, account);
     const zone = zones.get(resolved.id) || { ...resolved, hosts: [], path: '/zones/' + resolved.id };
     zones.set(zone.id, zone);
@@ -202,7 +205,7 @@ async function orchestrate(env, settings, options, rollback, fetcher) {
     }
   }
   const result = {
-    hosts: policy.hosts,
+    hosts: plannedHosts,
     bucket: patch.static_visitor_r2_bucket,
     jurisdiction: patch.static_visitor_r2_jurisdiction,
     warnings,

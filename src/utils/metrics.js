@@ -61,7 +61,7 @@ function isValidIpv4Address(value) {
   return parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }
 
-// 统一按地址族归类：IPv4-mapped IPv6（::ffff:1.2.3.4）归到 v4，
+// 统一按地址族归类：IPv4-mapped IPv6（::ffff:198.51.100.10）归到 v4，
 // 否则 v4 客户端会被误写进 ip_v6。
 function normalizeClientIp(value) {
   const ip = sanitizeClientIp(value);

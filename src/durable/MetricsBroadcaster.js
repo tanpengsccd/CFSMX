@@ -1,4 +1,5 @@
 import { GlobalShield } from './metrics/surgeShield.js';
+import { constantTimeSecretMatch } from '../services/harnessStorage.js';
 import { pausedResponse } from '../services/surgeShield.js';
 // Durable Object: 服务器监控指标广播中心
 // 负责维护 WebSocket 连接并在收到新指标时向订阅者实时推送
@@ -366,7 +367,7 @@ export class MetricsBroadcaster extends MetricsState {
 
     const hasSecret = Object.prototype.hasOwnProperty.call(data, 'secret');
     if (!attachment.authenticated || hasSecret) {
-      if (data.secret !== this.env.API_SECRET) {
+      if (typeof data.secret !== 'string' || !await constantTimeSecretMatch(data.secret, this.env.API_SECRET)) {
         this._closeWsWithError(ws, 'Invalid secret', 401, { reason_code: 'auth_retry', retry_after_hint: 120 });
         return null;
       }

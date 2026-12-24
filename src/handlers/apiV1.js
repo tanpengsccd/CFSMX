@@ -164,29 +164,39 @@ async function readOptionalJsonBody(request, { allowEmpty = false } = {}) {
   }
 }
 
-// Reject unknown paths before token lookup or schema initialization.
-const API_PATHS = new Set([
-  '/me', '/overview', '/servers', '/agent-command/auto-discovery', '/settings',
-  '/notifications/test', '/usage', '/themes', '/backup/export', '/backup/import',
-  '/maintenance/upgrade-db', '/maintenance/clear-history', '/ddns', '/ddns/sync',
-  ...Object.keys(securityPaths), ...Object.keys(staticPaths), '/ddns/test', '/cloudflare/token-check', '/audit-logs'
-]);
+// 入口路径与方法白名单同时供 OpenAPI 一致性测试使用。固定路径优先于节点 ID。
+const actionMethods = (paths, isRead) => Object.fromEntries(
+  Object.entries(paths).map(([path, action]) => [path, [isRead(action) ? 'GET' : 'POST']])
+);
+export const apiV1Routes = Object.freeze({
+  '/openapi.json': ['GET'], '/me': ['GET'], '/overview': ['GET'], '/servers': ['GET', 'POST'],
+  '/servers/order': ['PUT', 'POST'], '/servers/batch-patch': ['POST'], '/servers/batch-delete': ['POST'],
+  '/servers/{id}': ['GET', 'PATCH', 'PUT', 'DELETE'], '/servers/{id}/history': ['GET'],
+  '/servers/{id}/ddns': ['PUT', 'PATCH'], '/servers/{id}/agent-command': ['POST'],
+  '/agent-command/auto-discovery': ['POST'], '/settings': ['GET', 'PATCH', 'PUT'],
+  '/notifications/test': ['POST'], '/usage': ['GET', 'POST'], '/themes': ['GET'],
+  '/backup/export': ['GET'], '/backup/import': ['POST'], '/maintenance/upgrade-db': ['POST'],
+  '/maintenance/clear-history': ['POST'], '/ddns': ['GET'], '/ddns/sync': ['POST'],
+  '/ddns/test': ['POST'], '/cloudflare/token-check': ['POST'], '/audit-logs': ['GET'],
+  ...actionMethods(securityPaths, securityRead), ...actionMethods(staticPaths, isStaticRead),
+});
 
 export async function handleApiV1Request(request, env, sys = null, ctx = null) {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   const subPath = url.pathname.slice('/api/v1'.length).replace(/\/+$/, '') || '/';
 
-  // Public OpenAPI 3.1 discovery endpoint
-  if (method === 'GET' && subPath === '/openapi.json') {
+  const route = Object.hasOwn(apiV1Routes, subPath) ? subPath : subPath.replace(/^\/servers\/[^/]+/, '/servers/{id}');
+  const methods = apiV1Routes[route];
+  if (!methods || (route === '/openapi.json' && !methods.includes(method))) {
+    return errResponse('not_found', 'Unknown API endpoint', 404);
+  }
+  if (route === '/openapi.json') {
     return jsonResponse(buildOpenApiSpec(url.origin), 200, {
       'Cache-Control': 'public, max-age=300'
     });
   }
 
-  if (!API_PATHS.has(subPath) && !/^\/servers\/[^/]+(?:\/(?:history|ddns|agent-command))?$/.test(subPath)) {
-    return errResponse('not_found', 'Unknown API endpoint', 404);
-  }
   let principal = null;
   try {
     principal = await authenticateHarnessRequest(request, env, sys, ctx);
@@ -196,6 +206,9 @@ export async function handleApiV1Request(request, env, sys = null, ctx = null) {
       });
     }
 
+    if (!methods.includes(method)) {
+      return withPrincipalHeaders(errResponse('method_not_allowed', 'Method not allowed', 405, { Allow: methods.join(', ') }), principal);
+    }
     const response = await dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPath, principal);
     return withPrincipalHeaders(response, principal);
   } catch (e) {
@@ -211,7 +224,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     if (Object.hasOwn(securityPaths, subPath)) {
       const action = securityPaths[subPath];
       const read = securityRead(action);
-      if (method !== (read ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
       if (!principal.canMutate) return errResponse('forbidden', 'Full scope required', 403);
       const body = read ? Object.fromEntries(url.searchParams) : await readOptionalJsonBody(request, { allowEmpty: true });
       const response = await handleSecurityAction(request, env, null, { ...body, action }, ctx, principal);
@@ -221,7 +233,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     if (Object.hasOwn(staticPaths, subPath)) {
       const action = staticPaths[subPath];
       const read = isStaticRead(action);
-      if (method !== (read ? 'GET' : 'POST')) return errResponse('method_not_allowed', 'Method not allowed', 405);
       if (!(read ? principal.canRead : principal.canMutate)) return errResponse('forbidden', 'Insufficient scope', 403);
       const body = read ? {} : await readOptionalJsonBody(request, { allowEmpty: true });
       const result = await staticAction(env, principal, action, body, url.hostname);
@@ -229,7 +240,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     }
     // GET /api/v1/me (zero D1/DO overhead; reflects cached authenticated principal)
     if (subPath === '/me') {
-      if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);
       if (!principal.canRead) return errResponse('unauthorized', 'Authentication required', 401);
       return okResponse({
         kind: principal.kind || null,
@@ -289,7 +299,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/servers/batch-patch
     if (subPath === '/servers/batch-patch') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request);
       const data = await batchPatchServersForHarness(env, ctx, principal, body);
       return okResponse(data);
@@ -297,7 +306,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/servers/batch-delete
     if (subPath === '/servers/batch-delete') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request);
       const data = await batchDeleteServersForHarness(env, principal, body);
       return okResponse(data);
@@ -305,7 +313,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // PUT / POST /api/v1/servers/order
     if (subPath === '/servers/order') {
-      if (method !== 'PUT' && method !== 'POST') return errResponse('method_not_allowed', 'Use PUT or POST', 405);
       const body = await readOptionalJsonBody(request);
       const data = await reorderServersForHarness(env, principal, body);
       return okResponse(data);
@@ -314,7 +321,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     // /api/v1/servers/:id/history
     const historyMatch = subPath.match(/^\/servers\/([^/]+)\/history$/);
     if (historyMatch) {
-      if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);
       const id = decodeURIComponent(historyMatch[1]);
       const data = await queryServerHistoryForHarness(env, principal, id, {
         hours: url.searchParams.get('hours') ?? 24,
@@ -326,7 +332,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     // /api/v1/servers/:id/ddns
     const serverDdnsMatch = subPath.match(/^\/servers\/([^/]+)\/ddns$/);
     if (serverDdnsMatch) {
-      if (method !== 'PUT' && method !== 'PATCH') return errResponse('method_not_allowed', 'Use PUT or PATCH', 405);
       const id = decodeURIComponent(serverDdnsMatch[1]);
       const body = await readOptionalJsonBody(request);
       const data = await configureDdnsForHarness(env, principal, id, body);
@@ -336,7 +341,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
     // /api/v1/servers/:id/agent-command
     const agentCmdMatch = subPath.match(/^\/servers\/([^/]+)\/agent-command$/);
     if (agentCmdMatch) {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const id = decodeURIComponent(agentCmdMatch[1]);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const data = await generateProbeCommandForHarness(env, principal, {
@@ -373,7 +377,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/agent-command/auto-discovery
     if (subPath === '/agent-command/auto-discovery') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const data = await generateProbeCommandForHarness(env, principal, {
         ...body,
@@ -400,7 +403,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/notifications/test
     if (subPath === '/notifications/test') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const data = await sendTestNotificationForHarness(env, principal, body);
       return okResponse(data);
@@ -422,21 +424,18 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // GET /api/v1/themes
     if (subPath === '/themes') {
-      if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);
       const data = await listThemesForHarness(principal);
       return okResponse(data);
     }
 
     // GET /api/v1/backup/export
     if (subPath === '/backup/export') {
-      if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);
       const data = await exportBackupForHarness(env, principal);
       return okResponse(data);
     }
 
     // POST /api/v1/backup/import
     if (subPath === '/backup/import') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request);
       const data = await importBackupForHarness(env, ctx, principal, body);
       return okResponse(data);
@@ -444,14 +443,12 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/maintenance/upgrade-db
     if (subPath === '/maintenance/upgrade-db') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const data = await runDatabaseUpgradeForHarness(env, principal);
       return okResponse(data);
     }
 
     // POST /api/v1/maintenance/clear-history
     if (subPath === '/maintenance/clear-history') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const confirm = body.confirm !== undefined ? body.confirm : url.searchParams.get('confirm');
       const data = await runClearHistoryForHarness(env, principal, { confirm });
@@ -460,14 +457,12 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // GET /api/v1/ddns
     if (subPath === '/ddns') {
-      if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);
       const data = await listDdnsForHarness(env, principal);
       return okResponse(data);
     }
 
     // POST /api/v1/ddns/sync
     if (subPath === '/ddns/sync') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const data = await syncDdnsForHarness(env, principal, body);
       return okResponse(data);
@@ -475,7 +470,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/ddns/test
     if (subPath === '/ddns/test') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       const data = await testDdnsForHarness(env, principal, body);
       return okResponse(data);
@@ -483,7 +477,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // POST /api/v1/cloudflare/token-check
     if (subPath === '/cloudflare/token-check') {
-      if (method !== 'POST') return errResponse('method_not_allowed', 'Use POST', 405);
       const body = await readOptionalJsonBody(request, { allowEmpty: true });
       if (body.persist === true && principal.canMutate) {
         const response = await handleSecurityAction(request, env, null, { ...body, action: 'cf_token_check' }, ctx, principal);
@@ -496,7 +489,6 @@ async function dispatchAuthenticatedApiV1(request, env, ctx, url, method, subPat
 
     // GET /api/v1/audit-logs
     if (subPath === '/audit-logs') {
-      if (method !== 'GET') return errResponse('method_not_allowed', 'Use GET', 405);
       const data = await queryAuditLogsForHarness(env, principal, {
         limit: url.searchParams.get('limit') ?? 50,
         action: url.searchParams.get('action') ?? '',

@@ -19,7 +19,7 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const readSource = (relativePath) => readFileSync(resolve(root, relativePath), 'utf8')
 
-const HOST = 'https://api.test'
+const HOST = 'https://api.example.com'
 const SECRET = 'sec123'
 const SERVER_ID = 'SID'
 const RAW_BASE = 'https://raw.githubusercontent.com/huilang-me/cfsm-agent/main'

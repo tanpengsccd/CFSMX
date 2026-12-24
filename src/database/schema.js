@@ -162,18 +162,38 @@ export async function clearHistory(db) {
   }
 }
 
+// 周日可能等到回填成功才切表。分片和仪表盘整批共用一次边界判定。
+async function historyWindow(db, start, now, oldExists) {
+  const date = new Date(now);
+  const tableBoundary = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - date.getUTCDay());
+  const current = { tableBoundary, oldTableExists: false };
+  if (start >= tableBoundary + 86400000 || oldExists === false) return current;
+  if (!oldExists && !await db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history_old'"
+  ).first()) return current;
+  const key = 'history_rotation:' + new Date(tableBoundary).toISOString().slice(0, 10);
+  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+  // 旧标记为数字 1，仍以零点为界。尚未切表时本周日之前的样本也可能在当前表。
+  const rotatedAt = row && JSON.parse(row.value)?.rotatedAt;
+  const oldEnd = rotatedAt >= tableBoundary && rotatedAt <= now ? rotatedAt : tableBoundary;
+  return { tableBoundary, oldEnd, oldTableExists: start < oldEnd, pendingRotation: !row };
+}
+
 function buildHistorySourceQuery(tableName, columns) {
   return `
     SELECT timestamp, ${columns} FROM ${tableName}
     WHERE id >= ?
       AND id <= ?
+      ${tableName === 'metrics_history_old' ? 'AND NOT EXISTS (SELECT 1 FROM metrics_history WHERE id = metrics_history_old.id)' : ''}
   `;
 }
 
 // 同片共用一次旧表探测与一次 D1 往返。命中缓存时直接返回已有行。
 export async function getShardHistory(db, servers, columns, points, oldTableExists) {
+  const now = Date.now();
+  const window = await historyWindow(db, now - 86400000, now, oldTableExists);
   const queries = await Promise.all(servers.map(server => getMetricsHistory(
-    db, server.id, 24, columns, server, points, { oldTableExists }
+    db, server.id, 24, columns, server, points, { window }
   )));
   const pending = queries.filter(item => !Array.isArray(item));
   const results = pending.length ? await db.batch(pending) : [];
@@ -214,21 +234,13 @@ export async function getMetricsHistory(
   const historyInfo = await getServerHistoryInfo(db, serverId, server);
   const queryStart = Math.max(cutoff, historyInfo.startTimestamp);
 
-  // 判断是否需要查询 metrics_history_old 表
-  // 如果实际查询起点早于本周日 00:00 UTC（表轮换时间），说明需要查旧表
-  const nowDate = new Date(now);
-  const day = nowDate.getUTCDay();
-  const thisSunday = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - day));
-  const needOldTable = queryStart < thisSunday.getTime();
-  
-  const oldTableExists = needOldTable && (batch ? batch.oldTableExists : !!await db.prepare(
-    `SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history_old'`
-  ).first());
+  const window = batch?.window ?? await historyWindow(db, queryStart, now, batch?.oldTableExists);
+  const { oldTableExists } = window;
 
   if (!historyInfo.partitionId) {
     throw new Error('Invalid history partition id');
   }
-  const idRange = getHistoryIdRange(historyInfo.partitionId, queryStart);
+  const idRange = getHistoryIdRange(historyInfo.partitionId, queryStart, now);
 
   const columnList = columns.split(',').map(c => c.trim()).filter(c => c && c !== 'timestamp');
   const sourceColumns = columnList.join(', ');
@@ -279,8 +291,7 @@ export async function getMetricsHistory(
       firstRangeEnd,
       intervalMs,
       idPrefix,
-      oldTableExists,
-      tableBoundary: thisSunday.getTime()
+      ...window
     });
 
     debug('[History] SPARSE ID SAMPLING:', sparseQuery.bindValues.length, 'bind values');
@@ -452,13 +463,7 @@ export async function getDashboardLatencyHistory(db, servers, options = {}) {
   const cutoff = now - DASHBOARD_LATENCY_WINDOW_HOURS * 60 * 60 * 1000;
   const columns = DASHBOARD_LATENCY_COLUMNS.join(', ');
 
-  const nowDate = new Date(now);
-  const day = nowDate.getUTCDay();
-  const thisSunday = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate() - day));
-  const oldTableExists = cutoff < thisSunday.getTime() && !!await db.prepare(
-    `SELECT name FROM sqlite_master WHERE type='table' AND name='metrics_history_old'`
-  ).first();
-
+  const boundary = await historyWindow(db, cutoff, now);
   const queryStart = cutoff;
   const intervalMs = Math.max(10_000, Math.ceil((queryEnd - queryStart) / points));
   const firstRangeEnd = Math.min(queryEnd, queryStart + intervalMs);
@@ -508,8 +513,7 @@ export async function getDashboardLatencyHistory(db, servers, options = {}) {
         firstRangeEnd,
         intervalMs,
         idPrefix,
-        oldTableExists,
-        tableBoundary: thisSunday.getTime(),
+        ...boundary,
         sampleOrder: 'DESC'
       });
       items.push({ serverId, sparseQuery });
@@ -580,7 +584,7 @@ export async function weeklyCleanup(db, now = new Date()) {
     // D1 batches roll back together. A unique week key also guards simultaneous cron deliveries.
     const steps = [];
     if (!done) {
-      steps.push(['mark', db.prepare("INSERT INTO settings (key, value) VALUES (?, '1')").bind(weekKey)]);
+      steps.push(['mark', db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').bind(weekKey, JSON.stringify({ rotatedAt: +now }))]);
       steps.push(['expire_marks', db.prepare("DELETE FROM settings WHERE key GLOB 'history_rotation:*' AND key < ?").bind(weekKey)]);
     }
     if (current) {
@@ -595,6 +599,7 @@ export async function weeklyCleanup(db, now = new Date()) {
       if (!results[index]?.success) throw new Error(results[index]?.error || 'D1 statement failed');
     }
     clearAllCaches();
+    clearDashboardLatencyHistoryCache();
     return { success: true, stage: current ? 'rotated' : 'recovered', weekKey, message: '表轮换成功' };
   } catch (e) {
     // D1 may reject a whole batch with its failing statement index.
