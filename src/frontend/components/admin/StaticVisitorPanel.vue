@@ -232,7 +232,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         <strong>{{ t('svPayment') }}</strong>
         <p>{{ t('svPrice') }}</p>
         <a
-          class="inline-block font-semibold underline underline-offset-4"
+          class="inline-flex items-center gap-1 font-semibold underline underline-offset-4"
           :href="activation"
           target="_blank"
           rel="noopener noreferrer"

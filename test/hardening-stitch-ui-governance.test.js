@@ -126,3 +126,35 @@ test('体检统一统计非绿项，组织说明与线路文字分层', () => {
 test('节点详情折叠区使用 Vue 的 useId', () => {
   assert.match(read('ServerDetailAdminPanel.vue'), /import \{[^}]*\buseId\b[^}]*\} from 'vue'/)
 })
+
+test('文本流中的 Tabler 图标不得因 svg{display:block} 掉行', () => {
+  const flexy = /(^|[\s:'"])(flex|inline-flex|grid|inline-grid)(?=[\s'"]|$)/
+  const shared = /(^|[\s'"])(action|unlock|side-item)(?=[\s'"]|$)/
+  const offenders = []
+  for (const [file, code] of sources) {
+    const start = code.indexOf('<template')
+    if (!file.endsWith('.vue') || start < 0) continue
+    const tpl = code.slice(start, code.lastIndexOf('</template>'))
+    const stack = []
+    let last = 0
+    for (const m of tpl.matchAll(/<(\/?)([A-Za-z][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g)) {
+      const text = tpl.slice(last, m.index).trim()
+      if (text && stack.length) stack.at(-1).text = true
+      last = m.index + m[0].length
+      const [, closing, tag, attrs, selfClosing] = m
+      if (closing) {
+        const el = stack.pop()
+        if (el?.tag === tag && el.text && el.icons.length && ['a', 'button', 'span'].includes(tag) && !flexy.test(el.attrs) && !shared.test(el.attrs)) {
+          offenders.push(file + ':' + tag + ' ' + el.attrs.trim().slice(0, 60))
+        }
+        continue
+      }
+      if (tag === 'Icon') {
+        if (stack.length && !/(^|[\s'"])inline(-flex)?(?=[\s'"]|$)/.test(attrs)) stack.at(-1).icons.push(attrs)
+        continue
+      }
+      if (!selfClosing && !/^(input|br|img|hr)$/.test(tag)) stack.push({ tag, attrs, icons: [], text: false })
+    }
+  }
+  assert.deepEqual(offenders, [])
+})

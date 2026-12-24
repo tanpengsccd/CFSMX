@@ -91,7 +91,7 @@ async function run(action, dryRun = false) {
       <button type="button" v-if="!result.success" class="action" @click="jumpToSetting('cf_wizard')">
         {{ zh ? '一键补权' : 'Upgrade token' }}
       </button>
-      <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer" class="underline">Cloudflare <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a>
+      <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 underline">Cloudflare <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a>
     </div>
   </div>
 </template>

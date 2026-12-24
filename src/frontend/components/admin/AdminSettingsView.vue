@@ -1192,7 +1192,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                     <input v-model.trim="manualId" class="setting-input" maxlength="32" autocomplete="off" />
                   </label>
                   <p class="hint">
-                    <a :href="cloudflareDashboard" class="underline" target="_blank" rel="noopener noreferrer"
+                    <a :href="cloudflareDashboard" class="inline-flex items-center gap-1 underline" target="_blank" rel="noopener noreferrer"
                       >{{ t('cfDashboard') }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a
                     >
                     · {{ t('accountFormat') }}
@@ -1229,7 +1229,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 </CollapsibleSection>
                 <a
                   v-if="report?.r2NotEnabled"
-                  class="underline"
+                  class="inline-flex items-center gap-1 underline"
                   :href="activationLink(form.cloudflare_account_id)"
                   target="_blank"
                   rel="noopener noreferrer"

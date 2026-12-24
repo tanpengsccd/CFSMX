@@ -33,7 +33,7 @@ const m = computed(() => props.server._metrics)
     </div>
     <NodeMetrics :latency-window="latencyWindow" :server="server" @open-ping="emit('open-ping', server)" />
     <div class="cf-card-actions flex flex-wrap items-center justify-between gap-1 border-t border-border">
-      <button type="button" data-host @click="emit('select-node', server)">{{ t('rowDetail') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
+      <button type="button" data-host class="inline-flex items-center gap-1" @click="emit('select-node', server)">{{ t('rowDetail') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
       <button v-if="isLoggedIn" type="button" @click="emit('edit-server', server)">{{ t('editNode') }}</button>
       <button type="button" class="inline-flex cursor-pointer items-center gap-1" :aria-expanded="expanded" :aria-controls="'more-' + server._key"
         @click="expandedKey = expanded ? '' : server._key">
