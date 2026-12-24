@@ -49,9 +49,9 @@ defineExpose({ expand: () => setOpen(true) })
           <span class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
             <span class="min-w-0 grow basis-56 wrap-anywhere">
               <span class="block text-sm font-semibold leading-5">{{ title }}</span>
-              <span v-if="subtitle" class="mt-1 block font-normal text-muted-foreground">{{ subtitle }}</span>
+              <span v-if="subtitle" class="mt-1 block text-xs font-normal text-muted-foreground">{{ subtitle }}</span>
             </span>
-            <span v-if="badge" class="max-w-full rounded-lg px-2 py-1 font-medium tabular-nums"
+            <span v-if="badge" class="max-w-full rounded-lg px-2 py-1 text-xs font-medium tabular-nums"
               :class="[compactBadge ? 'whitespace-nowrap shrink-0' : 'wrap-anywhere',
               tone === 'on' ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                 : tone === 'warning' ? 'bg-amber-500/10 text-amber-900 dark:text-amber-300' : 'bg-muted text-muted-foreground']">{{ badge }}</span>
@@ -65,7 +65,7 @@ defineExpose({ expand: () => setOpen(true) })
         <slot name="actions" />
       </div>
       <div v-if="locked && (lockActionLabel || $slots.unlock)" class="flex max-w-full flex-wrap gap-2 px-4 pb-3 sm:py-3">
-        <button v-if="lockActionLabel" type="button" class="action" @click="onLockAction?.()">{{ lockActionLabel }} ↗</button>
+        <button v-if="lockActionLabel" type="button" class="action" @click="onLockAction?.()">{{ lockActionLabel }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
         <slot name="unlock" />
       </div>
     </div>

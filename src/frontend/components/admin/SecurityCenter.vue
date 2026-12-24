@@ -35,7 +35,7 @@ const generate = () => {
 </script>
 
 <template>
-  <CollapsibleSection id="sec_report" default-open icon="tabler:route" :title="t('reportTitle')" :subtitle="t('reportSub')"
+  <CollapsibleSection id="sec_report" default-open icon="tabler:satellite" :title="t('reportTitle')" :subtitle="t('reportSub')"
     :badge="summary" :tone="form.agent_report_host || form.agent_report_path ? 'on' : 'neutral'">
     <div class="grid gap-4">
       <div>

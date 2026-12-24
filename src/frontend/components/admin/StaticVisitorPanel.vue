@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import StitchCheckbox from './StitchCheckbox.vue'
 import Switch from './Switch.vue'
@@ -235,7 +236,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
           :href="activation"
           target="_blank"
           rel="noopener noreferrer"
-          >{{ t('svOpen') }} ↗</a
+          >{{ t('svOpen') }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a
         >
         <div v-if="inactive" class="flex flex-wrap gap-2">
           <button type="button" class="action" @click="$emit('check')">
@@ -248,7 +249,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
         <span v-for="key in report.staticR2MissingKeys" :key="key" class="rounded bg-muted px-2 py-0.5">{{
           key
         }}</span>
-        <button type="button" class="action" @click="$emit('wizard')">{{ t('svUpgrade') }} ↗</button>
+        <button type="button" class="action" @click="$emit('wizard')">{{ t('svUpgrade') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
       </div>
       <LockedControlGuard :locked="bound" :reason="t('svBucketLocked')" hide-lock-icon>
         <div class="grid min-w-0 gap-3 sm:grid-cols-2">

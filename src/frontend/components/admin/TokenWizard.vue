@@ -36,7 +36,7 @@ const url = computed(() =>
               ? '一键创建 CFSMX 最完整权限 Token (12项)'
               : 'Create full CFSMX token (12 permissions)'
         }}
-        ↗</a
+        <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a
       >
       <button class="action" type="button" data-focus-anchor :aria-controls="bodyId" :aria-expanded="open" @click="$emit(open ? 'close' : 'open')">
         {{ t('customToken') }}
@@ -72,8 +72,8 @@ const url = computed(() =>
       <span
         v-for="k in requiredKeys"
         :key="k"
-        :class="report?.capabilities?.[k]?.status === 'ok' ? 'signal' : 'notice'"
-        >{{ report?.capabilities?.[k]?.status === 'ok' ? '✓' : '+' }} {{ allPermissions[k] }}</span
+        :class="[report?.capabilities?.[k]?.status === 'ok' ? 'signal' : 'notice', 'inline-flex items-center gap-1']"
+        ><Icon aria-hidden="true" :icon="report?.capabilities?.[k]?.status === 'ok' ? 'tabler:check' : 'tabler:plus'" width="13" class="shrink-0" />{{ allPermissions[k] }}</span
       >
     </div>
   </div>

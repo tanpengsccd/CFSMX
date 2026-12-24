@@ -15,7 +15,7 @@ const ip = computed(() => ddnsAddresses(props.server))
       <span class="inline-flex min-w-0 items-center gap-1.5"><Icon aria-hidden="true" icon="tabler:lock" width="15" class="shrink-0 text-muted-foreground" /> {{ t(issue) }}</span>
       <a class="inline-flex min-h-9 items-center font-semibold underline"
         :href="adminSettingUrl(apiIndex, 'cloudflare', issue === 'globalDdnsOff' ? 'cf_dns_enabled' : 'cloudflare_token')"
-        target="_blank" rel="noopener noreferrer">{{ t('enableDdns') }} ↗</a>
+        target="_blank" rel="noopener noreferrer">{{ t('enableDdns') }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a>
     </div>
     <DependencyChips :items="[
       { label: 'A · ' + (ip.ipv4 || t('ddnsNoIpReported') + 'v4'), ok: !!ip.ipv4, tone: 'warning' },

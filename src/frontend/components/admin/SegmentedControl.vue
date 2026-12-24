@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 const props = defineProps({
   modelValue: { type: [String, Number, Boolean], default: '' },
   options: { type: Array, required: true }, // [{ value, label }]
@@ -39,7 +40,7 @@ function move(event, index) {
       :disabled="disabled"
       :tabindex="modelValue === opt.value || (!index && !options.some(item => item.value === modelValue)) ? 0 : -1"
       @keydown="move($event, index)"
-      class="rounded-md font-medium transition-colors whitespace-nowrap disabled:cursor-not-allowed"
+      class="inline-flex items-center gap-1 rounded-md font-medium transition-colors whitespace-nowrap disabled:cursor-not-allowed"
       :class="[
         size === 'sm' ? 'h-7 px-2 text-[11px]' : 'h-8 px-2.5 text-xs',
         modelValue === opt.value
@@ -49,6 +50,7 @@ function move(event, index) {
       @click="selectOption(opt.value)"
     >
       {{ opt.label }}
+      <Icon v-if="opt.icon" aria-hidden="true" :icon="opt.icon" width="13" class="shrink-0" />
     </button>
   </div>
 </template>

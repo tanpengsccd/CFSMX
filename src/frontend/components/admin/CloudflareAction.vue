@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import { computed, ref, watch } from 'vue'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 import { adminPost } from '../../utils/adminApi.js'
@@ -80,7 +81,7 @@ async function run(action, dryRun = false) {
     </div>
     <p v-if="busy">{{ t('loading') }}</p>
     <div v-if="result" role="status" :class="result.success ? 'signal' : 'notice'">
-      {{ result.success ? '✓' : '' }} {{ result.message || result.error }}
+      <Icon v-if="result.success" aria-hidden="true" icon="tabler:check" width="13" class="inline shrink-0 align-[-2px]" /> {{ result.message || result.error }}
       {{ result.missingPermissions?.join(', ') }} {{ result.service || result.teamDomain }}
       {{ result.emailCount }}
       <pre v-if="result.destinations" class="whitespace-pre-wrap">{{ result.destinations }}</pre>
@@ -90,7 +91,7 @@ async function run(action, dryRun = false) {
       <button type="button" v-if="!result.success" class="action" @click="jumpToSetting('cf_wizard')">
         {{ zh ? '一键补权' : 'Upgrade token' }}
       </button>
-      <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer" class="underline">Cloudflare ↗</a>
+      <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer" class="underline">Cloudflare <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a>
     </div>
   </div>
 </template>

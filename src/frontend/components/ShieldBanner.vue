@@ -22,7 +22,7 @@ const sites = computed(() => [...shields].filter(([index]) => props.apiIndex == 
       <template v-if="!visitorOnly">
         <span class="hidden text-muted-foreground sm:inline">· {{ t('shieldLive') }}</span>
         <a class="ml-auto inline-flex min-h-8 items-center gap-1 font-semibold hover:underline" :href="buildAdminEntryUrl({ apiIndex: index })" target="_blank" rel="noopener noreferrer" :title="t('shieldLive')">
-          {{ t('shieldLogin') }} ↗
+          {{ t('shieldLogin') }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" />
         </a>
       </template>
     </div>

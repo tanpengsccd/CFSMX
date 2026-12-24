@@ -39,6 +39,22 @@ test('全站折叠和状态图标使用 SVG，禁用原生进度条和折叠控�
   assert.doesNotMatch(panel, /min-height:\s*2\.75rem/)
 })
 
+test('外链箭头与状态符号统一为 Tabler 图标，分区字阶不倒挂', () => {
+  for (const [file, code] of sources) {
+    if (!file.endsWith('.vue') || file === 'components/admin/CloudflareArchitectureDiagram.vue') continue
+    assert.doesNotMatch(code, /↗/, file)
+  }
+  for (const file of ['DependencyChips.vue', 'TokenWizard.vue', 'CloudflareAction.vue']) assert.doesNotMatch(read(file), /[✓○✗]/u, file)
+  const section = read('CollapsibleSection.vue')
+  assert.match(section, /<span class="block text-sm font-semibold leading-5">\{\{ title \}\}/)
+  assert.match(section, /v-if="subtitle" class="[^"]*\btext-xs\b/)
+  assert.match(section, /v-if="badge" class="[^"]*\btext-xs\b/)
+  assert.doesNotMatch(read('AdminSettingsView.vue'), /\n\.routing h2\s*\{/)
+  const ids = [...read('SecurityCenter.vue').matchAll(/id="(sec_report|report_guide)"[^>]*icon="(tabler:[a-z-]+)"|icon="(tabler:[a-z-]+)"[^>]*id="(sec_report|report_guide)"/g)]
+  const icons = ids.map(m => m[2] || m[3])
+  assert.equal(new Set(icons).size, icons.length)
+})
+
 test('拓扑吸顶预留 8px，浅深双主题增强表面和投影', () => {
   const diagram = read('CloudflareArchitectureDiagram.vue')
   assert.equal(topologyOffset({ getBoundingClientRect: () => ({ height: 56 }) }), 64)

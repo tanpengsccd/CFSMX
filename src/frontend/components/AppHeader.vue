@@ -132,7 +132,7 @@ const handleOpenAdmin = () => {
 
           <button v-if="staticMode" type="button" class="shrink-0 text-xs text-muted-foreground hover:text-foreground"
             :aria-label="t('snapshotRefresh')" @click="refreshSnapshot?.()">
-            {{ t('snapshotLabel') }} <span class="hidden sm:inline">· {{ t('snapshotUpdated') }}</span> {{ snapshotTime }} ↻
+            {{ t('snapshotLabel') }} <span class="hidden sm:inline">· {{ t('snapshotUpdated') }}</span> {{ snapshotTime }} <Icon aria-hidden="true" icon="tabler:refresh" width="13" class="inline shrink-0" />
           </button>
           <FleetConnection v-else-if="showWsBadge && sources.length" />
           <span

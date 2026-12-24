@@ -516,7 +516,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
             <span class="min-w-0 wrap-anywhere">DDNS · {{ ddns?.enabled ? t('stateOn') : t('stateOff') }}
               · {{ domains[0] || t('ddnsUnbound') }} {{ domains.length > 1 ? '+' + (domains.length - 1) : '' }}</span>
-            <button type="button" :disabled="saving" class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" @click="configuringDdns = { ...server, ddns }">{{ t('goDdns') }} ↗</button>
+            <button type="button" :disabled="saving" class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" @click="configuringDdns = { ...server, ddns }">{{ t('goDdns') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
           </div>
 
           <p v-if="errorMsg" class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-400">

@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import { currentLang, t } from './i18n.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { showAdminToast } from '../../composables/useAdminSession.js'
@@ -67,7 +68,7 @@ const lock = computed(() => props.dirty ? t('need_save') : props.legacy ? t('leg
   <CollapsibleSection id="cf_ingest_route" v-bind="routeGate" icon="tabler:route" :title="t('routeTitle')" :subtitle="t('routeSub')"
     :badge="t('routeCount', { n: visitors.length + Number(!!form.agent_report_host) })">
     <template v-if="!form.agent_report_host && !visitors.length" #unlock>
-      <button type="button" class="action" @click="jumpToSetting('visitor_only_hosts', 'cloudflare')">{{ t('visitorHosts') }} ↗</button>
+      <button type="button" class="action" @click="jumpToSetting('visitor_only_hosts', 'cloudflare')">{{ t('visitorHosts') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
     </template>
     <label class="block">{{ t('workerScript') }}<input v-model.trim="script" class="setting-input" :disabled="busy" maxlength="63" autocomplete="off"></label>
     <p class="hint">{{ t('helpRoute') }}</p>
@@ -76,13 +77,13 @@ const lock = computed(() => props.dirty ? t('need_save') : props.legacy ? t('leg
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p>{{ t('reportHost') }} · {{ form.agent_report_host || '—' }}</p>
           <button v-if="form.agent_report_host" type="button" class="action" :disabled="busy" @click="run('cf_ingest_route_provision')">{{ t('buildRoute') }}</button>
-          <button v-else type="button" class="action" @click="jumpToSetting('agent_report_host', 'cloudflare')">{{ t('goHost') }} ↗</button>
+          <button v-else type="button" class="action" @click="jumpToSetting('agent_report_host', 'cloudflare')">{{ t('goHost') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
         </div>
         <div data-setting-id="cf_visitor_route" class="flex flex-wrap items-center justify-between gap-2">
           <p>{{ t('visitorHosts') }} · {{ visitors.join(', ') || '—' }}</p>
           <p v-if="staticMode" class="hint">{{ t('svManaged') }}</p>
           <button v-else-if="visitors.length"  type="button" class="action" :disabled="busy" @click="run('cf_visitor_route_provision')">{{ t('visitorRoute') }}</button>
-          <button v-else type="button" class="action" @click="jumpToSetting('visitor_only_hosts', 'cloudflare')">{{ t('visitorHosts') }} ↗</button>
+          <button v-else type="button" class="action" @click="jumpToSetting('visitor_only_hosts', 'cloudflare')">{{ t('visitorHosts') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
         </div>
       </div>
     </LockedControlGuard>

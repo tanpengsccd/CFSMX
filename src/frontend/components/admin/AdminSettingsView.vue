@@ -723,7 +723,7 @@ const actionProps = computed(() => ({ apiIndex: props.apiIndex, dirty: dirty.val
 const bound = computed(() => binding.value ? publishedHosts.value.length > 0 : baseline.value?.static_visitor_mode === 'static')
 const hostModes = computed(() => [
   { value: 'dedicated', label: zh.value ? '独立 Host ☆ 建议' : 'Dedicated Host ☆' },
-  { value: 'follow_admin', label: zh.value ? '跟随管理侧 Host ↗' : 'Follow Admin ↗' }
+  { value: 'follow_admin', label: zh.value ? '跟随管理侧 Host' : 'Follow Admin', icon: 'tabler:arrow-up-right' }
 ])
 function changeVisitor(value) {
   if (bound.value && value === 'follow_admin') return showAdminToast(t('svRollbackRequired'), 'error')
@@ -1193,7 +1193,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   </label>
                   <p class="hint">
                     <a :href="cloudflareDashboard" class="underline" target="_blank" rel="noopener noreferrer"
-                      >{{ t('cfDashboard') }} ↗</a
+                      >{{ t('cfDashboard') }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a
                     >
                     · {{ t('accountFormat') }}
                   </p>
@@ -1233,12 +1233,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   :href="activationLink(form.cloudflare_account_id)"
                   target="_blank"
                   rel="noopener noreferrer"
-                  >{{ t('svOpen') }} ↗</a
+                  >{{ t('svOpen') }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a
                 >
                 <p v-if="report?.capabilities?.dns?.ok" class="hint">{{ t('dnsRead') }}</p>
                 <div v-if="report && pendingSummary" class="notice flex flex-wrap items-center justify-between gap-2">
                   <span>{{ t('missingKeys', { n: healthCards.length - granted, details: pendingSummary }) }}</span>
-                  <button type="button" class="action text-foreground" @click="openWizard()">{{ t('fullToken') }} ↗</button>
+                  <button type="button" class="action text-foreground" @click="openWizard()">{{ t('fullToken') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
                 </div>
               </div>
             </CollapsibleSection>
@@ -1381,7 +1381,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   form.is_public ? (zh ? '已公开' : 'Public') : zh ? '未公开' : 'Private'
                 }}</span>
                 <button type="button" v-if="!form.is_public" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">
-                  {{ t('enablePublic') }} ↗
+                  {{ t('enablePublic') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" />
                 </button>
               </div>
               <SegmentedControl
@@ -1412,7 +1412,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                       class="action"
                       @click="jumpToSetting('sec_advanced', '', 'account')"
                     >
-                      {{ t('enablePublic') }} ↗
+                      {{ t('enablePublic') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" />
                     </button>
                   </div>
                 </div>
@@ -1563,7 +1563,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 >
                 <p class="hint">{{ t('helpDdnsNotify') }}</p>
               </LockedControlGuard>
-              <button type="button" class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} ↗</button>
+              <button type="button" class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
             </CollapsibleSection>
           </CollapsibleSection>
         </template>
@@ -1641,7 +1641,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 @reference "../../styles/main.css";
 .routing.setting-section { @apply overflow-clip bg-clip-padding border-orange-500/60 bg-orange-500/[.025]; }
 .routing > section:not(.setting-section) { @apply min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5; }
-.routing h2 { @apply text-base font-semibold; }
+.routing > section:not(.setting-section) h2 { @apply text-base font-semibold; }
 .routing label:has([role=switch],input[type=checkbox]) { @apply flex cursor-pointer items-center gap-2; }
 .settings-page .hint { @apply mt-1 block basis-full text-xs font-normal leading-relaxed text-muted-foreground wrap-anywhere; }
 .settings-page .guide { @apply rounded-lg border border-border bg-muted/35 px-3 py-2.5; }

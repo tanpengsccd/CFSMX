@@ -49,7 +49,7 @@ const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAg
   <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3">
       <strong>{{ t('autoDiscoveryBtn') }} · {{ t(enabled ? 'stateOn' : 'stateOff') }}</strong>
-      <a class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" :href="adminSettingUrl(apiIndex, 'cloudflare', 'auto_discovery')">{{ t('manageDiscovery') }} ↗</a>
+      <a class="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 font-medium hover:bg-accent" :href="adminSettingUrl(apiIndex, 'cloudflare', 'auto_discovery')">{{ t('manageDiscovery') }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></a>
       <p class="basis-full text-xs text-muted-foreground">{{ currentLang === 'zh' ? '新探针首次上报时会自动添加服务器。安装命令含注册凭据，请勿公开。' : 'The first report from a new agent adds the server automatically. Keep the installation command private because it contains registration credentials.' }}</p>
       <p v-if="!enabled" class="basis-full text-amber-900 dark:text-amber-200">{{ t('autoDiscoveryDisabledWarn') }}</p>
     </div>

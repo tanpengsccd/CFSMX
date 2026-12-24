@@ -40,14 +40,14 @@ provide('ancestorLocked', computed(() => props.locked || inherited?.value))
     </div>
     <div v-if="locked" class="flex flex-wrap items-center gap-x-3 text-xs leading-5 wrap-anywhere">
       <span v-if="visibleReason" class="mt-1 text-amber-900 dark:text-amber-200">{{ reason }}</span>
-      <a v-if="href" class="unlock" :href="href" target="_blank" rel="noopener noreferrer">{{ actionLabel }} ↗</a>
-      <button v-else-if="action && actionLabel" type="button" class="unlock" @click.stop="action()">{{ actionLabel }} ↗</button>
-      <button v-if="secondaryAction && secondaryLabel" type="button" class="unlock" @click.stop="secondaryAction()">{{ secondaryLabel }} ↗</button>
+      <a v-if="href" class="unlock" :href="href" target="_blank" rel="noopener noreferrer">{{ actionLabel }} <Icon aria-hidden="true" icon="tabler:external-link" width="13" class="shrink-0" /></a>
+      <button v-else-if="action && actionLabel" type="button" class="unlock" @click.stop="action()">{{ actionLabel }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
+      <button v-if="secondaryAction && secondaryLabel" type="button" class="unlock" @click.stop="secondaryAction()">{{ secondaryLabel }} <Icon aria-hidden="true" icon="tabler:arrow-up-right" width="13" class="shrink-0" /></button>
     </div>
   </div>
 </template>
 
 <style scoped>
 @reference "../../styles/main.css";
-.unlock { @apply min-h-11 rounded-md font-semibold text-emerald-800 hover:underline sm:min-h-9 dark:text-emerald-300; }
+.unlock { @apply inline-flex items-center gap-1 min-h-11 rounded-md font-semibold text-emerald-800 hover:underline sm:min-h-9 dark:text-emerald-300; }
 </style>
