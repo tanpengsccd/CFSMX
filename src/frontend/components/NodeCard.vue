@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import { computed } from 'vue'
 import { t } from '../utils/i18n.js'
 import { hostActivation } from '../utils/viewport.js'
@@ -34,9 +35,10 @@ const m = computed(() => props.server._metrics)
     <div class="cf-card-actions flex flex-wrap items-center justify-between gap-1 border-t border-border">
       <button type="button" data-host @click="emit('select-node', server)">{{ t('rowDetail') }} ↗</button>
       <button v-if="isLoggedIn" type="button" @click="emit('edit-server', server)">{{ t('editNode') }}</button>
-      <button type="button" :aria-expanded="expanded" :aria-controls="'more-' + server._key"
+      <button type="button" class="inline-flex cursor-pointer items-center gap-1" :aria-expanded="expanded" :aria-controls="'more-' + server._key"
         @click="expandedKey = expanded ? '' : server._key">
-        {{ expanded ? t('close') + ' ▴' : t('moreMetrics') + ' ▾' }}
+        {{ expanded ? t('close') : t('moreMetrics') }}
+        <Icon aria-hidden="true" icon="tabler:chevron-down" width="14" class="cf-chevron" />
       </button>
     </div>
     <NodeExpansion v-if="expanded" :id="'more-' + server._key" :server="server" :latency-window="latencyWindow"

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
+import { localIcons } from '../scripts/local-icons.js'
+import { topologyOffset } from '../src/frontend/components/admin/settingFocus.js'
 import { buildCloudflareTokenTemplateUrl } from '../src/frontend/utils/adminApi.js'
 import { allPermissions, consoleGroups, routePlan } from '../src/frontend/components/admin/cloudflare.js'
 
@@ -15,6 +17,60 @@ test('管理端原生控件仅在共享原语内部使用', () => {
     if (file !== 'Switch.vue') assert.doesNotMatch(code, /<button\b[^>]*role=["']switch["']/i, file)
     assert.doesNotMatch(code, /<details\b|<FieldHelpTip(?![^>]*\bblock\b)/i, file)
   }
+})
+
+const frontend = new URL('../src/frontend/', import.meta.url)
+const sources = readdirSync(frontend, { recursive: true })
+  .map(path => path.replaceAll('\\', '/'))
+  .filter(path => /\.(vue|js)$/.test(path) && path !== 'components/NodeList.vue')
+  .map(path => [path, readFileSync(new URL(path, frontend), 'utf8')])
+
+test('全站折叠和状态图标使用 SVG，禁用原生进度条和折叠控件', () => {
+  for (const [file, code] of sources) {
+    if (!file.endsWith('.vue')) continue
+    assert.doesNotMatch(code, /[⌃⌄▴▾▸▼▶▲🔒⚠⇄]|↓\s*JSON|<(?:progress|details)\b/iu, file)
+  }
+  for (const file of ['../NodeCard.vue', '../OverviewStats.vue', '../NodeExpansion.vue', 'TokenWizard.vue', 'CloudflareArchitectureDiagram.vue']) {
+    const code = read(file)
+    assert.match(code, /<button\b[^>]*:aria-expanded=[^>]*>(?:(?!<\/button>)[\s\S])*?<Icon\b(?=[^>]*icon="tabler:chevron-down")(?=[^>]*class="[^"]*\bcf-chevron\b)/, file)
+  }
+  const panel = read('StaticVisitorPanel.vue')
+  assert.match(panel, /role="progressbar"[^>]*:aria-valuenow=[^>]*:aria-valuemax=/)
+  assert.doesNotMatch(panel, /min-height:\s*2\.75rem/)
+})
+
+test('拓扑吸顶预留 8px，浅深双主题增强表面和投影', () => {
+  const diagram = read('CloudflareArchitectureDiagram.vue')
+  assert.equal(topologyOffset({ getBoundingClientRect: () => ({ height: 56 }) }), 64)
+  assert.match(diagram, /topologyOffset\(header\)/)
+  assert.match(diagram, /:data-stuck="stuck"/)
+  assert.match(diagram, /:class="stuck\s*\?[^"]*bg-card\/95[^"]*shadow-\[0_14px_32px[^"]*,0_4px_12px/)
+  assert.match(diagram, /dark:bg-popover\/95[^"]*dark:shadow-\[0_18px_38px[^"]*,0_4px_14px[^"]*dark:ring-white\/10/)
+  assert.match(diagram, /:aria-pressed="live"[^>]*>\s*<Icon[^>]*icon="tabler:arrows-exchange"/)
+  assert.doesNotMatch(diagram, /(?:^|\n)svg\s*\{/)
+  const page = read('AdminSettingsView.vue')
+  assert.match(page, /settings-save[^"]*shadow-\[0_-10px[^"]*dark:shadow-\[0_-12px/)
+  assert.match(page, /<div v-else :class="contentWidth"/)
+})
+
+test('访客和管理端的每个 Tabler 图标均由各自的离线包提供', () => {
+  const plugin = localIcons()
+  const bundles = new Map()
+  for (const [file, code] of sources) {
+    assert.doesNotMatch(code, /api\.(?:iconify|simplesvg|unisvg)\.|@iconify\/vue\/dist\//i, file)
+    const names = [...code.matchAll(/tabler:([a-z0-9-]+)/g)]
+    if (!names.length) continue
+    const id = plugin.resolveId('@iconify/vue', new URL(file, frontend).pathname)
+    if (!bundles.has(id)) {
+      const bundle = plugin.load.call({ addWatchFile() {}, error(message) { assert.fail(message) } }, id)
+      assert.match(bundle, /from '@iconify\/vue\/offline'/)
+      const collection = JSON.parse(bundle.match(/addCollection\((.*)\)/)[1])
+      assert.equal(collection.prefix, 'tabler')
+      bundles.set(id, collection.icons)
+    }
+    for (const [, name] of names) assert.ok(bundles.get(id)[name]?.body, file + ' · ' + name)
+  }
+  assert.equal(bundles.size, 2)
 })
 
 test('权限明细采用同一套状态卡，缺权可继续规划', () => {

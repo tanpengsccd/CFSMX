@@ -14,7 +14,7 @@
 
 ## A · Cloudflare All-in-One 与需求驱动权限
 
-先自由选配业务，再实时推导最小权限。缺少 Token 或权限仅影响需要授权的云端调用，严禁锁死功能开关。冻结 [部署配置](wrangler.toml)、[同步工作流](.github/workflows/sync.yml)、[节点列表](src/frontend/components/NodeList.vue) 与 [悬浮提示](src/frontend/components/HoverTooltip.vue)。保留 Item 117 的 D1 零全表扫描门禁，提交前跑双构建、test:all、Wrangler dry-run 及增量脱敏扫描。
+先自由选配业务，再实时推导最小权限。缺少 Token 或权限仅影响需要授权的云端调用，严禁锁死功能开关。冻结 [部署配置](wrangler.toml)、[同步工作流](.github/workflows/sync.yml)、[节点列表](src/frontend/components/NodeList.vue) 与 [悬浮提示](src/frontend/components/ui/HoverTooltip.vue)。保留 Item 117 的 D1 零全表扫描门禁，提交前跑双构建、test:all、Wrangler dry-run 及增量脱敏扫描。
 
 ## B · Token 真机验收
 
@@ -42,6 +42,10 @@
 所有被下游功能依赖或承载多子项的大容器必须支持平滑折叠（[CollapsibleSection.vue](src/frontend/components/admin/CollapsibleSection.vue) + `inert`），且折叠态下支持通过 `reveal-setting` 冒泡逐层自动展开跳转。
 
 [CFSM Emerald Light Gen-2](https://stitch.google.com/projects/12759568053391743449) 是唯一设计源，遵循 [DESIGN.md](DESIGN.md)。复用 Switch、StitchCheckbox、SegmentedControl、CollapsibleSection、DependencyChips、SecretField、DdnsDomainTagInput、DangerConfirmModal、StorageMeter。禁止在共享原语之外手写裸 checkbox、radio，禁止裸 details 和无样式纯文本状态列表。由[静态测试](test/hardening-stitch-ui-governance.test.js)拦截。
+
+- 全站 UI 图标仅用 [Tabler SVG 离线分包](scripts/local-icons.js)。折叠按钮用 `aria-expanded` 和直接子元素 `tabler:chevron-down` + `.cf-chevron`。禁用裸折叠符、emoji 图标与原生 `<progress>`。进度条保留可读名称、角色和数值范围。
+- [浮动拓扑](src/frontend/components/admin/CloudflareArchitectureDiagram.vue)距顶栏 8px，`data-stuck` 吸顶态须有浅色双层投影和深色高阶表面、亮边环与强暗投影。验收须看浅深主题滚动叠压截图，核对展开、收起与跳转。
+- 操作按钮和状态胶囊分离，桌面标准次按钮 36px，移动或粗指针热区至少 44px。保存栏上投影，宽度和内边距跟随所在页。
 
 ## D · 新手文案与验收
 

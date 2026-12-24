@@ -1073,7 +1073,12 @@ const handleOpenEditServer = async (server) => {
         @select-region="handleSelectRegion"
       />
 
-      <div ref="filterBar" class="cf-filterbar" :class="{ 'cf-embed-filter': appState.embedMode.value && effectiveViewMode === 'list' }" :style="{ top: appState.embedMode.value ? '0' : headerHeight + 'px' }">
+      <div ref="filterBar" class="cf-filterbar"
+        :class="{
+          'cf-embed-filter': appState.embedMode.value && effectiveViewMode === 'list',
+          'border-b border-border shadow-[0_4px_12px_-6px_rgba(15,23,42,0.16)] dark:shadow-[0_6px_14px_-6px_rgba(0,0,0,0.5)]': effectiveViewMode === 'card'
+        }"
+        :style="{ top: appState.embedMode.value ? '0' : headerHeight + 'px' }">
         <FleetConnection v-if="appState.embedMode.value && sources.length" />
         <div ref="chipTrack" class="cf-chips" :data-edge="edge" @scroll.passive="syncChips">
           <button v-for="key in chips" :key="key" type="button" :aria-pressed="faultFilter === key"

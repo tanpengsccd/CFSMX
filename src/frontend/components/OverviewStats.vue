@@ -32,8 +32,9 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
 <template>
   <section class="space-y-3">
     <div v-if="small" class="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
-      <button type="button" :aria-expanded="expanded" @click="expanded = !expanded">
-        {{ t('online') }} <strong>{{ stats.online }}/{{ stats.total }}</strong> {{ expanded ? '▴' : '▾' }}
+      <button type="button" class="inline-flex cursor-pointer items-center gap-1" :aria-expanded="expanded" @click="expanded = !expanded">
+        {{ t('online') }} <strong>{{ stats.online }}/{{ stats.total }}</strong>
+        <Icon aria-hidden="true" icon="tabler:chevron-down" width="14" class="cf-chevron" />
       </button>
     </div>
     <div v-if="!small || expanded" class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 tabular-nums">

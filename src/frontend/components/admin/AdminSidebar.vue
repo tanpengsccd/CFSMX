@@ -152,7 +152,7 @@ const utilities = computed(() => [
           </FieldHelpTip>
           <Teleport v-if="tab === 'settings' && (expanded ? settingsGroupExpanded : flyout)" to="body" :disabled="expanded">
             <div :ref="el => menu = el"
-              :class="expanded ? 'ml-4 mt-1 border-l border-border pl-2' : 'admin-sidebar fixed left-[60px] z-40 max-h-[calc(100vh-16px)] supports-[height:100dvh]:max-h-[calc(100dvh-16px)] w-60 overflow-auto rounded-xl border border-border bg-popover p-2 text-muted-foreground shadow-lg'"
+              :class="expanded ? 'ml-4 mt-1 border-l border-border pl-2' : 'admin-sidebar fixed left-[60px] z-40 max-h-[calc(100vh-16px)] supports-[height:100dvh]:max-h-[calc(100dvh-16px)] w-60 overflow-auto rounded-xl border border-border bg-popover p-2 text-muted-foreground shadow-lg dark:shadow-black/50'"
               :style="expanded ? null : { top: top + 'px' }" @mouseenter="keepMenu" @mouseleave="scheduleHide">
               <button v-for="(text, section) in settingsSections" :key="section" type="button" class="side-item sub"
                 :aria-current="active === 'settings' && activeSettingsSection === section ? 'page' : undefined"

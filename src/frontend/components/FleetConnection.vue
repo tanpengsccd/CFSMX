@@ -19,7 +19,7 @@ const tone = computed(() => connectedCount.value === sources.value.length ? 'ok'
         : sources.every(s => shields.has(s.index)) ? t('shieldStatic') : snapshot ? t('snapshotAge', { n: age }) : t('wsDisconnected') }}
     </button>
     <Teleport to="body" :disabled="!narrow">
-      <div v-if="open" ref="panel" class="cf-popover absolute left-0 top-full z-40 w-72 space-y-2 rounded-xl border border-border bg-popover p-3 text-xs text-foreground shadow-lg">
+      <div v-if="open" ref="panel" class="cf-popover absolute left-0 top-full z-40 w-72 space-y-2 rounded-xl border border-border bg-popover p-3 text-xs text-foreground shadow-lg dark:shadow-black/50">
         <div class="flex items-center justify-between">
           <strong>{{ t('sourceStatus') }}</strong>
           <button type="button" @click="open = false">{{ t('close') }}</button>

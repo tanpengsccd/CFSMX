@@ -211,7 +211,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
 </script>
 
 <template>
-  <CollapsibleSection id="cf_static" default-open :title="t('svStatic')" class="leading-5 wrap-anywhere" :badge="bound ? (currentLang === 'zh' ? 'R2 运行中' : 'R2 live') : (currentLang === 'zh' ? '待开通' : 'Pending')" :tone="bound ? 'on' : 'neutral'">
+  <CollapsibleSection id="cf_static" icon="tabler:cloud-upload" default-open :title="t('svStatic')" class="leading-5 wrap-anywhere" :badge="bound ? (currentLang === 'zh' ? 'R2 运行中' : 'R2 live') : (currentLang === 'zh' ? '待开通' : 'Pending')" :tone="bound ? 'on' : 'neutral'">
     <strong class="inline-block rounded-lg px-3 py-2" :class="bound
       ? 'bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
       : 'bg-muted'">{{ t(bound ? 'svRunning' : 'svPending') }}</strong>
@@ -245,7 +245,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       </aside>
       <p v-if="failure" role="alert">{{ failure }}</p>
       <div v-if="report?.staticR2MissingKeys?.length" class="flex flex-wrap items-center gap-2">
-        <span v-for="key in report.staticR2MissingKeys" :key="key" class="rounded bg-muted px-2">{{
+        <span v-for="key in report.staticR2MissingKeys" :key="key" class="rounded bg-muted px-2 py-0.5">{{
           key
         }}</span>
         <button type="button" class="action" @click="$emit('wizard')">{{ t('svUpgrade') }} ↗</button>
@@ -307,7 +307,13 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       <p class="tabular-nums">
         {{ t('svWrites', { count }) }} · {{ writes.classA.toLocaleString() }} / {{ writes.limits.classA.toLocaleString() }}
       </p>
-      <progress class="w-full accent-emerald-600" :value="writes.classA" :max="writes.limits.classA" />
+      <div role="progressbar" :aria-label="t('svWrites', { count })" aria-valuemin="0"
+        :aria-valuenow="Math.min(writes.classA, writes.limits.classA)" :aria-valuemax="writes.limits.classA"
+        :aria-valuetext="writes.classA.toLocaleString() + ' / ' + writes.limits.classA.toLocaleString()"
+        class="h-2 overflow-hidden rounded-full bg-muted">
+        <div class="h-full rounded-full bg-emerald-600 dark:bg-emerald-400"
+          :style="{ width: Math.min(100, 100 * writes.classA / writes.limits.classA) + '%' }" />
+      </div>
       <p v-if="count !== STATIC_BASELINE_SERVER_COUNT && baselineWrites !== writes.classA" class="hint">
         {{ t('svBaseline', { writes: baselineWrites.toLocaleString() }) }}
       </p>
@@ -385,7 +391,7 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
     </div>
     <p v-if="completed" role="status">{{ t('svDone') }}</p>
     <p v-if="warnings.includes('invalid_handoff_meta')" class="notice" role="alert">{{ t('svMetaWarning') }}</p>
-    <button v-for="b in backups" :key="b.id" class="action" @click="download(b)">{{ t('svBackupDownload') }} · {{ b.zoneName || b.filename }}</button>
+    <button type="button" v-for="b in backups" :key="b.id" class="action" @click="download(b)">{{ t('svBackupDownload') }} · {{ b.zoneName || b.filename }}</button>
     <div v-if="problem" role="alert" class="notice space-y-1">
       <strong>{{ t(staticError(problem.code) || 'svFailure') }}</strong>
       <div v-if="incomplete" class="space-y-2 rounded-lg bg-rose-50 p-3 text-rose-900 dark:bg-rose-950 dark:text-rose-100">
@@ -431,7 +437,6 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
 <style scoped>
 section :deep(.action) {
   white-space: normal;
-  min-height: 2.75rem;
   height: auto;
 }
 section .hint {

@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue'
+import { Icon } from '@iconify/vue'
+import { computed, reactive, useId } from 'vue'
 import { formatAgentVersion, formatBytes, formatMb, formatSpeed, hasValidDiskIo, parseGpuInfo } from '../utils/format.js'
 import { currentLang, t } from '../utils/i18n.js'
 import { PROBE_DEFS, resolveProbeLabel } from '../utils/latencyTriState.js'
@@ -28,6 +29,8 @@ const groups = computed(() => {
 })
 // Pick only on mount. Incoming telemetry must not change an operator's open section.
 const initial = (groups.value.find(g => g.alert) || groups.value[0]).key
+const bodyId = useId()
+const expanded = reactive({ [initial]: true })
 const sections = computed(() => [...groups.value].sort((a, b) => Number(b.key === initial) - Number(a.key === initial)))
 const system = computed(() => {
   const s = props.server
@@ -44,41 +47,50 @@ const system = computed(() => {
 
 <template>
   <div class="cf-expansion grid min-w-0 gap-1 text-xs">
-    <details v-for="g in sections"
-      :key="g.key" :open="g.key === initial" class="border-t border-border">
-      <summary class="cursor-pointer py-2 font-semibold">{{ t(g.title) }} {{ g.alert ? '⚠' : '' }}</summary>
-      <div v-if="g.key === 'network'" class="grid gap-2 pb-2">
-        <p>{{ t('specLastReport') }} · {{ formatDateTime(m.report) }}</p>
-        <p v-if="!m.online">{{ t('lastRate') }} ↑ {{ quantity(server.net_out_speed, formatSpeed) }} ↓ {{ quantity(server.net_in_speed, formatSpeed) }}</p>
-        <p>{{ t('colNetTotal') }} ↑ {{ quantity(server.net_tx, formatBytes) }} ↓ {{ quantity(server.net_rx, formatBytes) }}</p>
-        <p>TCP {{ server.tcp_conn ?? '—' }} · UDP {{ server.udp_conn ?? '—' }} · {{ t('colProcesses') }} {{ server.processes ?? '—' }}</p>
-        <p>IP · {{ getServerIpInfo(server).stackLabel || '—' }}</p>
-        <template v-if="m.lines && lines.length">
-          <ThreeNetSparkline :server="server" :probes="lines" :latency-window="latencyWindow" expanded @open-ping="emit('open-ping', server)" />
-        </template>
-      </div>
-      <div v-else-if="g.key === 'system'" class="grid gap-2 pb-2">
-        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <template v-for="[label, value] in system" :key="label">
-            <dt>{{ label }}</dt><dd>{{ value }}</dd>
-          </template>
-        </dl>
-        <div v-if="hasValidDiskIo(server.disk)" class="grid gap-1">
-          <strong>{{ t('colDiskIo') }}</strong>
-          <span v-for="k in ['read', 'write']" :key="k">{{ k === 'read' ? 'R' : 'W' }}
-            {{ quantity(server.disk[k + '_bps'], formatSpeed) }} · {{ server.disk[k + '_iops'] ?? '—' }} IOPS</span>
-          <span>Await {{ server.disk.await_ms ?? '—' }}ms · Util {{ server.disk.util ?? '—' }}%</span>
+    <section v-for="g in sections" :key="g.key" class="border-t border-border">
+      <button type="button" :aria-expanded="!!expanded[g.key]" :aria-controls="bodyId + '-' + g.key"
+        class="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-md py-2 font-semibold"
+        @click="expanded[g.key] = !expanded[g.key]">
+        {{ t(g.title) }}
+        <Icon v-if="g.alert" icon="tabler:alert-triangle" width="14" class="text-amber-700 dark:text-amber-300" :aria-label="t('faultCount')" />
+        <Icon aria-hidden="true" icon="tabler:chevron-down" width="15" class="cf-chevron ml-auto" />
+      </button>
+      <div :id="bodyId + '-' + g.key" class="cf-collapse-grid" :data-open="!!expanded[g.key]" :inert="!expanded[g.key]">
+        <div class="cf-collapse-inner">
+          <div v-if="g.key === 'network'" class="grid gap-2 pb-2">
+            <p>{{ t('specLastReport') }} · {{ formatDateTime(m.report) }}</p>
+            <p v-if="!m.online">{{ t('lastRate') }} ↑ {{ quantity(server.net_out_speed, formatSpeed) }} ↓ {{ quantity(server.net_in_speed, formatSpeed) }}</p>
+            <p>{{ t('colNetTotal') }} ↑ {{ quantity(server.net_tx, formatBytes) }} ↓ {{ quantity(server.net_rx, formatBytes) }}</p>
+            <p>TCP {{ server.tcp_conn ?? '—' }} · UDP {{ server.udp_conn ?? '—' }} · {{ t('colProcesses') }} {{ server.processes ?? '—' }}</p>
+            <p>IP · {{ getServerIpInfo(server).stackLabel || '—' }}</p>
+            <template v-if="m.lines && lines.length">
+              <ThreeNetSparkline :server="server" :probes="lines" :latency-window="latencyWindow" expanded @open-ping="emit('open-ping', server)" />
+            </template>
+          </div>
+          <div v-else-if="g.key === 'system'" class="grid gap-2 pb-2">
+            <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+              <template v-for="[label, value] in system" :key="label">
+                <dt>{{ label }}</dt><dd>{{ value }}</dd>
+              </template>
+            </dl>
+            <div v-if="hasValidDiskIo(server.disk)" class="grid gap-1">
+              <strong>{{ t('colDiskIo') }}</strong>
+              <span v-for="k in ['read', 'write']" :key="k">{{ k === 'read' ? 'R' : 'W' }}
+                {{ quantity(server.disk[k + '_bps'], formatSpeed) }} · {{ server.disk[k + '_iops'] ?? '—' }} IOPS</span>
+              <span>Await {{ server.disk.await_ms ?? '—' }}ms · Util {{ server.disk.util ?? '—' }}%</span>
+            </div>
+            <div v-for="(gpu, i) in parseGpuInfo(server.gpu_info)" :key="i">
+              GPU {{ i + 1 }} · {{ gpu.name }} {{ gpu.info == null ? '—' : gpu.info + '%' }}
+            </div>
+          </div>
+          <div v-else class="grid min-w-0 gap-2 pb-2">
+            <p v-if="m.priceText">{{ t('price') }} · {{ m.priceText }}</p>
+            <p v-if="m.expireInfo.configured">{{ t('expire') }} · {{ m.expireInfo.date }} · {{ m.expireInfo.label }}</p>
+            <p v-if="m.tags.length">{{ t('specTags') }} · {{ m.tags.join(' · ') }}</p>
+            <TrafficTooltipContent v-if="m.forecast" :forecast="m.forecast" />
+          </div>
         </div>
-        <div v-for="(gpu, i) in parseGpuInfo(server.gpu_info)" :key="i">
-          GPU {{ i + 1 }} · {{ gpu.name }} {{ gpu.info == null ? '—' : gpu.info + '%' }}
-        </div>
       </div>
-      <div v-else class="grid min-w-0 gap-2 pb-2">
-        <p v-if="m.priceText">{{ t('price') }} · {{ m.priceText }}</p>
-        <p v-if="m.expireInfo.configured">{{ t('expire') }} · {{ m.expireInfo.date }} · {{ m.expireInfo.label }}</p>
-        <p v-if="m.tags.length">{{ t('specTags') }} · {{ m.tags.join(' · ') }}</p>
-        <TrafficTooltipContent v-if="m.forecast" :forecast="m.forecast" />
-      </div>
-    </details>
+    </section>
   </div>
 </template>

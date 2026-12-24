@@ -6,6 +6,11 @@ let revision = 0
 const pending = shallowRef(null)
 const { navigateAdmin, activeAdminTab, activeSettingsSection, highlightSetting } = useAdminSession()
 
+export const topologyGap = 8
+export function topologyOffset(header) {
+  return (header?.getBoundingClientRect().height ?? 0) + topologyGap
+}
+
 export async function jumpToSetting(id, section = activeSettingsSection.value, tab = 'settings') {
   if (section?.split('#')[0] === 'security') {
     id = section.split('#')[1] || id || 'sec_report'
@@ -58,10 +63,12 @@ export function useSettingFocus(loading) {
     anchor.focus({ preventScroll: true })
     const bar = document.querySelector('[data-topology]')
     if (bar) {
-      // 首次深链跳转可能早于拓扑的 ResizeObserver 回调。
+      // 深链可能早于 ResizeObserver，直接测量并计入吸顶间距。
       const header = document.querySelector('[data-app-header]')
-      const top = header?.getBoundingClientRect().height ?? parseFloat(getComputedStyle(bar).top)
-      el.style.scrollMarginTop = (bar.offsetHeight + top + 14) + 'px'
+      const offset = getComputedStyle(bar).position === 'sticky'
+        ? topologyOffset(header) + bar.offsetHeight
+        : header?.getBoundingClientRect().height ?? 0
+      el.style.scrollMarginTop = (offset + 14) + 'px'
       flash(el,'cfsmx-flash-target')
     }
     const scrollTarget = bar ? el : anchor

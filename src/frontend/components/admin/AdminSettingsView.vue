@@ -809,6 +809,9 @@ watch(
   { immediate: true }
 )
 onMounted(loadSettings)
+const contentWidth = computed(() =>
+  activeAdminTab.value === 'settings' && activeSettingsSection.value === 'cloudflare' ? 'max-w-[1280px]' : 'max-w-[880px]'
+)
 const healthCards = computed(() => Object.keys(allPermissions).map(key => {
   const status = report.value?.capabilities?.[key]?.status
   const ready = status === 'ok'
@@ -820,7 +823,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
   }[status]
   return {
     key, ready,
-    icon: ready ? '✓' : denied ? '✕' : '⚠',
+    icon: ready ? 'tabler:check' : denied ? 'tabler:x' : 'tabler:alert-triangle',
     status: ready ? 'status_ok' : denied ? 'probeDenied' : detail || 'probePending',
     color: ready ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
       : denied ? 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
@@ -831,7 +834,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 
 <template>
   <div class="settings-page flex min-h-[calc(100vh-56px)] supports-[height:100dvh]:min-h-[calc(100dvh-56px)] flex-col">
-    <div :inert="saving || loading" :class="activeSettingsSection==='cloudflare'&&activeAdminTab==='settings'?'max-w-[1280px]':'max-w-[880px]'" class="mx-auto w-full flex-1 space-y-4 px-3 py-5 pb-12 sm:px-6">
+    <div :inert="saving || loading" :class="contentWidth" class="mx-auto w-full flex-1 space-y-4 px-3 py-5 pb-12 sm:px-6">
       <div v-if="loading && !baseline" class="flex items-center justify-center gap-2 py-20 text-xs text-muted-foreground">
         <Icon icon="tabler:loader-2" width="18" height="18" class="animate-spin text-emerald-500" />
         <span>{{ t('loading') }}</span>
@@ -1183,7 +1186,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                     accountLabel(form.cloudflare_account_id)
                   }})
                 </p>
-                <CollapsibleSection v-if="manual" id="manual_account" :title="t('manualAccount')" :subtitle="t('noAccount')">
+                <CollapsibleSection v-if="manual" id="manual_account" icon="tabler:id-badge-2" :title="t('manualAccount')" :subtitle="t('noAccount')">
                   <label class="block"
                     >Cloudflare Account ID
                     <input v-model.trim="manualId" class="setting-input" maxlength="32" autocomplete="off" />
@@ -1212,12 +1215,13 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               />
               <div class="space-y-2" aria-live="polite">
                 <p v-if="checkedTime" class="hint tabular-nums">{{ t('lastChecked') }} {{ checkedTime }}</p>
-                <CollapsibleSection id="cf_health" :title="t('healthDetails')">
+                <CollapsibleSection id="cf_health" icon="tabler:shield-check" :title="t('healthDetails')">
                   <div class="@container">
                     <div class="grid auto-rows-fr grid-cols-1 @[560px]:grid-cols-2 @[850px]:grid-cols-3 gap-2">
                       <div v-for="card in healthCards" :key="card.key" :data-capability="card.key"
-                        class="flex items-center rounded-xl border px-2 py-2.5 text-xs font-medium" :class="card.color">
-                        {{ card.icon }} {{ t('cap_' + card.key) }} · {{ t(card.status) }}
+                        class="flex items-center gap-1.5 rounded-xl border px-2 py-2.5 text-xs font-medium" :class="card.color">
+                        <Icon aria-hidden="true" :icon="card.icon" width="15" class="shrink-0" />
+                        {{ t('cap_' + card.key) }} · {{ t(card.status) }}
                       </div>
                     </div>
                     <p v-if="healthCards.some(card => card.key === 'accessOrg' && !card.ready)" class="hint mt-2 text-xs">{{ t('manualTeam') }}</p>
@@ -1241,10 +1245,10 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 
             <CollapsibleSection id="admin_side" default-open icon="tabler:shield" :title="zh ? '01 · 管理侧' : '01 · Admin'"
               :badge="[security.admin_waf_enabled && 'WAF', security.cf_access_enabled && 'Access', login && 'Turnstile'].filter(Boolean).join(' · ') || (zh ? '未启用' : 'Off')">
-              <div data-setting-id="cf_waf_panel_hosts">
-                <strong>{{ zh ? '管理侧域名' : 'Admin hosts' }}</strong>
+              <div data-setting-id="cf_waf_panel_hosts" class="space-y-3">
+                <strong class="block">{{ zh ? '管理侧域名' : 'Admin hosts' }}</strong>
                 <p class="hint">{{ zh ? '这是你登录后台管理服务器的地址。' : 'Use the domain where you sign in to manage servers.' }}</p>
-                <p class="my-2">🔒 {{ panel }}</p>
+                <p class="flex items-center gap-1.5 font-mono"><Icon aria-hidden="true" icon="tabler:lock" width="15" class="shrink-0 text-muted-foreground" /> {{ panel }}</p>
                 <DdnsDomainTagInput
                   ref="edge"
                   v-model="extraHosts"
@@ -1343,7 +1347,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   @reload="applyAccess"
                 />
               </CollapsibleSection>
-              <CollapsibleSection id="sec_turnstile" v-model:open="shieldOpen" :title="zh ? 'Turnstile 人机验证' : 'Turnstile'"
+              <CollapsibleSection id="sec_turnstile" icon="tabler:shield-half" v-model:open="shieldOpen" :title="zh ? 'Turnstile 人机验证' : 'Turnstile'"
                 :badge="login ? (zh ? '已开启' : 'On') : (zh ? '未开启' : 'Off')">
                 <label
                   ><Switch v-model="login" @toggle="!login && (globalShield = false)" /> Turnstile ·
@@ -1356,10 +1360,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                       : 'This free Cloudflare bot check helps stop automated login attempts and page abuse. Visitor checks include login. Apply separately.'
                   }}
                 </p>
-                <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
-                <a class="action" :href="cfTurnstileDashboardUrl" target="_blank" rel="noopener noreferrer"
-                  >{{ t('cfTurnstileConsoleBtn') }} ↗</a
-                >
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button" class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
+                  <a class="action" :href="cfTurnstileDashboardUrl" target="_blank" rel="noopener noreferrer">
+                    {{ t('cfTurnstileConsoleBtn') }} <Icon aria-hidden="true" icon="tabler:external-link" width="14" />
+                  </a>
+                </div>
                 <p v-if="setupError" class="notice">{{ setupError }}</p>
                 <p v-if="turnstileOn" class="hint">
                   Secret · {{ form.turnstile_secret_key }} · {{ form.turnstile_managed_widget?.domains?.join(', ') }}
@@ -1374,7 +1380,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 <span :class="form.is_public ? 'signal' : 'notice'">{{
                   form.is_public ? (zh ? '已公开' : 'Public') : zh ? '未公开' : 'Private'
                 }}</span>
-                <button v-if="!form.is_public" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">
+                <button type="button" v-if="!form.is_public" class="action" @click="jumpToSetting('sec_advanced', '', 'account')">
                   {{ t('enablePublic') }} ↗
                 </button>
               </div>
@@ -1385,8 +1391,8 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 @update:model-value="changeVisitor"
               />
               <template v-if="plan.visitor">
-                <div data-setting-id="visitor_only_hosts">
-                  <strong>{{ t('visitorHosts') }}</strong>
+                <div data-setting-id="visitor_only_hosts" class="space-y-3">
+                  <strong class="block">{{ t('visitorHosts') }}</strong>
                   <DdnsDomainTagInput
                     ref="visitorTags"
                     :protected-hosts="publishedHosts"
@@ -1463,12 +1469,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                   zh ? '共用管理域和 Worker，独立域与 R2 静态发布不可用。' : 'Shared Worker and host. R2 requires a dedicated host.'
                 }}
               </p>
-              <div v-if="!plan.r2" data-setting-id="visitor_turnstile">
+              <div v-if="!plan.r2" data-setting-id="visitor_turnstile" class="space-y-3">
                 <label
                   ><Switch v-model="globalShield" @toggle="globalShield && (login = true)" /> Turnstile ·
                   {{ zh ? '游客 3 秒盾（含管理登录）' : 'Visitors and admin login' }}</label
                 >
-                <button class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
+                <button type="button" class="action" @click="applyShield">{{ zh ? '应用 Turnstile' : 'Apply Turnstile' }}</button>
               </div>
             </CollapsibleSection>
             <CollapsibleSection id="agent_host_mode" default-open icon="tabler:server" :title="zh ? '03 · 节点上报侧' : '03 · Agents'"
@@ -1480,8 +1486,8 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 :options="hostModes"
                 @update:model-value="changeAgent"
               />
-              <div v-if="plan.agent" data-setting-id="agent_report_host">
-                <strong>{{ t('reportHost') }}</strong>
+              <div v-if="plan.agent" data-setting-id="agent_report_host" class="space-y-3">
+                <strong class="block">{{ t('reportHost') }}</strong>
                 <DdnsDomainTagInput
                   ref="agentTags"
                   data-setting-id="agent_report_hosts"
@@ -1508,7 +1514,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 :panel="panel"
               />
               <CollapsibleSection
-                id="auto_discovery"
+                id="auto_discovery" icon="tabler:radar"
                 :title="t('discoveryTitle')"
                 :badge="t(form.auto_discovery ? 'stateOn' : 'stateOff')"
                 :tone="form.auto_discovery ? 'on' : 'neutral'"
@@ -1543,7 +1549,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
               @upgrade="openWizard('analytics')"
               @refresh="canQueryQuota ? queryD1() : openWizard('analytics')"
             />
-            <CollapsibleSection id="cf_dns_enabled" :title="zh ? 'Cloudflare DDNS 自动同步' : 'Cloudflare DDNS sync'">
+            <CollapsibleSection id="cf_dns_enabled" icon="tabler:world-cog" :title="zh ? 'Cloudflare DDNS 自动同步' : 'Cloudflare DDNS sync'">
               <label><Switch v-model="form.cf_dns_enabled" /> {{ t('cfDdnsGlobalTitle') }}</label>
               <p class="hint">{{ t('helpDdns') }}</p>
               <LockedControlGuard
@@ -1557,7 +1563,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 >
                 <p class="hint">{{ t('helpDdnsNotify') }}</p>
               </LockedControlGuard>
-              <button class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} ↗</button>
+              <button type="button" class="action" @click="emit('go-servers')">{{ t('cfDdnsGoServersBtn') }} ↗</button>
             </CollapsibleSection>
           </CollapsibleSection>
         </template>
@@ -1597,13 +1603,13 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
     </div>
 
     <DangerConfirmModal ref="confirmDialog" />
-    <!-- Sticky Bottom Frosted Glass Save Bar -->
-    <div v-if="dirty || conflict" class="settings-save emerald-surface sticky bottom-0 z-30 border-t border-border/80 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6">
-      <div v-if="conflict" role="alert" class="mx-auto flex max-w-[880px] flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+    <!-- 底部保存栏与表单使用同一宽度和内边距。 -->
+    <div v-if="dirty || conflict" class="settings-save sticky bottom-0 z-30 border-t border-border bg-card pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-10px_28px_-8px_rgba(15,23,42,0.12)] dark:border-white/12 dark:bg-popover dark:shadow-[0_-12px_32px_-8px_rgba(0,0,0,0.58)]">
+      <div v-if="conflict" role="alert" :class="contentWidth" class="mx-auto flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-3 text-sm text-amber-900 sm:px-6 dark:bg-amber-950 dark:text-amber-100">
         {{ t(conflict) }}
         <button type="button" class="action" :disabled="loading" @click="loadSettings">{{ t('reloadSettings') }}</button>
       </div>
-      <div v-else class="mx-auto flex max-w-[880px] items-center justify-between gap-2">
+      <div v-else :class="contentWidth" class="mx-auto flex items-center justify-between gap-2 px-3 sm:px-6">
         <span class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground wrap-anywhere">
           <span class="size-2 rounded-full" :class="dirty ? 'bg-amber-500' : 'bg-emerald-500'" />
           <span class="truncate" :title="panel">{{ dirty ? t('settingsUnsavedHint') : panel }}</span>
@@ -1644,7 +1650,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
   @apply mt-1 block h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 font-mono text-xs font-normal focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/15;
 }
 .settings-page .action {
-  @apply inline-flex min-h-9 scroll-my-24 max-w-full items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 font-medium transition-colors hover:border-emerald-500/50 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-9 scroll-my-24 max-w-full cursor-pointer text-xs items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1 font-medium transition-colors hover:border-emerald-500/50 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50;
 }
 .settings-page .notice { @apply rounded-lg bg-amber-500/10 px-3 py-2 text-amber-800 dark:text-amber-300; }
 .settings-page .signal { @apply rounded-lg bg-emerald-500/10 px-3 py-2 font-semibold text-emerald-800 dark:text-emerald-300; }
@@ -1662,7 +1668,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
 .settings-page > div { overflow-wrap: anywhere; }
 body:has(.settings-save) .admin-toast { bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
 @media (width < 768px), (pointer: coarse) {
-  .settings-page :is(button:not([role="switch"],[data-topology] button),a,select,label:has(input),input:not([type="checkbox"])) { min-height: 44px; }
+  .settings-page :is(button:not([role="switch"]),a,select,label:has(input),input:not([type="checkbox"])) { min-height: 44px; }
   .settings-page :is(button:not([role="switch"]),a) { min-width: 44px; }
   .settings-page .setting-input { font-size: 16px; }
 }

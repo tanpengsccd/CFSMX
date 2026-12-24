@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
       <p class="mb-2">{{ t('sensitivity') }}</p>
       <SegmentedControl v-model="sensitivity" :aria-label="t('sensitivity')" :options="presets" />
     </LockedControlGuard>
-    <CollapsibleSection id="surge_thresholds" :title="t('thresholds')" :subtitle="t('thresholdsSub')"
+    <CollapsibleSection id="surge_thresholds" icon="tabler:shield-cog" :title="t('thresholds')" :subtitle="t('thresholdsSub')"
       :badge="permanent ? form.surge_shield_snapshot_ttl_sec + 's' : t(sensitivity || 'customized')">
       <dl class="divide-y divide-border">
         <div v-for="[key, label] in permanent ? thresholds.slice(4) : thresholds" :key="key" class="flex justify-between gap-2 py-2">

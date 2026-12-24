@@ -49,7 +49,7 @@ const generate = () => {
         <Icon icon="tabler:dice" width="16" />{{ zh ? '一键生成 144 位高熵路径' : 'Generate 144-bit path' }}
       </button>
     </div>
-    <CollapsibleSection id="ua" :title="t('secCustomUa')" :badge="ua && ua !== 'cfsm' ? t('customized') : t('stateDefault')">
+    <CollapsibleSection id="ua" icon="tabler:fingerprint" :title="t('secCustomUa')" :badge="ua && ua !== 'cfsm' ? t('customized') : t('stateDefault')">
       <label for="agent-ua">{{ t('secCustomUa') }}</label>
       <input id="agent-ua" class="setting-input" v-model.trim="ua">
       <p class="hint">{{ t('helpUA') }}</p>

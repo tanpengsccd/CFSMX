@@ -1,24 +1,50 @@
 <script setup>
-import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { Icon } from '@iconify/vue'
+import { computed, ref, useId, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { currentLang } from './i18n.js'
 import { routePlan, allPermissions } from './cloudflare.js'
-import { flash, jumpToSetting } from './settingFocus.js'
+import { flash, jumpToSetting, topologyGap, topologyOffset } from './settingFocus.js'
 const props = defineProps({ draft: Object, saved: Object, report: Object, count: Number })
 const zh = computed(() => currentLang.value === 'zh')
+const bodyId = useId()
 const open = ref(false),
   live = ref(false),
   bar = ref(),
-  top = ref(0)
-let observer
+  sentinel = ref(),
+  pastTop = ref(false),
+  sticky = ref(true)
+const stuck = computed(() => sticky.value && pastTop.value)
+const top = ref(topologyGap)
+let headerObserver, stickyObserver, shortViewport
+function updateDocking() {
+  sticky.value = !shortViewport.matches
+}
 onMounted(() => {
+  // 短横屏为表单留出空间，避免展开的拓扑和底栏夹住控件。
+  shortViewport = matchMedia('(max-height: 480px)')
+  updateDocking()
+  shortViewport.addEventListener('change', updateDocking)
   const header = document.querySelector('[data-app-header]')
+  function measure() {
+    const offset = topologyOffset(header)
+    if (stickyObserver && offset === top.value) return
+    top.value = offset
+    stickyObserver?.disconnect()
+    stickyObserver = new IntersectionObserver(([entry]) => {
+      pastTop.value = !entry.isIntersecting && entry.boundingClientRect.bottom <= offset
+    }, { rootMargin: `-${offset}px 0px 0px` })
+    stickyObserver.observe(sentinel.value)
+  }
+  measure()
   if (header) {
-    observer = new ResizeObserver(() => (top.value = header.getBoundingClientRect().height))
-    observer.observe(header)
+    headerObserver = new ResizeObserver(measure)
+    headerObserver.observe(header)
   }
 })
 onBeforeUnmount(() => {
-  observer?.disconnect()
+  shortViewport?.removeEventListener('change', updateDocking)
+  headerObserver?.disconnect()
+  stickyObserver?.disconnect()
 })
 const dirty = computed(() => JSON.stringify(props.draft) !== JSON.stringify(props.saved))
 const state = computed(() => (live.value && dirty.value ? props.saved : props.draft))
@@ -200,29 +226,45 @@ watch(
 )
 </script>
 <template>
+  <span ref="sentinel" aria-hidden="true" class="pointer-events-none absolute h-px w-px -translate-y-full" />
   <div
     ref="bar"
     data-topology
-    class="sticky z-30 rounded-xl border border-border bg-card shadow-md text-xs"
-    :style="{ top: top + 'px' }"
+    :data-stuck="stuck"
+    class="z-30 p-px text-xs"
+    :class="sticky ? 'sticky top-(--dock-top)' : 'relative'"
+    :style="{ '--dock-top': top + 'px' }"
   >
-    <div class="flex items-center gap-1 py-1.5 px-3 text-[11px] whitespace-nowrap">
-      <div class="flex flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap">
-        <span v-for="(item, i) in sides" :key="i" :data-side="i" class="h-6 shrink-0 rounded-full bg-muted px-2 py-1">{{
-          item
-        }}</span>
-        <span class="px-1" :class="ready === plan.required.length ? 'green' : 'amber'"
-          >{{ ready === plan.required.length ? '✓' : '+' }} {{ ready }}/{{ plan.required.length }}</span
-        >
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-0 -z-1 rounded-xl border transition-[box-shadow,border-color,background-color] duration-200 ease-out motion-reduce:transition-none"
+      :class="stuck
+        ? 'border-border bg-card/95 shadow-[0_14px_32px_-8px_rgba(15,23,42,0.16),0_4px_12px_-4px_rgba(15,23,42,0.08)] ring-1 ring-slate-900/5 backdrop-blur-md dark:border-white/15 dark:bg-popover/95 dark:shadow-[0_18px_38px_-8px_rgba(0,0,0,0.72),0_4px_14px_-4px_rgba(0,0,0,0.48)] dark:ring-white/10'
+        : 'border-border/90 bg-card shadow-sm'"
+    />
+    <div class="flex flex-wrap items-center gap-2 px-4 py-2 whitespace-nowrap sm:px-5">
+      <div class="flex min-w-0 flex-auto items-center gap-1 overflow-x-auto tabular-nums">
+        <span v-for="(item, i) in sides" :key="i" :data-side="i"
+          class="inline-flex h-6 shrink-0 items-center rounded-full bg-muted px-2">{{ item }}</span>
+        <span class="inline-flex items-center gap-1 px-1" :class="ready === plan.required.length ? 'green' : 'amber'">
+          <Icon aria-hidden="true" :icon="ready === plan.required.length ? 'tabler:check' : 'tabler:plus'" width="14" />
+          {{ ready }}/{{ plan.required.length }}
+        </span>
       </div>
-      <button v-if="dirty" class="h-6 rounded-full bg-muted px-2" :aria-pressed="live" @click="live = !live">
-        {{ live ? label('线上实态', 'Live') : label('草稿预览', 'Draft') }} ⇄
-      </button>
-      <button class="min-h-8 shrink-0 font-semibold" :aria-expanded="open" @click="open = !open">
-        {{ open ? label('收起拓扑', 'Collapse') : label('展开拓扑', 'Expand') }} {{ open ? '⌃' : '⌄' }}
-      </button>
+      <div class="ml-auto flex items-center gap-2">
+        <button v-if="dirty" type="button" :aria-pressed="live" @click="live = !live"
+          class="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-semibold transition-colors duration-150 hover:border-emerald-500/50 hover:bg-accent aria-pressed:border-emerald-500/60 aria-pressed:bg-emerald-500/10 aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300">
+          <Icon aria-hidden="true" icon="tabler:arrows-exchange" width="14" class="shrink-0" />
+          {{ live ? label('线上实态', 'Live') : label('草稿预览', 'Draft') }}
+        </button>
+        <button type="button" :aria-controls="bodyId" :aria-expanded="open" @click="open = !open"
+          class="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border/80 bg-muted/60 px-2.5 py-1 text-xs font-semibold text-foreground transition-colors duration-150 hover:border-border hover:bg-muted">
+          {{ open ? label('收起拓扑', 'Collapse') : label('展开拓扑', 'Expand') }}
+          <Icon role="presentation" aria-hidden="true" icon="tabler:chevron-down" width="16" class="cf-chevron shrink-0 text-muted-foreground" />
+        </button>
+      </div>
     </div>
-    <div class="cf-collapse-grid" :data-open="open" :inert="!open">
+    <div :id="bodyId" class="cf-collapse-grid" :data-open="open" :inert="!open">
       <div class="cf-collapse-inner">
         <div class="viewport">
           <svg viewBox="0 0 1180 202" preserveAspectRatio="xMidYMid meet" role="group" :aria-label="label('路由拓扑', 'Routing')">
@@ -337,12 +379,22 @@ watch(
   </div>
 </template>
 <style scoped>
+/* 衬底覆盖浮层、呼吸缝和页头下方，避免 WebKit 未渲染模糊时透出滚动文字。 */
+[data-stuck="true"]::before {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: calc(-1 * var(--dock-top)) 0 0;
+  border-radius: 0 0 12px 12px;
+  background: var(--background);
+  pointer-events: none;
+}
 .viewport {
   max-height: 196px;
   overflow: auto;
   padding: 0 4px 2px;
 }
-svg {
+.viewport > svg {
   display: block;
   margin: auto;
   max-width: 1120px;
@@ -411,6 +463,7 @@ text {
 }
 @media (max-width: 767px), (max-height: 500px) {
   .viewport {
+    max-height: 36vh;
     max-height: 36dvh;
   }
 }

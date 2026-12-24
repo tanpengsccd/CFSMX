@@ -1,6 +1,7 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import StitchCheckbox from './StitchCheckbox.vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { buildCloudflareTokenTemplateUrl } from '../../utils/adminApi.js'
 import { allPermissions, consoleGroups } from './cloudflare.js'
 import { currentLang, t } from './i18n.js'
@@ -12,6 +13,7 @@ const props = defineProps({
 defineEmits(['open', 'close'])
 const open = computed(() => props.target !== null)
 const zh = computed(() => currentLang.value === 'zh')
+const bodyId = useId()
 const minimal = ref(false)
 watch(
   () => props.target,
@@ -36,11 +38,12 @@ const url = computed(() =>
         }}
         ↗</a
       >
-      <button class="action" type="button" data-focus-anchor :aria-expanded="open" @click="$emit(open ? 'close' : 'open')">
-        {{ t('customToken') }} {{ open ? '−' : '+' }}
+      <button class="action" type="button" data-focus-anchor :aria-controls="bodyId" :aria-expanded="open" @click="$emit(open ? 'close' : 'open')">
+        {{ t('customToken') }}
+        <Icon aria-hidden="true" icon="tabler:chevron-down" width="15" class="cf-chevron" />
       </button>
     </div>
-    <div class="cf-collapse-grid" :data-open="open" :inert="!open">
+    <div :id="bodyId" class="cf-collapse-grid" :data-open="open" :inert="!open">
       <div class="cf-collapse-inner">
         <label class="flex items-center gap-2 py-3"
           ><StitchCheckbox v-model="minimal" />{{

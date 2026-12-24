@@ -63,17 +63,17 @@ async function run(action, dryRun = false) {
   <div class="space-y-2">
     <DangerConfirmModal ref="modal" />
     <div class="flex flex-wrap gap-2" :inert="busy">
-      <button v-if="side" class="action" @click="run('cf_worker_domain_bind')">
+      <button type="button" v-if="side" class="action" @click="run('cf_worker_domain_bind')">
         {{ zh ? '应用到 Worker' : 'Bind to Worker' }}
       </button>
       <template v-else>
-        <button v-if="enabled" class="action" @click="run('cf_access_sync', true)">
+        <button type="button" v-if="enabled" class="action" @click="run('cf_access_sync', true)">
           {{ zh ? '预检' : 'Preflight' }}
         </button>
-        <button v-if="enabled" class="action" @click="run('cf_access_sync')">
+        <button type="button" v-if="enabled" class="action" @click="run('cf_access_sync')">
           {{ zh ? '同步 Access 应用' : 'Sync Access' }}
         </button>
-        <button v-if="managed" class="action" @click="run('cf_access_remove')">
+        <button type="button" v-if="managed" class="action" @click="run('cf_access_remove')">
           {{ zh ? '移除托管 Access' : 'Remove managed Access' }}
         </button>
       </template>
@@ -87,7 +87,7 @@ async function run(action, dryRun = false) {
       <p v-for="row in result.results" :key="row.host">
         {{ row.host }} · {{ row.status || row.error }} {{ row.missingPermissions?.join(', ') }}
       </p>
-      <button v-if="!result.success" class="action" @click="jumpToSetting('cf_wizard')">
+      <button type="button" v-if="!result.success" class="action" @click="jumpToSetting('cf_wizard')">
         {{ zh ? '一键补权' : 'Upgrade token' }}
       </button>
       <a v-if="link" :href="link" target="_blank" rel="noopener noreferrer" class="underline">Cloudflare ↗</a>

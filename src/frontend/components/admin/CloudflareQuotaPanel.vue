@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import { computed } from 'vue'
 import { estimateQuota, quotaAnomaly, quotaNoiseFloor } from '../../../shared/quotaEstimator.js'
@@ -110,10 +111,10 @@ const anomalies = computed(() => [
 ])
 </script>
 <template>
-  <CollapsibleSection id="cf_quota_test" compact-badge default-open :title="zh ? '额度预估与实查' : 'Quota & usage'"
+  <CollapsibleSection id="cf_quota_test" icon="tabler:gauge" compact-badge default-open :title="zh ? '额度预估与实查' : 'Quota & usage'"
     :badge="estimate ? estimate.actualServerCount + (zh ? ' 台节点' : ' nodes') : '—'">
     <template #actions>
-      <button type="button" class="action rounded-lg border border-border bg-card px-3 py-2 text-sm" :aria-busy="busy" @click="!busy && $emit('refresh')">
+      <button type="button" class="action" :aria-busy="busy" @click="!busy && $emit('refresh')">
         {{ busy ? t('loading') : zh ? '刷新实查' : 'Refresh usage' }}
       </button>
     </template>
@@ -128,13 +129,14 @@ const anomalies = computed(() => [
       <span class="flex items-center gap-2"><i class="h-2 w-7 rounded-full bg-emerald-500 dark:bg-emerald-400"></i>{{ zh ? '实际用量' : 'Actual usage' }}</span>
       <span class="flex items-center gap-2"><i class="quota-dash h-2 w-7 rounded-full"></i>{{ zh ? '按当前配置预估' : 'Current estimate' }}</span>
     </div>
-    <p v-for="a in anomalies" :key="a.key" role="status" class="rounded-lg px-3 py-2 text-xs"
+    <p v-for="a in anomalies" :key="a.key" role="status" class="flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
       :class="a.level === 'critical' ? 'bg-rose-50 text-rose-800 dark:bg-rose-950 dark:text-rose-200' : 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200'">
-      ⚠ {{ metricName(a.key) }} · {{ a.reason === 'above_estimate' ? (zh ? '超过预估两倍且高于 ' : 'Above 2× estimate and over ') + value(quotaNoiseFloor(a.key), a.key) : percent(a.ratio) }}
-      · {{ value(a.used, a.key) }} / {{ value(a.limit, a.key) }}
+      <Icon aria-hidden="true" icon="tabler:alert-triangle" width="15" class="shrink-0" />
+      <span>{{ metricName(a.key) }} · {{ a.reason === 'above_estimate' ? (zh ? '超过预估两倍且高于 ' : 'Above 2× estimate and over ') + value(quotaNoiseFloor(a.key), a.key) : percent(a.ratio) }}
+      · {{ value(a.used, a.key) }} / {{ value(a.limit, a.key) }}</span>
     </p>
-    <div v-for="issue in warnings" :key="issue.code" class="notice text-sm" role="status">
-      {{ zh ? issue.zh : issue.en }}
+    <div v-for="issue in warnings" :key="issue.code" class="notice flex flex-wrap items-center justify-between gap-2 text-xs" role="status">
+      <span>{{ zh ? issue.zh : issue.en }}</span>
       <button v-if="issue.code === 'denied'" type="button" class="action" @click="$emit('upgrade')">
         {{ zh ? '补充权限' : 'Update permissions' }}
       </button>
@@ -144,8 +146,8 @@ const anomalies = computed(() => [
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <strong class="text-sm">{{ row.name }}</strong>
           <span class="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">{{ row.scope }}</span>
-          <b v-if="row.critical" class="ml-auto rounded-md bg-rose-100 px-2 py-0.5 text-rose-800 dark:bg-rose-950 dark:text-rose-200">{{ zh ? '高危' : 'Critical' }}</b>
-          <b v-else-if="row.warning" class="ml-auto rounded-md bg-amber-100 px-2 py-0.5 text-amber-800 dark:bg-amber-950 dark:text-amber-200">{{ zh ? '预警' : 'Warning' }}</b>
+          <b v-if="row.critical" class="ml-auto rounded-md bg-rose-500/12 px-2 py-0.5 text-rose-800 dark:text-rose-200">{{ zh ? '高危' : 'Critical' }}</b>
+          <b v-else-if="row.warning" class="ml-auto rounded-md bg-amber-500/12 px-2 py-0.5 text-amber-800 dark:text-amber-200">{{ zh ? '预警' : 'Warning' }}</b>
         </div>
         <div class="flex flex-wrap gap-x-1 gap-y-1 text-muted-foreground">
           <span v-for="(label, i) in row.labels" :key="i" class="whitespace-nowrap first:font-semibold first:text-foreground">{{ label }}</span>
@@ -155,7 +157,7 @@ const anomalies = computed(() => [
           <template v-if="row.baseline">
             <div class="quota-dash absolute inset-y-0 min-w-[6px] rounded-l-full" :style="row.baseline"></div>
             <div class="absolute inset-y-0 z-20 min-w-[6px]" :style="row.baseline">
-              <i class="quota-marker absolute inset-y-0 right-0 w-0.5 bg-white text-slate-900 ring-1 ring-white"></i>
+              <i class="quota-marker absolute inset-y-0 right-0 w-0.5 bg-white text-slate-900 ring-1 ring-white dark:bg-slate-200 dark:text-slate-900 dark:ring-slate-900/60"></i>
             </div>
           </template>
           <div v-if="row.checked" class="absolute inset-y-0 z-10 rounded-full" :style="row.fill"

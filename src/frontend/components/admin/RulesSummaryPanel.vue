@@ -1,4 +1,5 @@
 <script setup>
+import { Icon } from '@iconify/vue'
 import CollapsibleSection from './CollapsibleSection.vue'
 import StitchCheckbox from './StitchCheckbox.vue'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -125,7 +126,7 @@ async function copy() {
 }
 </script>
 <template>
-  <CollapsibleSection id="sec_edge" default-open :title="zh ? '各侧规则汇总与备份恢复' : 'Rules, backups & restore'"
+  <CollapsibleSection id="sec_edge" icon="tabler:list-check" default-open :title="zh ? '各侧规则汇总与备份恢复' : 'Rules, backups & restore'"
     :badge="result ? 'WAF · ' + zones.reduce((sum, z) => sum + (z.rules?.custom?.length || 0) + (z.rules?.rate?.length || 0), 0) : (zh ? 'WAF · 待预览' : 'WAF · Preview pending')">
     <p class="hint">
       {{
@@ -137,10 +138,10 @@ async function copy() {
     <p v-if="message || busy" class="notice" role="status">{{ busy ? t('loading') : message }}</p>
     <fieldset :disabled="busy" class="min-w-0 space-y-3">
       <div class="flex flex-wrap gap-2">
-        <button class="action" @click="previewSaved">
+        <button type="button" class="action" @click="previewSaved">
           {{ zh ? '读取各 Zone 并预览' : 'Preview zones' }}
         </button>
-        <button v-if="canRemove" class="action" @click="run('cf_waf_remove')">{{ t('removeEdge') }}</button>
+        <button type="button" v-if="canRemove" class="action" @click="run('cf_waf_remove')">{{ t('removeEdge') }}</button>
       </div>
       <div v-for="(z, i) in zones" :key="i" class="space-y-2">
         <strong
@@ -166,7 +167,7 @@ async function copy() {
         <p v-if="z.compressionApplied || z.slotStatus?.compressed" class="notice">
           {{ zh ? '项目拦截规则已压缩为 1 条' : 'Project blocks compressed into one rule' }}
         </p>
-        <CollapsibleSection :id="'preview-' + i" :key="String(!!restore || !!z.fullZoneOverride)" :default-open="!!restore || !!z.fullZoneOverride" :title="zh ? '预览规则与 Diff' : 'Preview & diff'">
+        <CollapsibleSection :id="'preview-' + i" icon="tabler:git-compare" :key="String(!!restore || !!z.fullZoneOverride)" :default-open="!!restore || !!z.fullZoneOverride" :title="zh ? '预览规则与 Diff' : 'Preview & diff'">
           <p
             v-for="rule in [...(z.rules?.custom || []), ...(z.rules?.rate || []), ...(z.staticRules || [])]"
             :key="rule.ref"
@@ -185,7 +186,7 @@ async function copy() {
             </div>
           </div>
         </CollapsibleSection>
-        <CollapsibleSection :id="'final-' + i" :title="zh ? '合并后最终规则集' : 'Final rules'">
+        <CollapsibleSection :id="'final-' + i" icon="tabler:file-check" :title="zh ? '合并后最终规则集' : 'Final rules'">
           <p v-for="r in [...(z.custom?.summary || []), ...(z.rate?.summary || [])]" :key="r.ref">
             {{ zh ? '保留' : 'Keep' }} · {{ r.description || r.ref }}
           </p>
@@ -197,7 +198,7 @@ async function copy() {
           >
         </CollapsibleSection>
       </div>
-      <CollapsibleSection ref="ai" id="waf_manual" :title="'AI · ' + (zh ? '主 Zone 全量合并' : 'Replace primary zone rules')">
+      <CollapsibleSection ref="ai" id="waf_manual" icon="tabler:sparkles" :title="'AI · ' + (zh ? '主 Zone 全量合并' : 'Replace primary zone rules')">
         <p class="hint">
           {{
             zh
@@ -206,7 +207,7 @@ async function copy() {
           }}
         </p>
         <pre v-if="prompt">{{ prompt }}</pre>
-        <button v-if="prompt" class="action" @click="copy">{{ zh ? '复制提示词' : 'Copy prompt' }}</button>
+        <button type="button" v-if="prompt" class="action" @click="copy">{{ zh ? '复制提示词' : 'Copy prompt' }}</button>
         <textarea
           v-model.trim="text"
           aria-label="Custom rules JSON"
@@ -215,7 +216,7 @@ async function copy() {
           placeholder="JSON · 1–5 rules"
         />
         <p v-if="text && !override" role="alert">{{ zh ? '规则格式有误，请检查 JSON 和以下字段' : 'Check the JSON format and these fields' }} · ref / description / expression / action</p>
-        <button
+        <button type="button"
           v-if="override"
           class="action"
           @click="run('cf_waf_preview', { customRulesOverride: override })"
@@ -223,7 +224,7 @@ async function copy() {
           {{ zh ? '预检完整 Diff' : 'Preview full diff' }}
         </button>
       </CollapsibleSection>
-      <CollapsibleSection id="waf_backups" :title="zh ? '历史 WAF 备份与一键恢复' : 'WAF backup history & restore'">
+      <CollapsibleSection id="waf_backups" icon="tabler:history" :title="zh ? '历史 WAF 备份与一键恢复' : 'WAF backup history & restore'">
         <div class="flex flex-wrap gap-2">
           <button type="button" class="action" @click="run('cf_waf_backup_list')">
             {{ zh ? '读取历史快照' : 'Load backups' }}
@@ -235,14 +236,16 @@ async function copy() {
         </div>
         <div v-for="b in history" :key="b.id" class="flex flex-wrap items-center gap-2">
           {{ b.zoneName }} · {{ new Date(b.createdAt).toLocaleString() }}
-          <button class="action" @click="run('cf_waf_backup_download', { backupId: b.id })">↓ JSON</button>
-          <button class="action" @click="run('cf_waf_restore', { backupId: b.id, dryRun: true })">
+          <button type="button" class="action" @click="run('cf_waf_backup_download', { backupId: b.id })">
+            <Icon aria-hidden="true" icon="tabler:download" width="14" class="shrink-0" /> JSON
+          </button>
+          <button type="button" class="action" @click="run('cf_waf_restore', { backupId: b.id, dryRun: true })">
             {{ zh ? '预览并恢复' : 'Preview restore' }}
           </button>
         </div>
       </CollapsibleSection>
       <template v-if="canApply">
-        <button v-if="restore" class="action" @click="run('cf_waf_restore', { ...restore, dryRun: false })">
+        <button type="button" v-if="restore" class="action" @click="run('cf_waf_restore', { ...restore, dryRun: false })">
           {{ zh ? '恢复完整快照' : 'Restore snapshot' }}
         </button>
         <div v-else class="flex flex-wrap gap-2">
@@ -250,7 +253,7 @@ async function copy() {
             ><StitchCheckbox v-model="confirmed" />
             {{ zh ? '确认覆盖主 Zone 全部自定义规则' : 'Replace all custom rules in the primary zone' }}</label
           >
-          <button
+          <button type="button"
             v-if="!text || confirmed"
             class="action"
             @click="
