@@ -984,7 +984,17 @@ export async function loadSiteSettings(db, options = {}) {
     flight = run;
   }
 
-  const outcome = await flight;
+  let outcome;
+  try {
+    outcome = await flight;
+  } catch (_) {
+    // If awaiting a shared in-flight D1 promise crosses Cloudflare Worker request I/O boundaries,
+    // recover cleanly inside the current request's own I/O context without poisoning the cache.
+    if (siteSettingsInFlight === flight) {
+      siteSettingsInFlight = null;
+    }
+    outcome = await fetchSiteSettingsFromDb(db, { skipJwtPersist });
+  }
   const completedAt = Date.now();
   if (outcome.ok) {
     if (generation === siteSettingsCacheGeneration && outcome.cacheable) {

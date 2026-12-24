@@ -695,16 +695,23 @@ export async function upsertAssetMeta(db, serverId, patchInput, now = Date.now()
   return { ok: true, meta: { ...merged.meta, updated_at: isAssetMetaEmpty(merged.meta) ? 0 : now } };
 }
 
+const D1_IN_CLAUSE_CHUNK_SIZE = 80;
+
 export async function deleteAssetMeta(db, ids) {
-  const idList = (Array.isArray(ids) ? ids : [ids]).map(v => String(v || '').trim()).filter(Boolean);
+  const idList = Array.from(new Set(
+    (Array.isArray(ids) ? ids : [ids]).map(v => String(v || '').trim()).filter(Boolean)
+  ));
   if (idList.length === 0) return;
 
   try {
     if (idList.length === 1) {
       await db.prepare('DELETE FROM server_asset_meta WHERE server_id = ?').bind(idList[0]).run();
     } else {
-      const placeholders = idList.map(() => '?').join(', ');
-      await db.prepare(`DELETE FROM server_asset_meta WHERE server_id IN (${placeholders})`).bind(...idList).run();
+      for (let i = 0; i < idList.length; i += D1_IN_CLAUSE_CHUNK_SIZE) {
+        const chunk = idList.slice(i, i + D1_IN_CLAUSE_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(', ');
+        await db.prepare(`DELETE FROM server_asset_meta WHERE server_id IN (${placeholders})`).bind(...chunk).run();
+      }
     }
   } catch (e) {
     if (!isMissingTableError(e)) throw e;
@@ -1137,11 +1144,16 @@ export async function updateServerDdnsSyncState(db, serverId, statePatch = {}, n
 }
 
 export async function deleteServerDdnsConfig(db, serverId) {
-  const ids = (Array.isArray(serverId) ? serverId : [serverId]).map(id => stripControlChars(id, 64)).filter(Boolean);
+  const ids = Array.from(new Set(
+    (Array.isArray(serverId) ? serverId : [serverId]).map(id => stripControlChars(id, 64)).filter(Boolean)
+  ));
   if (!ids.length) return;
   try {
-    const placeholders = ids.map(() => '?').join(',');
-    await db.prepare(`DELETE FROM server_ddns_configs WHERE server_id IN (${placeholders})`).bind(...ids).run();
+    for (let i = 0; i < ids.length; i += D1_IN_CLAUSE_CHUNK_SIZE) {
+      const chunk = ids.slice(i, i + D1_IN_CLAUSE_CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
+      await db.prepare(`DELETE FROM server_ddns_configs WHERE server_id IN (${placeholders})`).bind(...chunk).run();
+    }
     invalidateDdnsCache(db);
   } catch (e) {
     if (!isMissingTableError(e)) throw e;

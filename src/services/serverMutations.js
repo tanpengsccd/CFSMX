@@ -316,26 +316,44 @@ export async function applyServerPatches(env, ctx, ids, patch, sys, { partial = 
       results.push({ id, ok: false, error: e.code });
     }
   }
-  if (metadata && items.some(item => item.statements.length)) await ensureHarnessTables(db);
-  const statements = items.flatMap(item => item.statements);
+  const D1_BATCH_STATEMENT_CHUNK_SIZE = 40;
+  const activeItems = items.filter(item => item.statements.length > 0);
+  if (metadata && activeItems.length) await ensureHarnessTables(db);
   async function execute(batch) {
     const results = await db.batch(batch);
     const failed = results.find(result => result.success === false);
     if (failed) throw new Error(failed.error || 'Server update failed');
   }
-  if (statements.length) {
-    try {
-      await runWithMissingColumnRetry(db, () => execute(statements));
-    } catch (error) {
-      if (!partial) throw error;
-      // D1 rolled back the batch. Isolate the failed rows without splitting a
-      // server update from the corresponding asset update.
-      for (const item of items) {
-        if (!item.statements.length) continue;
-        try {
-          await execute(item.statements);
-        } catch {
-          Object.assign(item.result, { ok: false, error: 'server_update_failed' });
+  if (activeItems.length) {
+    // Group whole items into safe db.batch() slices without splitting a server update from its asset_meta update.
+    const itemChunks = [];
+    let currentItems = [];
+    let currentCount = 0;
+    for (const item of activeItems) {
+      if (currentItems.length > 0 && currentCount + item.statements.length > D1_BATCH_STATEMENT_CHUNK_SIZE) {
+        itemChunks.push(currentItems);
+        currentItems = [];
+        currentCount = 0;
+      }
+      currentItems.push(item);
+      currentCount += item.statements.length;
+    }
+    if (currentItems.length > 0) itemChunks.push(currentItems);
+
+    for (const chunkItems of itemChunks) {
+      const chunkStatements = chunkItems.flatMap(item => item.statements);
+      try {
+        await runWithMissingColumnRetry(db, () => execute(chunkStatements));
+      } catch (error) {
+        if (!partial) throw error;
+        // D1 rolled back the batch. Isolate the failed rows without splitting a
+        // server update from the corresponding asset update.
+        for (const item of chunkItems) {
+          try {
+            await execute(item.statements);
+          } catch {
+            Object.assign(item.result, { ok: false, error: 'server_update_failed' });
+          }
         }
       }
     }
@@ -361,7 +379,10 @@ export async function saveChangedOrder(db, ids, rows = null) {
     writes.push(db.prepare('UPDATE servers SET sort_order = ? WHERE id = ?').bind(position, id));
   }
   if (writes.length) {
-    await db.batch(writes);
+    const ORDER_BATCH_CHUNK_SIZE = 50;
+    for (let i = 0; i < writes.length; i += ORDER_BATCH_CHUNK_SIZE) {
+      await db.batch(writes.slice(i, i + ORDER_BATCH_CHUNK_SIZE));
+    }
     clearServersListCache();
   }
   return writes.length;

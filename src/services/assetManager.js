@@ -2265,8 +2265,11 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
     }
   }
 
+  const IMPORT_BATCH_CHUNK_SIZE = 50;
   if (updateStatements.length > 0) {
-    await env.DB.batch(updateStatements);
+    for (let i = 0; i < updateStatements.length; i += IMPORT_BATCH_CHUNK_SIZE) {
+      await env.DB.batch(updateStatements.slice(i, i + IMPORT_BATCH_CHUNK_SIZE));
+    }
   }
 
   // Merge inline server.asset_meta + top-level asset_meta map
@@ -2295,7 +2298,9 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
       }
     }
     if (metaStmts.length > 0) {
-      await env.DB.batch(metaStmts);
+      for (let i = 0; i < metaStmts.length; i += IMPORT_BATCH_CHUNK_SIZE) {
+        await env.DB.batch(metaStmts.slice(i, i + IMPORT_BATCH_CHUNK_SIZE));
+      }
       invalidateAssetMetaCache(env.DB);
     }
   }

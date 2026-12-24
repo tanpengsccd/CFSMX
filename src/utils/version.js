@@ -8,7 +8,6 @@ const REMOTE_VERSION_FETCH_TIMEOUT_MS = 2000;
 let cachedRemoteVersion = null;
 let cachedRemoteVersionAt = 0;
 let cachedRemoteVersionFailureAt = 0;
-let remoteVersionPromise = null;
 
 export async function getRemoteVersion() {
   const now = Date.now();
@@ -18,15 +17,9 @@ export async function getRemoteVersion() {
   if (cachedRemoteVersionFailureAt && now - cachedRemoteVersionFailureAt < REMOTE_VERSION_FAILURE_TTL) {
     return cachedRemoteVersion;
   }
-  if (remoteVersionPromise) {
-    return remoteVersionPromise;
-  }
 
-  remoteVersionPromise = fetchRemoteVersion(now).finally(() => {
-    remoteVersionPromise = null;
-  });
-
-  return remoteVersionPromise;
+  // Never share an in-flight fetch() promise across Worker requests; cache resolved data only.
+  return fetchRemoteVersion(now);
 }
 
 async function fetchRemoteVersion(now) {

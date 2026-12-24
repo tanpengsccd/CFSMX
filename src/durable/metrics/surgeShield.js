@@ -11,7 +11,13 @@ export class GlobalShield {
   }
 
   async ready(cfg) {
-    this.loading ??= this.restore(cfg);
+    if (!this.loading) {
+      const task = this.restore(cfg).catch(err => {
+        if (this.loading === task) this.loading = null;
+        throw err;
+      });
+      this.loading = task;
+    }
     await this.loading;
   }
 

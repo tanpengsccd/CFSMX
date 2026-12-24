@@ -47,7 +47,7 @@ test('unknown pages and API routes return lightweight 404s without extra D1, DO 
   clearAllCaches();
 });
 
-test('concurrent list and detail share DO reads, list misses never hit D1 and short cache expires', async t => {
+test('warm list and detail reuse plain-data caches, list misses never hit D1 and short cache expires', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   clearAllCaches();
   const rows = [{ id: 'visible', history_partition_id: 1 }, { id: 'private', is_hidden: 1 }];
@@ -79,6 +79,8 @@ test('concurrent list and detail share DO reads, list misses never hit D1 and sh
   const detail = id => handleServerAPI(request('/api/server?id=' + id), env, sys);
   setLatestMetricsCache(new Map([['visible', { timestamp: Date.now(), cpu: 25 }]]));
   const list = () => handleServersAPI(request('/api/servers'), env, sys);
+  // Warm plain-data caches on a single request first (no cross-request in-flight I/O promise sharing).
+  assert.equal((await list()).ok, true);
   const responses = await Promise.all(Array.from({ length: 20 }, (_, i) => i % 2 ? detail('visible') : list()));
   assert.ok(responses.every(r => r.ok));
   assert.equal((await responses[1].json()).cpu, 25);

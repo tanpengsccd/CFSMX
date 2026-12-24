@@ -506,8 +506,13 @@ async function dispatch(request, env, ctx, url) {
         access.admin = path === '/api/ws' ? await checkWebSocketAuth(request, env, sys) : await checkAuth(request, env, sys);
         access.authenticated = access.admin || hasAppPasswordAccess(request, sys);
         if (!access.authenticated && (request.headers.has('X-API-Key') || request.headers.has('Authorization'))) {
-          const principal = await authenticateHarnessRequest(request, env, sys, ctx);
-          access.authenticated = principal.authenticated && principal.canRead;
+          try {
+            const principal = await authenticateHarnessRequest(request, env, sys, ctx);
+            access.authenticated = principal.authenticated && principal.canRead;
+          } catch (e) {
+            console.warn('[Auth] Harness credential check failed on shielded route:', e?.name || 'Error', e?.message || 'unknown');
+            access.authenticated = false;
+          }
         }
         if (!access.authenticated) access.shield = guestVisit(env, sys, ctx);
       }
@@ -558,6 +563,28 @@ export default {
     let response;
     try {
       response = await dispatch(request, env, ctx, url);
+      return response;
+    } catch (error) {
+      console.error('[Worker] Unhandled request error:', JSON.stringify({
+        path: url.pathname,
+        method: request.method,
+        name: error?.name || 'Error',
+        message: String(error?.message || 'Internal Server Error').slice(0, 200)
+      }));
+      const isApiPath = url.pathname.startsWith('/api/')
+        || url.pathname === '/api'
+        || url.pathname === '/admin/api'
+        || url.pathname === '/mcp'
+        || url.pathname === '/api/mcp';
+      response = isApiPath
+        ? new Response(JSON.stringify({ error: 'Internal Server Error', code: 500 }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' }
+        })
+        : new Response('Internal Server Error', {
+          status: 500,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' }
+        });
       return response;
     } finally {
       recordRouteSample(url.pathname, request.method, request.headers.get('Upgrade'), response?.status ?? 500);

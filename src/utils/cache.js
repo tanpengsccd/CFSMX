@@ -20,7 +20,7 @@ export function isCachedPublicServer(id) {
   const row = serversListCache.byId.get(id);
   return !!row && Number(row.is_hidden) !== 1;
 }
-let pendingList = null;
+let serversListGeneration = 0;
 
 const LATEST_ALL_TTL = 30 * 1000;
 let latestAllCache = null;
@@ -71,19 +71,14 @@ export async function getAllServers(db, includeHidden = true) {
     return filterServersByHidden(serversListCache.data, includeHidden);
   }
 
+  const generation = serversListGeneration;
   try {
-    if (!pendingList) {
-      const flight = db.prepare('SELECT * FROM servers ORDER BY sort_order ASC').all()
-        .then(({ results }) => {
-          if (pendingList === flight) {
-            if (serversListCache) serverRevision++;
-            serversListCache = { data: results, byId: new Map(results.map(row => [row.id, row])), time: now };
-          }
-          return results;
-        }).finally(() => { if (pendingList === flight) pendingList = null; });
-      pendingList = flight;
+    // Never share an in-flight D1 promise across Worker requests: cache resolved plain data only.
+    const { results } = await db.prepare('SELECT * FROM servers ORDER BY sort_order ASC').all();
+    if (generation === serversListGeneration) {
+      if (serversListCache) serverRevision++;
+      serversListCache = { data: results, byId: new Map(results.map(row => [row.id, row])), time: Date.now() };
     }
-    const results = await pendingList;
     debug('服务器列表缓存更新');
     return filterServersByHidden(results, includeHidden);
   } catch (e) {
@@ -94,8 +89,8 @@ export async function getAllServers(db, includeHidden = true) {
 
 export function clearServersListCache() {
   serverRevision++;
+  serversListGeneration++;
   serversListCache = null;
-  pendingList = null;
   serverDetailCache.clear();
 }
 

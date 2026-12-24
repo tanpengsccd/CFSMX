@@ -529,7 +529,7 @@ export async function maybeAutoSyncServerDdns(env, serverDetail, historyMetrics,
   if (!id || !env?.DB || !historyMetrics) return null;
   // Serialize successive versions so an older response cannot win a race.
   const previous = autoSyncFlights.get(id) || Promise.resolve();
-  const flight = previous.then(() => autoSync(env, serverDetail, historyMetrics, options));
+  const flight = previous.catch(() => null).then(() => autoSync(env, serverDetail, historyMetrics, options));
   autoSyncFlights.set(id, flight);
   try {
     return await flight;

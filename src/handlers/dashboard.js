@@ -15,6 +15,8 @@ import {
   DASHBOARD_LATENCY_WINDOW_HOURS,
   DASHBOARD_LATENCY_WINDOW_POINTS,
   DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE,
+  DASHBOARD_LATEST_REPORT_MAX_SAMPLES_PER_SERVER,
+  DASHBOARD_LATEST_REPORT_MAX_TOTAL_SAMPLES,
   LATEST_REPORT_CACHE_MAX_SERVERS
 } from '../utils/config.js';
 
@@ -121,10 +123,16 @@ function normalizeLatestReportSample(sample) {
   return ts === undefined ? { data: publicData } : { ts, data: publicData };
 }
 
-function normalizeLatestReportUpdate(update) {
-  if (!update || !Array.isArray(update.samples)) return null;
+function normalizeLatestReportUpdate(update, maxSamples = DASHBOARD_LATEST_REPORT_MAX_SAMPLES_PER_SERVER) {
+  if (!update || typeof update !== 'object' || !Array.isArray(update.samples)) return null;
 
-  const samples = update.samples
+  const limit = Number.isInteger(maxSamples) && maxSamples > 0
+    ? maxSamples
+    : DASHBOARD_LATEST_REPORT_MAX_SAMPLES_PER_SERVER;
+  const rawSamples = update.samples.length > limit
+    ? update.samples.slice(-limit)
+    : update.samples;
+  const samples = rawSamples
     .map(normalizeLatestReportSample)
     .filter(Boolean);
   if (samples.length === 0) return null;
@@ -144,13 +152,16 @@ function attachLatencyHistoryToServers(servers, latencyHistory) {
 }
 
 async function getDurableRealtimeState(env, serverIds, sys) {
-  const empty = { latestReportUpdates: [] };
-  if (!env.METRICS_BROADCASTER || !Array.isArray(serverIds) || serverIds.length === 0) return empty;
+  const empty = { ok: false, latestReportUpdates: [] };
+  if (!env.METRICS_BROADCASTER || !Array.isArray(serverIds) || serverIds.length === 0) {
+    return { ok: true, latestReportUpdates: [] };
+  }
 
   try {
     const id = env.METRICS_BROADCASTER.idFromName('global');
     const stub = env.METRICS_BROADCASTER.get(id);
     const updates = [];
+    let allOk = true;
 
     for (let offset = 0; offset < serverIds.length; offset += DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE) {
       const chunk = serverIds.slice(offset, offset + DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE);
@@ -159,30 +170,50 @@ async function getDurableRealtimeState(env, serverIds, sys) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ serverIds: chunk, cfg: shieldConfig(sys) })
       });
-      if (!response.ok) continue;
+      if (!response.ok) {
+        allOk = false;
+        continue;
+      }
       const data = await response.json();
       isolateShield(env).observe(data);
-      if (Array.isArray(data?.updates)) updates.push(...data.updates);
+      if (Array.isArray(data?.updates)) {
+        for (const item of data.updates) {
+          if (item && typeof item === 'object' && item.serverId && Array.isArray(item.samples)) {
+            updates.push(item);
+          }
+        }
+      }
     }
 
-    return { latestReportUpdates: updates };
+    return { ok: allOk, latestReportUpdates: updates };
   } catch (e) {
     console.warn('[Dashboard] Failed to read realtime state:', e?.message || e);
     return empty;
   }
 }
 
-function mergeLatestReportUpdates(serverIds, durableUpdates, workerUpdates) {
+function resolvePerServerSampleLimit(serverCount) {
+  const count = Math.max(1, Number(serverCount) || 1);
+  return Math.max(
+    1,
+    Math.min(
+      DASHBOARD_LATEST_REPORT_MAX_SAMPLES_PER_SERVER,
+      Math.floor(DASHBOARD_LATEST_REPORT_MAX_TOTAL_SAMPLES / count)
+    )
+  );
+}
+
+function mergeLatestReportUpdates(serverIds, durableUpdates, workerUpdates, maxSamplesPerServer = resolvePerServerSampleLimit(serverIds.length)) {
   const merged = new Map();
 
-  for (const update of durableUpdates) {
-    if (!update?.serverId || !Array.isArray(update.samples)) continue;
+  for (const update of durableUpdates || []) {
+    if (!update || typeof update !== 'object' || !update.serverId || !Array.isArray(update.samples)) continue;
     merged.set(String(update.serverId), update);
   }
 
   // Worker 缓存后合并：样本更新时取更新的一包；同一包优先使用更准确的 Worker 接收时间。
-  for (const update of workerUpdates) {
-    if (!update?.serverId || !Array.isArray(update.samples)) continue;
+  for (const update of workerUpdates || []) {
+    if (!update || typeof update !== 'object' || !update.serverId || !Array.isArray(update.samples)) continue;
     const serverId = String(update.serverId);
     const existing = merged.get(serverId);
     if (!existing || getLatestReportSampleTimestamp(update) >= getLatestReportSampleTimestamp(existing)) {
@@ -196,45 +227,78 @@ function mergeLatestReportUpdates(serverIds, durableUpdates, workerUpdates) {
     .map(update => normalizeLatestReportUpdate({
       ...update,
       reportAgeMs: Math.max(0, now - Number(update.reportTs || now))
-    }))
+    }, maxSamplesPerServer))
     .filter(Boolean);
 }
 
-// Share overlapping list/detail reads, including short-lived negative results.
-// Only plain data crosses requests. Merge with the freshest local report below.
+// Isolate-local short-lived cache of resolved plain realtime update objects only.
+// Never store or share in-flight DO/fetch Promises across Worker requests: Cloudflare Workers
+// forbids awaiting another request's I/O context and a rejected shared Promise would poison the isolate.
 const realtimeReads = new WeakMap();
+let fallbackRealtimeEntries = null;
+
+function getRealtimeEntriesStore(binding) {
+  if (binding && (typeof binding === 'object' || typeof binding === 'function')) {
+    try {
+      let entries = realtimeReads.get(binding);
+      if (!entries) {
+        entries = new Map();
+        realtimeReads.set(binding, entries);
+      }
+      return entries;
+    } catch (_) {
+      // Fall through to isolate-local Map if host binding is not a valid WeakMap key.
+    }
+  }
+  if (!fallbackRealtimeEntries) fallbackRealtimeEntries = new Map();
+  return fallbackRealtimeEntries;
+}
 
 async function readRealtimeUpdates(env, ids, sys) {
-  const binding = env.METRICS_BROADCASTER;
+  const binding = env?.METRICS_BROADCASTER;
   if (!binding) return [];
-  if (!realtimeReads.has(binding)) realtimeReads.set(binding, new Map());
-  const entries = realtimeReads.get(binding);
+  const entries = getRealtimeEntriesStore(binding);
   const now = Date.now();
-  const missing = [];
-  const requested = ids.map(id => {
+  const missingIds = [];
+  const resolved = new Map();
+
+  for (const id of ids) {
     const entry = entries.get(id);
-    if (entry && (entry.loading || entry.expires > now)) return entry;
-    const next = { id };
-    missing.push(next);
-    entries.delete(id);
-    entries.set(id, next);
-    if (entries.size > LATEST_REPORT_CACHE_MAX_SERVERS) entries.delete(entries.keys().next().value);
-    return next;
-  });
-  if (missing.length) {
-    const loading = getDurableRealtimeState(env, missing.map(entry => entry.id), sys)
-      .then(({ latestReportUpdates }) => {
-        const updates = new Map(latestReportUpdates.map(update => [String(update.serverId), update]));
-        for (const entry of missing) {
-          entry.update = updates.get(entry.id);
-          entry.expires = Date.now() + 3000;
-          delete entry.loading;
-        }
-      });
-    for (const entry of missing) entry.loading = loading;
+    if (entry && entry.expires > now) {
+      if (entry.update) resolved.set(id, entry.update);
+      continue;
+    }
+    if (entry) entries.delete(id);
+    missingIds.push(id);
   }
-  await Promise.all(new Set(requested.map(entry => entry.loading).filter(Boolean)));
-  return requested.map(entry => entry.update).filter(Boolean);
+
+  if (missingIds.length) {
+    try {
+      const { ok, latestReportUpdates } = await getDurableRealtimeState(env, missingIds, sys);
+      const updates = new Map();
+      for (const update of latestReportUpdates) {
+        if (update && typeof update === 'object' && update.serverId) {
+          updates.set(String(update.serverId), update);
+        }
+      }
+      const expires = Date.now() + 3000;
+      for (const id of missingIds) {
+        const update = updates.get(id);
+        if (update) resolved.set(id, update);
+        if (ok) {
+          entries.delete(id);
+          entries.set(id, { update, expires });
+          while (entries.size > LATEST_REPORT_CACHE_MAX_SERVERS) {
+            entries.delete(entries.keys().next().value);
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[Dashboard] Failed to merge realtime updates:', e?.message || e);
+    }
+  }
+
+  return ids.map(id => resolved.get(id)).filter(Boolean);
 }
 
 async function getRealtimeStateForServers(env, serverIds, sys) {
@@ -247,20 +311,28 @@ async function getRealtimeStateForServers(env, serverIds, sys) {
     return { latestReportUpdates: [] };
   }
 
-  const durableLatestReportUpdates = await readRealtimeUpdates(env, normalizedServerIds, sys);
+  try {
+    const durableLatestReportUpdates = await readRealtimeUpdates(env, normalizedServerIds, sys);
 
-  // DO 命中后反向预热当前 Worker isolate，降低随后 DO 休眠造成的空缓存概率。
-  for (const update of durableLatestReportUpdates) {
-    cacheLatestReportUpdate(update.serverId, update.samples, update.reportTs);
+    // DO 命中后反向预热当前 Worker isolate，降低随后 DO 休眠造成的空缓存概率。
+    for (const update of durableLatestReportUpdates) {
+      if (update && typeof update === 'object' && update.serverId && Array.isArray(update.samples)) {
+        cacheLatestReportUpdate(update.serverId, update.samples, update.reportTs);
+      }
+    }
+
+    return {
+      latestReportUpdates: mergeLatestReportUpdates(
+        normalizedServerIds,
+        durableLatestReportUpdates,
+        getWorkerLatestReportUpdates(normalizedServerIds),
+        resolvePerServerSampleLimit(normalizedServerIds.length)
+      )
+    };
+  } catch (e) {
+    console.warn('[Dashboard] Realtime state unavailable, falling back to D1 metrics:', e?.message || e);
+    return { latestReportUpdates: [] };
   }
-
-  return {
-    latestReportUpdates: mergeLatestReportUpdates(
-      normalizedServerIds,
-      durableLatestReportUpdates,
-      getWorkerLatestReportUpdates(normalizedServerIds)
-    )
-  };
 }
 
 export async function handleServerAPI(request, env, sys, access = {}) {
@@ -315,22 +387,43 @@ async function staticResponse(env, sys, shield, id) {
   const local = isolateShield(env);
   const permanent = shield.reason === 'always_static';
   let snapshot = local.snapshot;
-  if (!snapshot || snapshot.permanent !== permanent || snapshot.expires <= Date.now() || snapshot.revision !== getServerRevision() ||
-      snapshot.ttl !== shield.snapshotTtlSec) {
-    snapshot = local.snapshot = { permanent, ttl: shield.snapshotTtlSec, revision: getServerRevision(), expires: Infinity };
-    snapshot.loading = buildDashboard(env, sys, false, false, true, false, { skipLatency: !permanent }).then(data => {
-      snapshot.expires = Date.now() + snapshot.ttl * 1000;
-      snapshot.byId = new Map(data.servers.map(server => [server.id, server]));
+  const startBuild = () => {
+    const next = { permanent, ttl: shield.snapshotTtlSec, revision: getServerRevision(), expires: Infinity, data: null };
+    local.snapshot = next;
+    next.loading = buildDashboard(env, sys, false, false, true, false, { skipLatency: !permanent }).then(data => {
+      next.data = data;
+      next.expires = Date.now() + next.ttl * 1000;
+      next.byId = new Map(data.servers.map(server => [server.id, server]));
       return data;
     }).catch(error => {
-      snapshot.expires = 0;
+      next.expires = 0;
+      if (local.snapshot === next) local.snapshot = null;
       throw error;
+    }).finally(() => {
+      delete next.loading;
     });
+    return next;
+  };
+  if (!snapshot || snapshot.permanent !== permanent || snapshot.expires <= Date.now() || snapshot.revision !== getServerRevision() ||
+      snapshot.ttl !== shield.snapshotTtlSec) {
+    snapshot = startBuild();
   }
-  const data = await snapshot.loading;
+  let data;
+  if (snapshot.data && !snapshot.loading) {
+    data = snapshot.data;
+  } else {
+    try {
+      data = await snapshot.loading;
+    } catch (_) {
+      // Recover inside the current request's own I/O context if a shared in-flight build failed or crossed contexts.
+      const fresh = startBuild();
+      snapshot = fresh;
+      data = await fresh.loading;
+    }
+  }
   const headers = { 'Cache-Control': 'private, no-store' };
   if (!id) return createSuccessResponse({ ...data, shield }, headers);
-  const server = snapshot.byId.get(id);
+  const server = snapshot.byId?.get(id);
   if (!server) return createNotFoundResponse();
   return createSuccessResponse({ ...server, sysConfig: data.sysConfig, latestReportUpdates: [], shield }, headers);
 }
@@ -390,7 +483,7 @@ export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, froze
     globalNetRx += parseFloat(server.net_rx || 0);
     globalNetTx += parseFloat(server.net_tx || 0);
     
-    let cCode = (server.region || '').toUpperCase();
+    let cCode = String(server.region || '').toUpperCase();
     if (cCode !== '') {
       regionStats[cCode] = (regionStats[cCode] || 0) + 1;
     }

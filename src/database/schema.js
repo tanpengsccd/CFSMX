@@ -174,7 +174,14 @@ async function historyWindow(db, start, now, oldExists) {
   const key = 'history_rotation:' + new Date(tableBoundary).toISOString().slice(0, 10);
   const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
   // 旧标记为数字 1，仍以零点为界。尚未切表时本周日之前的样本也可能在当前表。
-  const rotatedAt = row && JSON.parse(row.value)?.rotatedAt;
+  let rotatedAt = null;
+  if (row?.value) {
+    try {
+      rotatedAt = JSON.parse(row.value)?.rotatedAt ?? null;
+    } catch (_) {
+      rotatedAt = null;
+    }
+  }
   const oldEnd = rotatedAt >= tableBoundary && rotatedAt <= now ? rotatedAt : tableBoundary;
   return { tableBoundary, oldEnd, oldTableExists: start < oldEnd, pendingRotation: !row };
 }
@@ -463,7 +470,17 @@ export async function getDashboardLatencyHistory(db, servers, options = {}) {
   const cutoff = now - DASHBOARD_LATENCY_WINDOW_HOURS * 60 * 60 * 1000;
   const columns = DASHBOARD_LATENCY_COLUMNS.join(', ');
 
-  const boundary = await historyWindow(db, cutoff, now);
+  let boundary;
+  try {
+    boundary = await historyWindow(db, cutoff, now);
+  } catch (e) {
+    debug('[DashboardLatency] historyWindow failed, falling back to current table:', e?.message || e);
+    const date = new Date(now);
+    boundary = {
+      tableBoundary: Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - date.getUTCDay()),
+      oldTableExists: false
+    };
+  }
   const queryStart = cutoff;
   const intervalMs = Math.max(10_000, Math.ceil((queryEnd - queryStart) / points));
   const firstRangeEnd = Math.min(queryEnd, queryStart + intervalMs);

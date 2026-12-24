@@ -19,6 +19,9 @@ export const DASHBOARD_LATENCY_WINDOW_BATCH_SIZE = 20;
 
 // 首页从 Durable Object 批量读取最新上报回放时，每次请求携带的服务器 ID 数量。
 export const DASHBOARD_LATEST_REPORT_ID_CHUNK_SIZE = 500;
+// 仪表盘 /api/servers 实时回放样本预算：单节点与全量响应均设上限，保留最新样本，防止多节点下 JSON 序列化与规范化打满 Worker CPU。
+export const DASHBOARD_LATEST_REPORT_MAX_SAMPLES_PER_SERVER = 60;
+export const DASHBOARD_LATEST_REPORT_MAX_TOTAL_SAMPLES = 360;
 
 // 最新上报回放缓存：Worker isolate 与 Durable Object 使用同一组保留时长/容量。
 export const LATEST_REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
