@@ -578,6 +578,23 @@ async function dispatch(request, env, ctx, url) {
     return applyCors(response, request, corsAllowedOrigins);
 }
 
+async function purgeExpiredTransientRows(db, now) {
+  if (!db) return;
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const nowMs = now.getTime();
+  // 仅清理已创建的瞬态过期凭据/挑战表，严格走过期时间索引（零全表 SCAN）
+  for (const [sql, param] of [
+    ['DELETE FROM theme_preview_tickets WHERE expires <= ?', nowSec],
+    ['DELETE FROM passkey_challenges WHERE id IN (SELECT id FROM passkey_challenges WHERE expires_at < ? LIMIT 200)', nowMs]
+  ]) {
+    try {
+      await db.prepare(sql).bind(param).run();
+    } catch (_) {
+      // 表尚未初始化时安全跳过，避免冷启动产生无关 DDL
+    }
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -616,60 +633,107 @@ export default {
     const cron = event.cron;
     debug(`[Cron] 定时任务触发: ${cron}`);
 
-    const now = new Date();
-    const day = now.getUTCDay();
-    const hour = now.getUTCHours();
-    const minute = now.getUTCMinutes();
-    
-    if (cron === '*/1 * * * *') {
-      if (day === 0 && hour === 0 && minute < 5) {
-        debug('[Cron] 每周日0:00-0:05表轮换期间，跳过离线节点检测');
-      } else {
-        // 两项检测共用本轮设置，避免偶数分钟再次强制刷新。
-        const siteSettings = await loadSiteSettings(env.DB, {
-          forceRefresh: !!env.METRICS_BROADCASTER && minute % 2 === 0
-        });
-        debug('[Cron] 开始执行离线节点检测');
-        await checkOfflineNodes(env.DB, { siteSettings });
-        debug('[Cron] 离线节点检测完成');
-        debug('[Cron] 开始执行资源负载告警检测');
-        await checkResourceAlerts(env, { siteSettings });
-        debug('[Cron] 资源负载告警检测完成');
-        try {
-          if (await staticSnapshotDue(env.DB, siteSettings, +now)) {
-            const fresh = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
-            await runScheduledStaticSnapshotPush(env, fresh, +now);
+    const defaultBudgetMs = cron === '*/1 * * * *' ? 25000 : 50000;
+    const rawBudget = env?.CRON_DEADLINE_MS;
+    const budgetMs = rawBudget !== undefined && Number.isFinite(Number(rawBudget)) && Number(rawBudget) >= 0
+      ? Number(rawBudget)
+      : defaultBudgetMs;
+
+    const deadlineController = new AbortController();
+    let deadlineTimer = null;
+    if (budgetMs === 0) {
+      deadlineController.abort(new Error('cron_deadline_exceeded'));
+    } else {
+      deadlineTimer = setTimeout(() => {
+        deadlineController.abort(new Error('cron_deadline_exceeded'));
+      }, budgetMs);
+      deadlineTimer.unref?.();
+    }
+
+    const { signal } = deadlineController;
+    const checkDeadline = (step) => {
+      if (signal.aborted) {
+        console.warn(`[Cron] 已达墙钟截止时间 (${budgetMs}ms)，跳过步骤: ${step}`);
+        return true;
+      }
+      return false;
+    };
+
+    try {
+      const now = new Date();
+      const day = now.getUTCDay();
+      const hour = now.getUTCHours();
+      const minute = now.getUTCMinutes();
+
+      if (cron === '*/1 * * * *') {
+        if (day === 0 && hour === 0 && minute < 5) {
+          debug('[Cron] 每周日0:00-0:05表轮换期间，跳过离线节点检测');
+        } else {
+          if (checkDeadline('loadSiteSettings')) return;
+          // 两项检测共用本轮设置，避免偶数分钟再次强制刷新。
+          const siteSettings = await loadSiteSettings(env.DB, {
+            forceRefresh: !!env.METRICS_BROADCASTER && minute % 2 === 0
+          });
+          if (checkDeadline('checkOfflineNodes')) return;
+          debug('[Cron] 开始执行离线节点检测');
+          await checkOfflineNodes(env.DB, { siteSettings, signal });
+          debug('[Cron] 离线节点检测完成');
+          if (checkDeadline('checkResourceAlerts')) return;
+          debug('[Cron] 开始执行资源负载告警检测');
+          await checkResourceAlerts(env, { siteSettings, signal });
+          debug('[Cron] 资源负载告警检测完成');
+          if (checkDeadline('staticSnapshotPush')) return;
+          try {
+            if (await staticSnapshotDue(env.DB, siteSettings, +now)) {
+              const fresh = await loadSiteSettings(env.DB, { forceRefresh: true, requireFresh: true });
+              if (!checkDeadline('runScheduledStaticSnapshotPush')) {
+                await runScheduledStaticSnapshotPush(env, fresh, +now, { signal });
+              }
+            }
+          } catch {
+            console.warn('[Cron] 静态快照推送失败');
           }
-        } catch {
-          console.warn('[Cron] 静态快照推送失败');
+        }
+      } else if (cron === '0 * * * *') {
+        let archived = false, sys;
+        if (!checkDeadline('runDailyLatencyArchive')) {
+          try {
+            sys = await loadSettings(env.DB);
+            const state = await runDailyLatencyArchive(env, sys, now);
+            archived = state.backfilled;
+          } catch { console.error('[Cron] 延迟归档失败'); }
+        }
+        if (!checkDeadline('checkDailyD1Storage')) {
+          try {
+            await checkDailyD1Storage(env, sys ?? await loadSettings(env.DB), now);
+          } catch { console.error('[Cron] 容量检查或通知失败，下个整点重试'); }
+        }
+        if (!checkDeadline('runHistoryRotation') && day === 0 && archived && (hour === 0 || !(await readState(env.DB, 'history_rotation:' + utcDay(now), null)))) {
+          debug('[Cron] 开始执行每周数据清理任务（表轮换）');
+          await runHistoryRotation(env.DB, new Date());
+        }
+        if (!checkDeadline('checkExpiringServers')) {
+          debug('[Cron] 检查是否到达服务器到期检测时间');
+          await checkExpiringServers(env.DB, { scheduled: true, now: now.getTime(), signal });
+        }
+        if (!checkDeadline('purgeExpiredTransientRows')) {
+          await purgeExpiredTransientRows(env.DB, now);
+        }
+      } else if (env.DEBUG == 1) {
+        if (cron === '0 0 * * 0') {
+          if (checkDeadline('debugWeeklyRotation')) return;
+          debug('[Cron DEBUG] 开始执行每周数据清理任务（表轮换）');
+          const state = await runDailyLatencyArchive(env, await loadSettings(env.DB), now);
+          if (state.backfilled && !checkDeadline('debugRunHistoryRotation')) await runHistoryRotation(env.DB, now);
+        } else if (cron === '0 12 * * *') {
+          if (checkDeadline('debugExpiringServers')) return;
+          debug('[Cron DEBUG] 开始执行服务器到期检测');
+          await checkExpiringServers(env.DB, { signal });
+          debug('[Cron DEBUG] 服务器到期检测完成');
         }
       }
-    } else if (cron === '0 * * * *') {
-      let archived = false, sys;
-      try {
-        sys = await loadSettings(env.DB);
-        const state = await runDailyLatencyArchive(env, sys, now);
-        archived = state.backfilled;
-      } catch { console.error('[Cron] 延迟归档失败'); }
-      try {
-        await checkDailyD1Storage(env, sys ?? await loadSettings(env.DB), now);
-      } catch { console.error('[Cron] 容量检查或通知失败，下个整点重试'); }
-      if (day === 0 && archived && (hour === 0 || !(await readState(env.DB, 'history_rotation:' + utcDay(now), null)))) {
-        debug('[Cron] 开始执行每周数据清理任务（表轮换）');
-        await runHistoryRotation(env.DB, new Date());
-      }
-      debug('[Cron] 检查是否到达服务器到期检测时间');
-      await checkExpiringServers(env.DB, { scheduled: true, now: now.getTime() });
-    }else if(env.DEBUG == 1){
-      if (cron === '0 0 * * 0') {
-        debug('[Cron DEBUG] 开始执行每周数据清理任务（表轮换）');
-        const state = await runDailyLatencyArchive(env, await loadSettings(env.DB), now);
-        if (state.backfilled) await runHistoryRotation(env.DB, now);
-      } else if (cron === '0 12 * * *') {
-        debug('[Cron DEBUG] 开始执行服务器到期检测');
-        await checkExpiringServers(env.DB);
-        debug('[Cron DEBUG] 服务器到期检测完成');
-      }
+    } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
     }
   }
 };

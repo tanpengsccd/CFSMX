@@ -10,6 +10,7 @@ import LockedControlGuard from './LockedControlGuard.vue'
 import { batchPatch, validThrottle, setBatchFlag } from './dependencies.js'
 import { useStackedModalLayer } from '../../composables/useStackedModalLayer.js'
 import SegmentedControl from './SegmentedControl.vue'
+import SelectMenu from '../ui/SelectMenu.vue'
 
 const CONNECTION_MODE_OPTIONS = [
   { value: 'auto', label: 'Auto (WS)' },
@@ -107,7 +108,7 @@ const submit = async () => {
       errorMsg.value = [count + '/' + targets.length, first?.error || res.message || res.error || t('loadError')].join(' · ')
       return
     }
-    showAdminToast(count + '/' + targets.length + ' ✓', 'success')
+    showAdminToast(count + '/' + targets.length, 'success')
     emit('close')
   } catch (e) {
     errorMsg.value = e?.message || 'Batch edit failed'
@@ -188,9 +189,14 @@ const submit = async () => {
                 <span>{{ t('serverCurrencyLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.currency" :reason="t('batchEnable')" :visible-reason="false">
-                <select v-model="values.currency" class="cf-select h-8 w-full rounded-lg border border-input bg-background pl-2 text-foreground">
-                <option v-for="c in CURRENCY_OPTIONS" :key="c.symbol" :value="c.symbol">{{ c.symbol }} {{ currentLang === 'zh' ? c.nameZh : c.nameEn }}</option>
-              </select>
+                <SelectMenu
+                  v-model="values.currency"
+                  full-width
+                  size="sm"
+                  :disabled="!enabled.currency"
+                  :aria-label="t('serverCurrencyLabel')"
+                  :options="CURRENCY_OPTIONS.map(c => ({ value: c.symbol, label: `${c.symbol} ${currentLang === 'zh' ? c.nameZh : c.nameEn}` }))"
+                />
               </LockedControlGuard>
             </div>
 
@@ -200,9 +206,14 @@ const submit = async () => {
                 <span>{{ t('serverBillingCycleLabel') }}</span>
               </label>
               <LockedControlGuard :locked="!enabled.billing_cycle" :reason="t('batchEnable')" :visible-reason="false">
-                <select v-model="values.billing_cycle" class="cf-select h-8 w-full rounded-lg border border-input bg-background pl-2 text-foreground">
-                <option v-for="b in BILLING_CYCLES" :key="b.value" :value="b.value">{{ currentLang === 'zh' ? b.labelZh : b.labelEn }}</option>
-              </select>
+                <SelectMenu
+                  v-model="values.billing_cycle"
+                  full-width
+                  size="sm"
+                  :disabled="!enabled.billing_cycle"
+                  :aria-label="t('serverBillingCycleLabel')"
+                  :options="BILLING_CYCLES.map(b => ({ value: b.value, label: currentLang === 'zh' ? b.labelZh : b.labelEn }))"
+                />
               </LockedControlGuard>
             </div>
 

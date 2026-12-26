@@ -67,7 +67,9 @@ async function run(action, args = {}) {
         zh.value
           ? '将修改线上规则。全量替换可能移除非托管规则，请核对 Diff。'
           : 'Review the diff. Full replacement can remove unmanaged rules.',
-        action === 'cf_waf_apply' && !text.value ? '' : 'CONFIRM'
+        action === 'cf_waf_apply' && !text.value ? '' : 'CONFIRM',
+        '',
+        action === 'cf_waf_apply' && !text.value ? { undoable: false } : {}
       )) ||
       version !== revision
     )
@@ -122,7 +124,7 @@ async function upload(e) {
   }
 }
 async function copy() {
-  message.value = (await copyTextToClipboard(prompt.value)) ? '✓ Copied' : 'Copy failed'
+  message.value = (await copyTextToClipboard(prompt.value)) ? t('copiedBtn') : 'Copy failed'
 }
 </script>
 <template>

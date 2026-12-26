@@ -393,7 +393,7 @@ const handleHeaderSort = (col) => {
 <template>
   <div class="cf-table min-w-0">
     <!-- Narrow-screen guard alert (only shown when triggered) -->
-    <div v-if="layout.narrowGuardActive" class="flex items-center gap-1.5 px-1 text-[11.5px] text-amber-500">
+    <div v-if="layout.narrowGuardActive" class="flex items-center gap-1.5 px-1 text-xs text-amber-500">
       <Icon icon="tabler:device-tablet" width="13" height="13" />
       <span>{{ t('colNarrowGuardTip') }}</span>
     </div>
@@ -486,14 +486,14 @@ const handleHeaderSort = (col) => {
                   </span>
                 </button>
                 <template #content>
-                  <div class="w-56 space-y-1 text-[11.5px] leading-relaxed">
+                  <div class="w-56 space-y-1 text-xs leading-relaxed">
                     <div class="font-semibold text-foreground">{{ headerLabel(col) }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                   </div>
                 </template>
               </HoverTooltip>
 
-              <span v-if="edit && col.key === 'name'" class="shrink-0 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <span v-if="edit && col.key === 'name'" class="shrink-0 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                 {{ t('guestHideNameHint') }}
               </span>
               <button
@@ -668,13 +668,13 @@ const handleHeaderSort = (col) => {
                   </div>
                 </div>
                 <template #content>
-                  <div class="w-64 space-y-1 text-[11.5px] tabular-nums">
+                  <div class="w-64 space-y-1 text-xs tabular-nums">
                     <div class="break-all font-semibold text-foreground">{{ vm.server.name }}</div>
                     <div v-if="vm.server.server_group || (!(guestView && isKeyHidden('location')) && vm.regionName) || (!(guestView && isKeyHidden('system')) && vm.osName)" class="text-muted-foreground">
                       {{ [vm.server.server_group, !(guestView && isKeyHidden('location')) ? vm.regionName : '', !(guestView && isKeyHidden('system')) ? vm.osName : ''].filter(Boolean).join(' · ') }}
                     </div>
                     <div v-if="vm.expireInfo.configured && !(guestView && isKeyHidden('expiry'))">{{ t('expire') }} · {{ vm.expireInfo.date }}</div>
-                    <div v-if="vm.ipInfo.hasRealIp" class="space-y-0.5 border-t border-border/60 pt-1 font-mono text-[11.5px]">
+                    <div v-if="vm.ipInfo.hasRealIp" class="space-y-0.5 border-t border-border/60 pt-1 font-mono text-xs">
                       <div v-if="vm.ipInfo.ipv4">IPv4: {{ vm.ipInfo.ipv4 }}</div>
                       <div v-if="vm.ipInfo.ipv6" class="break-all">IPv6: {{ vm.ipInfo.ipv6 }}</div>
                     </div>
@@ -834,11 +834,11 @@ const handleHeaderSort = (col) => {
             <!-- GPU (Pure blank when node has no GPU) -->
             <template v-else-if="col.key === 'gpu'">
               <HoverTooltip v-if="vm.gpus.length > 0" placement="top">
-                <span class="truncate rounded bg-sky-500/10 px-1.5 py-0.5 text-[11.5px] font-medium text-sky-600 dark:text-sky-300">
+                <span class="truncate rounded bg-sky-500/10 px-1.5 py-0.5 text-xs font-medium text-sky-600 dark:text-sky-300">
                   {{ vm.gpus.length === 1 && vm.gpus[0].info != null ? `${vm.gpus[0].name || 'GPU'} ${Number(vm.gpus[0].info).toFixed(0)}%` : `GPU ×${vm.gpus.length}` }}
                 </span>
                 <template #content>
-                  <div class="w-60 space-y-1 text-[11.5px]">
+                  <div class="w-60 space-y-1 text-xs">
                     <div class="font-semibold">{{ t('colGpu') }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div class="border-t border-border/60 pt-1">
@@ -854,12 +854,12 @@ const handleHeaderSort = (col) => {
             <!-- TCP / UDP Connections -->
             <template v-else-if="col.key === 'connections'">
               <HoverTooltip v-if="(vm.server.tcp_conn != null || vm.server.udp_conn != null)" placement="top" class="w-full">
-                <div class="grid w-full grid-cols-2 gap-1.5 text-[11.5px] text-muted-foreground tabular-nums">
+                <div class="grid w-full grid-cols-2 gap-1.5 text-xs text-muted-foreground tabular-nums">
                   <span class="truncate">T {{ vm.server.tcp_conn ?? '—' }}</span>
                   <span class="truncate">U {{ vm.server.udp_conn ?? '—' }}</span>
                 </div>
                 <template #content>
-                  <div class="w-56 space-y-1 text-[11.5px]">
+                  <div class="w-56 space-y-1 text-xs">
                     <div class="font-semibold">{{ t('colConnections') }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div class="border-t border-border/60 pt-1">
@@ -873,9 +873,9 @@ const handleHeaderSort = (col) => {
             <!-- Processes -->
             <template v-else-if="col.key === 'processes'">
               <HoverTooltip v-if="vm.server.processes != null" placement="top">
-                <span class="truncate text-[11.5px] text-muted-foreground">{{ vm.server.processes }}</span>
+                <span class="truncate text-xs text-muted-foreground">{{ vm.server.processes }}</span>
                 <template #content>
-                  <div class="w-56 space-y-1 text-[11.5px]">
+                  <div class="w-56 space-y-1 text-xs">
                     <div class="font-semibold">{{ t('colProcesses') }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div class="border-t border-border/60 pt-1">{{ vm.server.processes }}</div>
@@ -891,7 +891,7 @@ const handleHeaderSort = (col) => {
                   v-if="vm.ipInfo.hasRealIp"
                   type="button"
                   data-ip-copy-cell="true"
-                  class="flex w-full min-w-0 items-center justify-between gap-1 rounded px-1 py-0.5 text-left font-mono text-[11.5px] text-foreground/90 transition-colors hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400"
+                  class="flex w-full min-w-0 items-center justify-between gap-1 rounded px-1 py-0.5 text-left font-mono text-xs text-foreground/90 transition-colors hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400"
                   :title="t('copyIp')"
                   @click.stop="handleCopyIp(vm.key, vm.ipInfo.primaryIp)"
                 >
@@ -899,7 +899,7 @@ const handleHeaderSort = (col) => {
                   <span class="flex shrink-0 items-center gap-0.5">
                     <span
                       v-if="vm.ipInfo.ipv4 && vm.ipInfo.ipv6"
-                      class="rounded bg-muted px-1 text-[9px] font-sans text-muted-foreground"
+                      class="rounded bg-muted px-1 text-xs font-sans text-muted-foreground"
                     >+v6</span>
                     <Icon
                       :icon="copiedKey === vm.key ? 'tabler:check' : 'tabler:copy'"
@@ -911,25 +911,28 @@ const handleHeaderSort = (col) => {
                 </button>
                 <span
                   v-else
-                  class="rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground"
+                  class="rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-xs font-medium text-muted-foreground"
                 >
                   {{ vm.ipInfo.stackLabel }}
                 </span>
                 <template #content>
-                  <div class="w-64 space-y-1 text-[11.5px]">
+                  <div class="w-64 space-y-1 text-xs">
                     <div class="flex items-center justify-between font-semibold">
                       <span>{{ t('colIpAddress') }}</span>
-                      <span v-if="copiedKey === vm.key" class="text-[11.5px] text-emerald-500">{{ t('copied') }}</span>
+                      <span v-if="copiedKey === vm.key" class="text-xs text-emerald-500">{{ t('copied') }}</span>
                     </div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div v-if="vm.expireInfo.configured">{{ t('expire') }} · {{ vm.expireInfo.date }}</div>
-                    <div v-if="vm.ipInfo.hasRealIp" class="space-y-0.5 border-t border-border/60 pt-1 font-mono text-[11.5px]">
+                    <div v-if="vm.ipInfo.hasRealIp" class="space-y-0.5 border-t border-border/60 pt-1 font-mono text-xs">
                       <div v-if="vm.ipInfo.ipv4">IPv4: {{ vm.ipInfo.ipv4 }}</div>
                       <div v-if="vm.ipInfo.ipv6" class="break-all">IPv6: {{ vm.ipInfo.ipv6 }}</div>
-                      <div class="pt-0.5 font-sans text-[11.5px] text-muted-foreground">{{ t('copyIp') }}</div>
+                      <div class="pt-0.5 font-sans text-xs text-muted-foreground">{{ t('copyIp') }}</div>
                     </div>
-                    <div v-else class="border-t border-border/60 pt-1">
-                      IPv4: {{ vm.ipInfo.hasV4 ? '✓' : '✗' }} · IPv6: {{ vm.ipInfo.hasV6 ? '✓' : '✗' }}
+                    <div v-else class="flex items-center gap-1 border-t border-border/60 pt-1">
+                      <span>IPv4:</span>
+                      <Icon :icon="vm.ipInfo.hasV4 ? 'tabler:check' : 'tabler:x'" width="12" height="12" class="inline shrink-0" />
+                      <span>· IPv6:</span>
+                      <Icon :icon="vm.ipInfo.hasV6 ? 'tabler:check' : 'tabler:x'" width="12" height="12" class="inline shrink-0" />
                     </div>
                   </div>
                 </template>
@@ -939,9 +942,9 @@ const handleHeaderSort = (col) => {
             <!-- Join Time (Pure blank if missing) -->
             <template v-else-if="col.key === 'joinTime'">
               <HoverTooltip v-if="vm.joinDateText" placement="top">
-                <span class="truncate text-[11.5px] text-muted-foreground">{{ vm.joinDateText }}</span>
+                <span class="truncate text-xs text-muted-foreground">{{ vm.joinDateText }}</span>
                 <template #content>
-                  <div class="w-56 space-y-1 text-[11.5px]">
+                  <div class="w-56 space-y-1 text-xs">
                     <div class="font-semibold">{{ t('colJoinTime') }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div class="border-t border-border/60 pt-1">{{ formatDateTime(vm.joinTs) }}</div>
@@ -954,13 +957,13 @@ const handleHeaderSort = (col) => {
             <template v-else-if="col.key === 'osKernel'">
               <HoverTooltip v-if="vm.server.os || vm.server.kernel_version" placement="top" class="w-full">
                 <div class="flex w-full min-w-0 flex-col justify-center">
-                  <span class="truncate text-[11.5px] text-foreground/85">{{ vm.server.os || vm.osName }}</span>
-                  <span v-if="vm.server.kernel_version" class="mt-0.5 truncate text-[11.5px] text-muted-foreground">
+                  <span class="truncate text-xs text-foreground/85">{{ vm.server.os || vm.osName }}</span>
+                  <span v-if="vm.server.kernel_version" class="mt-0.5 truncate text-xs text-muted-foreground">
                     {{ vm.server.kernel_version }}
                   </span>
                 </div>
                 <template #content>
-                  <div class="w-60 space-y-1 text-[11.5px]">
+                  <div class="w-60 space-y-1 text-xs">
                     <div class="font-semibold">{{ t('colOsKernel') }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div class="border-t border-border/60 pt-1">
@@ -980,16 +983,16 @@ const handleHeaderSort = (col) => {
                   <span
                     v-for="tag in vm.tags.slice(0, 2)"
                     :key="tag"
-                    class="truncate rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11.5px] text-muted-foreground"
+                    class="truncate rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground"
                   >
                     {{ tag }}
                   </span>
-                  <span v-if="vm.tags.length > 2" class="shrink-0 text-[11.5px] text-muted-foreground">
+                  <span v-if="vm.tags.length > 2" class="shrink-0 text-xs text-muted-foreground">
                     +{{ vm.tags.length - 2 }}
                   </span>
                 </div>
                 <template #content>
-                  <div class="w-56 space-y-1 text-[11.5px]">
+                  <div class="w-56 space-y-1 text-xs">
                     <div class="font-semibold">{{ t('colTags') }}</div>
                     <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
                     <div class="border-t border-border/60 pt-1">{{ vm.tags.join(' · ') }}</div>
@@ -1037,18 +1040,18 @@ const handleHeaderSort = (col) => {
                             ? 'bg-emerald-500'
                             : 'bg-slate-400'"
                     />
-                    <span class="truncate font-mono text-[11.5px] text-foreground/90">
+                    <span class="truncate font-mono text-xs text-foreground/90">
                       {{ String(vm.server.ddns.domain).split(',')[0].trim() }}
                     </span>
                     <span
                       v-if="String(vm.server.ddns.domain).split(',').filter(Boolean).length > 1"
-                      class="shrink-0 rounded bg-muted px-1 font-mono text-[9.5px] font-semibold text-muted-foreground"
+                      class="shrink-0 rounded bg-muted px-1 font-mono text-xs font-semibold text-muted-foreground"
                     >
                       +{{ String(vm.server.ddns.domain).split(',').filter(Boolean).length - 1 }}
                     </span>
                     <span
                       v-if="vm.server.ddns?.ip_drifted"
-                      class="shrink-0 rounded bg-amber-500/15 px-1 text-[9.5px] font-semibold text-amber-600 dark:text-amber-400"
+                      class="shrink-0 rounded bg-amber-500/15 px-1 text-xs font-semibold text-amber-600 dark:text-amber-400"
                     >
                       {{ t('ddnsDrifted') }}
                     </span>
@@ -1060,7 +1063,7 @@ const handleHeaderSort = (col) => {
                       class="shrink-0 text-rose-500"
                     />
                   </template>
-                  <span v-else class="truncate text-[11.5px] text-muted-foreground/75">
+                  <span v-else class="truncate text-xs text-muted-foreground/75">
                     {{ t('ddnsUnbound') }}
                   </span>
                 </button>
@@ -1129,7 +1132,7 @@ const handleHeaderSort = (col) => {
                   <Icon icon="tabler:edit" width="15" height="15" />
                 </button>
                 <template #content>
-                  <span class="whitespace-nowrap text-[11.5px]">{{ t('editNodeTip') }}</span>
+                  <span class="whitespace-nowrap text-xs">{{ t('editNodeTip') }}</span>
                 </template>
               </HoverTooltip>
             </template>

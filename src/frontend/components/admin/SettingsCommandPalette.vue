@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
             >
               <Icon icon="tabler:x" width="14" height="14" />
             </button>
-            <kbd class="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+            <kbd class="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-xs font-medium text-muted-foreground">
               Esc
             </kbd>
           </div>
@@ -194,7 +194,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-for="group in groupedResults" :key="group.label" class="mb-2 last:mb-0">
-              <div class="px-2.5 py-1.5 text-[11px] font-semibold text-muted-foreground">
+              <div class="px-2.5 py-1.5 text-xs font-semibold text-muted-foreground">
                 {{ group.label }} ({{ group.items.length }})
               </div>
               <button
@@ -221,7 +221,7 @@ onBeforeUnmount(() => {
                     <div class="text-xs font-semibold wrap-anywhere">
                       {{ currentLang === 'zh' ? item.titleZh : item.titleEn }}
                     </div>
-                    <div class="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    <div class="mt-0.5 truncate text-xs text-muted-foreground">
                       {{ currentLang === 'zh' ? item.pathZh : item.pathEn }}
                     </div>
                   </div>
@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
 
                 <div class="hidden shrink-0 items-center gap-2 sm:flex">
                   <span
-                    class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium"
+                    class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-xs font-medium"
                     :class="badgeMeta(item.badgeType).cls"
                   >
                     <Icon v-if="badgeMeta(item.badgeType).lock" icon="tabler:lock" width="10" height="10" />
@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Keyboard Navigation Footer -->
-          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
             <span>{{ t('cmdkFooterNav') }}</span>
             <span class="hidden sm:inline">{{ t('cmdkFooterHint') }}</span>
           </div>

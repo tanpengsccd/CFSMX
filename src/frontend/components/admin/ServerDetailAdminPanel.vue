@@ -275,7 +275,7 @@ const assetSummaryText = computed(() => {
       <div class="flex items-center justify-between gap-2">
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
           <span
-            class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
+            class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium"
             :class="ddnsStatus.badgeClass"
           >
             <span class="size-1.5 shrink-0 rounded-full" :class="ddnsStatus.dotClass" />
@@ -291,9 +291,9 @@ const assetSummaryText = computed(() => {
 
       <!-- Bound Domains Section -->
       <div class="space-y-1.5">
-        <div class="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{{ t('ddnsBoundDomainsLabel') }}</span>
-          <span v-if="boundDomains.length > 0" class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums">
+          <span v-if="boundDomains.length > 0" class="rounded bg-muted px-1.5 py-0.5 text-xs font-semibold tabular-nums">
             {{ boundDomains.length }}
           </span>
         </div>
@@ -303,7 +303,7 @@ const assetSummaryText = computed(() => {
             :key="domain"
             type="button"
             :title="t('ddnsClickToCopyDomain')"
-            class="cf-chip-btn inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-muted/45 px-2 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 active:scale-[0.98] dark:hover:text-emerald-400"
+            class="cf-chip-btn inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-muted/45 px-2 py-1 font-mono text-xs text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 active:scale-[0.98] dark:hover:text-emerald-400"
             @click="copyValue(`domain:${domain}`, domain)"
           >
             <span class="min-w-0 truncate">{{ domain }}</span>
@@ -316,14 +316,14 @@ const assetSummaryText = computed(() => {
             />
           </button>
         </div>
-        <p v-else class="rounded-lg border border-dashed border-border/70 bg-muted/25 px-2.5 py-2 text-[11px] text-muted-foreground">
+        <p v-else class="rounded-lg border border-dashed border-border/70 bg-muted/25 px-2.5 py-2 text-xs text-muted-foreground">
           {{ t('ddnsUnboundHint') }}
         </p>
       </div>
 
       <!-- Key Parameters & Sync Telemetry -->
       <div v-if="showDdnsDetails" class="space-y-2 border-t border-border/50 pt-2.5">
-        <div class="grid grid-cols-[9em_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[11.5px]">
+        <div class="grid grid-cols-[9em_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
           <span class="shrink-0 text-muted-foreground">{{ t('ddnsRecordTypeLabel') }}</span>
           <span class="font-mono font-medium text-foreground">{{ ddnsRecordTypeText }}</span>
 
@@ -348,7 +348,7 @@ const assetSummaryText = computed(() => {
             <span class="min-w-0">
               <button
                 type="button"
-                class="cf-chip-btn inline-flex max-w-full cursor-pointer items-center gap-1 rounded border border-border/70 bg-muted/45 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
+                class="cf-chip-btn inline-flex max-w-full cursor-pointer items-center gap-1 rounded border border-border/70 bg-muted/45 px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
                 @click="copyValue('zone_id', ddns.zone_id)"
               >
                 <span class="truncate">{{ ddns.zone_id }}</span>
@@ -370,9 +370,9 @@ const assetSummaryText = computed(() => {
 
           <template v-if="hasSyncedIpInfo">
             <span class="shrink-0 text-muted-foreground">{{ t('ddnsLastSyncedIpLabel') }}</span>
-            <div class="min-w-0 space-y-1 font-mono text-[11px]">
+            <div class="min-w-0 space-y-1 font-mono text-xs">
               <div v-if="ddnsSyncedIpv4 || ipv4Drifted" class="flex flex-wrap items-center gap-1">
-                <span class="rounded bg-muted px-1 py-0.5 text-[9.5px] font-sans text-muted-foreground">v4</span>
+                <span class="rounded bg-muted px-1 py-0.5 text-xs font-sans text-muted-foreground">v4</span>
                 <template v-if="ipv4Drifted">
                   <span class="font-semibold text-amber-700 dark:text-amber-300" :title="t('ddnsReportedIpLabel')">
                     {{ serverIp.ipv4 || '--' }}
@@ -381,7 +381,7 @@ const assetSummaryText = computed(() => {
                   <span class="text-muted-foreground line-through" :title="t('ddnsSyncedIpLabel')">
                     {{ ddnsSyncedIpv4 || '--' }}
                   </span>
-                  <span class="rounded bg-amber-500/15 px-1 py-0.5 font-sans text-[9.5px] font-semibold text-amber-700 dark:text-amber-300">
+                  <span class="rounded bg-amber-500/15 px-1 py-0.5 font-sans text-xs font-semibold text-amber-700 dark:text-amber-300">
                     {{ t('ddnsDrifted') }}
                   </span>
                 </template>
@@ -389,7 +389,7 @@ const assetSummaryText = computed(() => {
               </div>
 
               <div v-if="ddnsSyncedIpv6 || ipv6Drifted" class="flex flex-wrap items-center gap-1">
-                <span class="rounded bg-muted px-1 py-0.5 text-[9.5px] font-sans text-muted-foreground">v6</span>
+                <span class="rounded bg-muted px-1 py-0.5 text-xs font-sans text-muted-foreground">v6</span>
                 <template v-if="ipv6Drifted">
                   <span class="break-all font-semibold text-amber-700 dark:text-amber-300" :title="t('ddnsReportedIpLabel')">
                     {{ serverIp.ipv6 || '--' }}
@@ -398,7 +398,7 @@ const assetSummaryText = computed(() => {
                   <span class="break-all text-muted-foreground line-through" :title="t('ddnsSyncedIpLabel')">
                     {{ ddnsSyncedIpv6 || '--' }}
                   </span>
-                  <span class="rounded bg-amber-500/15 px-1 py-0.5 font-sans text-[9.5px] font-semibold text-amber-700 dark:text-amber-300">
+                  <span class="rounded bg-amber-500/15 px-1 py-0.5 font-sans text-xs font-semibold text-amber-700 dark:text-amber-300">
                     {{ t('ddnsDrifted') }}
                   </span>
                 </template>
@@ -411,7 +411,7 @@ const assetSummaryText = computed(() => {
         <!-- Last Error Alert -->
         <div
           v-if="ddns.last_error"
-          class="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-700 dark:text-rose-300"
+          class="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-700 dark:text-rose-300"
         >
           <Icon icon="tabler:alert-circle" width="14" height="14" class="mt-0.5 shrink-0 text-rose-500" />
           <span class="min-w-0 break-words font-mono">{{ ddns.last_error }}</span>
@@ -448,7 +448,7 @@ const assetSummaryText = computed(() => {
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-emerald-500/45 hover:bg-emerald-500/10 hover:text-emerald-600 active:scale-[0.97] dark:hover:text-emerald-400"
+          class="ml-auto inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-emerald-500/45 hover:bg-emerald-500/10 hover:text-emerald-600 active:scale-[0.97] dark:hover:text-emerald-400"
           @click="emit('copy-cmd', server)"
         >
           <Icon icon="tabler:terminal-2" width="13" height="13" />
@@ -456,7 +456,7 @@ const assetSummaryText = computed(() => {
         </button>
         <button
           type="button"
-          class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-emerald-500/45 hover:bg-emerald-500/10 hover:text-emerald-600 active:scale-[0.97] dark:hover:text-emerald-400"
+          class="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-emerald-500/45 hover:bg-emerald-500/10 hover:text-emerald-600 active:scale-[0.97] dark:hover:text-emerald-400"
           @click="emit('edit-server', server)"
         >
           <Icon icon="tabler:edit" width="13" height="13" />
@@ -465,7 +465,7 @@ const assetSummaryText = computed(() => {
       </div>
 
       <!-- Status & Policy Badges Strip -->
-      <div class="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
         <span
           v-if="server.server_group"
           class="inline-flex items-center gap-1 rounded-md border border-border/75 bg-muted/50 px-2 py-0.5 font-medium text-foreground"
@@ -529,10 +529,10 @@ const assetSummaryText = computed(() => {
       </div>
 
       <!-- Protocol Diagnostics & Node Configuration Grid -->
-      <div class="grid grid-cols-[9em_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t border-border/50 pt-2.5 text-[11.5px]">
+      <div class="grid grid-cols-[9em_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t border-border/50 pt-2.5 text-xs">
         <!-- Report Protocol -->
         <span class="shrink-0 text-muted-foreground">{{ t('adminDetailProtocolLabel') }}</span>
-        <div class="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-[11px]">
+        <div class="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-xs">
           <span class="rounded bg-muted/70 px-1.5 py-0.5 text-foreground">
             <span class="font-sans text-muted-foreground">{{ t('modeConfigured') }}:</span> {{ protocol.configured }}
           </span>
@@ -547,25 +547,25 @@ const assetSummaryText = computed(() => {
         <!-- Fallback Reason (only when present) -->
         <template v-if="protocol.fallbackReason">
           <span class="shrink-0 text-muted-foreground">{{ t('fallbackReason') }}</span>
-          <div class="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-800 break-words dark:text-amber-200">
+          <div class="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 break-words dark:text-amber-200">
             {{ protocol.fallbackReason }}
           </div>
         </template>
 
         <!-- Intervals -->
         <span class="shrink-0 text-muted-foreground">{{ t('adminDetailIntervalsLabel') }}</span>
-        <span class="font-mono text-[11px] font-medium text-foreground">{{ intervalsSummary }}</span>
+        <span class="font-mono text-xs font-medium text-foreground">{{ intervalsSummary }}</span>
 
         <!-- Ping / Interface -->
         <span class="shrink-0 text-muted-foreground">{{ t('adminDetailPingNetLabel') }}</span>
-        <span class="font-mono text-[11px] font-medium text-foreground">
+        <span class="font-mono text-xs font-medium text-foreground">
           {{ pingModeLabel }}<template v-if="server.interface"> · {{ server.interface }}</template>
         </span>
 
         <!-- Traffic Policy -->
         <template v-if="showTrafficPolicy">
           <span class="shrink-0 text-muted-foreground">{{ t('adminDetailTrafficPolicyLabel') }}</span>
-          <div class="min-w-0 space-y-1 text-[11px]">
+          <div class="min-w-0 space-y-1 text-xs">
             <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span class="font-medium text-foreground">{{ trafficCalcLabel }}</span>
               <span v-if="trafficAlertPct > 0" class="text-muted-foreground">
@@ -591,7 +591,7 @@ const assetSummaryText = computed(() => {
             <span v-if="adminExpireInfo.configured">
               {{ adminExpireInfo.date }}
               <span
-                class="text-[11px]"
+                class="text-xs"
                 :class="adminExpireInfo.status === 'expired'
                   ? 'text-rose-600 dark:text-rose-400'
                   : adminExpireInfo.status === 'warning'
@@ -614,7 +614,7 @@ const assetSummaryText = computed(() => {
       <!-- Progressive Disclosure 1: Private CMDB Asset Meta (Collapsed by Default) -->
       <CollapsibleSection id="admin_cmdb" data-admin-cmdb-details="true" :title="t('assetMetaTitle')" :subtitle="assetSummaryText" icon="tabler:database-cog">
 
-        <div class="space-y-2 border-t border-border/50 px-3 py-2.5 text-[11.5px]">
+        <div class="space-y-2 border-t border-border/50 px-3 py-2.5 text-xs">
           <template v-if="hasAssetMeta">
             <div class="grid grid-cols-[6.5em_minmax(0,1fr)] gap-x-3 gap-y-1.5">
               <template v-if="assetMeta.provider">
@@ -643,7 +643,7 @@ const assetSummaryText = computed(() => {
                   <button
                     type="button"
                     :title="t('adminDetailCopySshTip')"
-                    class="cf-chip-btn inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-background/80 px-2 py-1 font-mono text-[11px] text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 active:scale-[0.98] dark:hover:text-emerald-400"
+                    class="cf-chip-btn inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-background/80 px-2 py-1 font-mono text-xs text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 active:scale-[0.98] dark:hover:text-emerald-400"
                     @click="copyValue('ssh_cmd', sshCommand)"
                   >
                     <span class="min-w-0 truncate">{{ sshCommand }}</span>
@@ -665,12 +665,12 @@ const assetSummaryText = computed(() => {
                   :href="safePanelUrl"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="cf-chip-btn inline-flex min-w-0 items-center gap-1 break-all font-mono text-[11px] text-emerald-600 hover:underline dark:text-emerald-400"
+                  class="cf-chip-btn inline-flex min-w-0 items-center gap-1 break-all font-mono text-xs text-emerald-600 hover:underline dark:text-emerald-400"
                 >
                   <span class="truncate">{{ safePanelUrl }}</span>
                   <Icon icon="tabler:external-link" width="12" height="12" class="shrink-0" />
                 </a>
-                <span v-else class="min-w-0 break-all font-mono text-[11px] text-muted-foreground">{{ assetMeta.panel_url }}</span>
+                <span v-else class="min-w-0 break-all font-mono text-xs text-muted-foreground">{{ assetMeta.panel_url }}</span>
               </template>
 
               <template v-if="assetMeta.renewal_url">
@@ -680,22 +680,22 @@ const assetSummaryText = computed(() => {
                   :href="safeRenewalUrl"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="cf-chip-btn inline-flex min-w-0 items-center gap-1 break-all font-mono text-[11px] text-emerald-600 hover:underline dark:text-emerald-400"
+                  class="cf-chip-btn inline-flex min-w-0 items-center gap-1 break-all font-mono text-xs text-emerald-600 hover:underline dark:text-emerald-400"
                 >
                   <span class="truncate">{{ safeRenewalUrl }}</span>
                   <Icon icon="tabler:external-link" width="12" height="12" class="shrink-0" />
                 </a>
-                <span v-else class="min-w-0 break-all font-mono text-[11px] text-muted-foreground">{{ assetMeta.renewal_url }}</span>
+                <span v-else class="min-w-0 break-all font-mono text-xs text-muted-foreground">{{ assetMeta.renewal_url }}</span>
               </template>
             </div>
 
             <div v-if="extraJsonFormatted" class="space-y-1 pt-1">
-              <div class="text-[11px] text-muted-foreground">{{ t('assetMetaExtraJson') }}</div>
-              <pre class="max-h-36 overflow-auto rounded-md border border-border/60 bg-background/75 p-2 font-mono text-[10.5px] leading-relaxed text-foreground">{{ extraJsonFormatted }}</pre>
+              <div class="text-xs text-muted-foreground">{{ t('assetMetaExtraJson') }}</div>
+              <pre class="max-h-36 overflow-auto rounded-md border border-border/60 bg-background/75 p-2 font-mono text-xs leading-relaxed text-foreground">{{ extraJsonFormatted }}</pre>
             </div>
           </template>
 
-          <p v-else class="text-[11px] text-muted-foreground">
+          <p v-else class="text-xs text-muted-foreground">
             {{ t('adminDetailAssetEmptyHint') }}
           </p>
         </div>
@@ -705,7 +705,7 @@ const assetSummaryText = computed(() => {
       <CollapsibleSection id="admin_danger" data-admin-danger-details="true" :title="t('dangerArea')" :subtitle="t('adminDetailDangerSummary')" icon="tabler:alert-triangle">
 
         <div class="flex flex-wrap items-center justify-between gap-2.5 border-t border-rose-500/20 px-3 py-2.5">
-          <p class="min-w-0 flex-1 text-[11px] leading-relaxed text-rose-700/90 dark:text-rose-200/90">
+          <p class="min-w-0 flex-1 text-xs leading-relaxed text-rose-700/90 dark:text-rose-200/90">
             {{ t('deleteServerWarn') }}
           </p>
           <button

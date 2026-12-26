@@ -1,28 +1,60 @@
 ---
 name: 'CFSM Emerald Light Gen-2'
-title: 'CFSM Emerald Light Gen-2'
-version: 1.2.0
+description: 'CFSMX 多服务器监控与 Cloudflare All-in-One 管理控制台共享设计系统，覆盖浅色与深色模式，并与 Google Stitch 全局设计系统 Verdant Core 对齐。'
+title: 'CFSM Emerald Light Gen-2 v1.3.0 · Aligned with Google Stitch Global Design System: Verdant Core (assets/4131425679880826882)'
+version: 1.3.0
+globalDesignSystem:
+  name: 'Verdant Core'
+  assetId: 'assets/4131425679880826882'
 colors:
-  primary: '#059669'
-  on-primary: '#000000'
-  primary-hover: '#06ad79'
-  secondary: '#5b5f62'
-  accent: '#f59e0b'
-  neutral: '#f8f9fa'
-  surface: '#1e293b'
-  on-surface: '#f8fafc'
-  on-surface-variant: '#94a3b8'
-  surface-dim: '#0f172a'
-  surface-container: '#334155'
-  background: '#0f172a'
-  text-primary: '#f8fafc'
-  text-secondary: '#94a3b8'
-  text-muted: '#64748b'
-  border: '#334155'
-  outline: '#334155'
-  border-subtle: '#1e293b'
-  error: '#ef4444'
-  success: '#10b981'
+  primary: '#047857'
+  on-primary: '#ffffff'
+  primary-hover: '#065f46'
+  primary-dark: '#10b981'
+  on-primary-dark: '#04241a'
+  secondary: '#526071'
+  accent: '#eef7f3'
+  on-accent: '#065f46'
+  accent-dark: '#0f2922'
+  on-accent-dark: '#6ee7b7'
+  neutral: '#fbfcfd'
+  surface: '#ffffff'
+  on-surface: '#0b0e14'
+  on-surface-variant: '#526071'
+  surface-dim: '#eef0f4'
+  surface-container: '#eef0f4'
+  background: '#fbfcfd'
+  background-dark: '#090c12'
+  surface-dark: '#121720'
+  popover-dark: '#161c27'
+  text-primary: '#0b0e14'
+  text-primary-dark: '#f4f6f9'
+  text-secondary: '#526071'
+  text-secondary-dark: '#94a3b8'
+  text-muted: '#526071'
+  border: '#e2e5eb'
+  border-dark: '#222936'
+  border-control: '#828fa1'
+  border-control-dark: '#5c6c84'
+  outline: '#e2e5eb'
+  border-subtle: '#eef0f4'
+  border-subtle-dark: '#1c2330'
+  error: '#cd1526'
+  error-hover: '#b00007'
+  error-dark: '#ff6362'
+  error-hover-dark: '#ff7c77'
+  warning: '#92400e'
+  warning-soft: '#fef3c7'
+  warning-dark: '#fbbf24'
+  warning-soft-dark: '#2d210a'
+  success: '#047857'
+  success-soft: '#ecfdf5'
+  success-dark: '#10b981'
+  success-soft-dark: '#0e2c23'
+  info: '#0369a1'
+  info-soft: '#eff6ff'
+  info-dark: '#38bdf8'
+  info-soft-dark: '#0f2233'
 typography:
   display-lg:
     fontFamily: 'Geist'
@@ -56,12 +88,12 @@ typography:
     lineHeight: 1.3
   body-md:
     fontFamily: 'Geist'
-    fontSize: 16px
+    fontSize: 14px
     fontWeight: 400
     lineHeight: 1.5
   body-sm:
     fontFamily: 'Geist'
-    fontSize: 14px
+    fontSize: 13px
     fontWeight: 400
     lineHeight: 1.5
   label-sm:
@@ -69,12 +101,17 @@ typography:
     fontSize: 12px
     fontWeight: 500
     lineHeight: 1.5
+  mono-sm:
+    fontFamily: 'JetBrains Mono'
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 1.5
 rounded:
-  sm: 2px
-  DEFAULT: 4px
-  md: 6px
-  lg: 8px
-  xl: 12px
+  sm: 6px
+  DEFAULT: 8px
+  md: 8px
+  lg: 12px
+  xl: 16px
   full: 9999px
 spacing:
   unit: 8px
@@ -86,58 +123,69 @@ spacing:
 motion:
   fast:
     duration: 150ms
-    timingFunction: ease-out
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
   standard:
-    duration: 250ms
-    timingFunction: ease-in-out
+    duration: 240ms
+    timingFunction: cubic-bezier(0.23, 1, 0.32, 1)
 ---
 
-# CFSM Emerald Light Gen-2
+# CFSM Emerald Light Gen-2 v1.3.0 · Aligned with Google Stitch Global Design System: Verdant Core (`assets/4131425679880826882`)
 
-唯一设计源为 [Google Stitch 项目](https://stitch.google.com/projects/12759568053391743449)。上方保留项目的颜色、Geist 字阶、圆角、间距与动效。管理端通过 [主题样式](src/frontend/styles/main.css) 适配浅深模式，禁止组件自行决定页面底色。
+唯一设计源为 [Google Stitch 项目](https://stitch.google.com/projects/12759568053391743449) 与全局设计系统 `Verdant Core`（`assets/4131425679880826882`）。本文件（`.stitch/DESIGN.md`）为 CFSMX 仓内唯一设计真源，管理端与监控看板通过 [主题样式](../src/frontend/styles/main.css) 消费单源语义变量，禁止组件自行决定页面底色或偏离色阶。
 
-| CSS 变量 | 浅色 OKLCH | 深色 OKLCH | 用途 |
-| --- | --- | --- | --- |
-| --background | 0.99 0.002 247 | 0.135 0.008 265 | 页面和输入底色 |
-| --card | 1 0 0 | 0.185 0.009 265 | 卡片和次按钮 |
-| --popover | 1 0 0 | 0.21 0.011 265 | 菜单与深色吸顶层 |
-| --foreground | 0.145 0.008 265 | 0.97 0.004 260 | 正文 |
-| --muted-foreground | 0.51 0.014 265 | 0.68 0.014 265 | 常驻说明 |
-| --border | 0.915 0.006 260 | 1 0 0 / 10% | 分隔与描边 |
+## Verdant Core Token Mapping (Light & Dark)
 
-## 管理端组件
+| 语义角色 | Stitch `Verdant Core` 角色 | 浅色 Token（Light） | 深色 Token（Dark） | 对比度与约束 |
+| :--- | :--- | :--- | :--- | :--- |
+| 画布背景 | `background` / `background-dark` | `--background: #fbfcfd` | `--background: #090c12` | 冷白/曜石蓝灰，禁用纯黑 `#000000` |
+| 主卡片表面 | `surface` / `surface-dark` | `--card: #ffffff` | `--card: #121720` | 与画布保持明确阶梯与 `1px` 边框 |
+| 浮层/弹出面 | `surface-container-lowest` / `popover-dark` | `--popover: #ffffff` | `--popover: #161c27` | 浅色配双层柔和投影，深色逐级提亮 |
+| 主强调与主按钮 | `primary-container` / `primary-dark` | `--primary: #047857` / `--primary-foreground: #ffffff` | `--primary: #10b981` / `--primary-foreground: #04241a` | 浅色 `5.48:1`、深色 `6.51:1`，全屏至多 1 个实心 Primary |
+| 轻翡翠选中面 | `accent` / `on-accent` | `--accent: #eef7f3` / `--accent-foreground: #065f46` | `--accent: #0f2922` / `--accent-foreground: #6ee7b7` | 用于激活导航、分段选中与温和高亮 |
+| 正文与次要文字 | `text-primary` / `text-secondary` | `--foreground: #0b0e14` / `--muted-foreground: #526071` | `--foreground: #f4f6f9` / `--muted-foreground: #94a3b8` | 全部正文与辅字 ≥ `4.5:1`，业务辅字最小 `12px` |
+| 分隔与控件边框 | `border` / `border-control` | `--border: #e2e5eb` / `--border-control: #828fa1` | `--border: #222936` / `--border-control: #5c6c84` | 控件边框四面 ≥ `3.2:1` 非文本对比度 |
+| 状态四态色 | `success` / `warning` / `error` / `info` | `#047857` / `#92400e` / `#cd1526` / `#0369a1` | `#10b981` / `#fbbf24` / `#ff6362` / `#38bdf8` | 成对声明浅/深软底，状态辅以文字与图标 |
 
-沿 8px 网格排布，控件间距 8px，区块内边距 16–24px。Geist 正文 14–16px，说明至少 12px，紧凑拓扑内的标记可缩小。反馈使用 150ms ease-out，布局过渡约 250ms ease-in-out，尊重减弱动态效果偏好。
+## 五大核心组件原语与管理端规范
 
-- 单屏最多一个实心主按钮，使用 rounded-lg bg-emerald-600。次按钮用 action、rounded-lg border border-border bg-card。输入用 setting-input、rounded-lg border border-input bg-background，保留键盘焦点环。
-- Switch 用 rounded-full 翡翠胶囊表示功能开关。StitchCheckbox 用 rounded-md、白色勾和原生键盘语义，适用于确认与多选。SegmentedControl 处理互斥选项和方向键导航。
-- CollapsibleSection 用 rounded-xl border border-border bg-card，Grid 0fr 到 1fr，收起时 inert，箭头同步旋转。真实业务依赖用 LockedControlGuard 解释原因和下一步，令牌缺权允许先配置。
-- DependencyChips 用 text-xs 标识依赖，体检统一 rounded-xl border 状态卡。Emerald、Amber、Rose 搭配图标与文字表达就绪、待处理和拒绝，深色用浅前景。
-- SecretField 仅显示已保存凭据的首尾掩码，敏感字段使用 write-only。DdnsDomainTagInput 负责多域名分隔、校验和标签删除。
-- DangerConfirmModal 集中管理危险操作、影响说明和输入确认。StorageMeter 用 text-xs tabular-nums 展示容量与告警。字段帮助用 hint 常驻展示，禁止问号悬浮提示。
+沿 8px 网格排布，控件间距 8px，区块内边距 16–24px。Geist 正文 14–16px，全部业务说明、角标与辅助标签字号严格 `>= 12px`（仅 SVG 拓扑图内部坐标系文字除外）。反馈使用 `150ms cubic-bezier(0.23, 1, 0.32, 1)`，布局过渡约 `240ms`，全量尊重 `prefers-reduced-motion`。
+
+- **单屏单 Primary**：单屏最多一个实心主按钮，使用 `bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950`（对齐 `--primary: #047857`）。次按钮用 `.action`（桌面统一 `36px` 基线高）。输入用 `.setting-input`，保留键盘焦点环。
+- **1. 大容器折叠（`CollapsibleSection`）**：采用 CSS Grid `0fr ↔ 1fr` 平滑过渡 + 收起态 `inert` + 展开态 `overflow: visible`（防内部菜单/浮层被裁）+ 可选 `storageKey` 持久化 + `reveal-setting` 冒泡自动展开；大容器外框采用 `overflow-clip bg-clip-padding` 防止四角漏色。
+- **2. 分段单选（`SegmentedControl`）**：严禁硬编码 `self-start` 破坏父级对齐；统一 `36px`（紧凑 `32px`）外框基线高度，文字 `>= 12px`，`role="radiogroup"` / `role="radio"` 与方向键循环，移动端热区 `>= 44px`。
+- **3. 下拉选择器（`SelectMenu`）**：全仓零原生 `<select>`；采用视口确定长度 `min(Npx, calc(100vw - 32px))` 破除 `w-fit` 祖先锁宽掉行；超过 `6` 项自动启用带中文 IME 保护的防抖模糊搜索；面板经 `Teleport to="body"` 逃逸裁剪容器。
+- **4. 统一浮层栈（`useStackedModalLayer` + `ModalDialog`）**：模块级唯一 LIFO 浮层栈，捕获阶段 `Escape` 仅关栈顶一层，引用计数滚动锁防泄漏；**跨路由跳转与浏览器后退（`popstate`）自动关闭全部残留浮层/抽屉并释放滚动锁与 `inert`**。
+- **5. 底部提示栈（`BottomStack`）**：统一协调 Toast 与底部安全区 `env(safe-area-inset-bottom)`；弹窗开启时底部/右下角避让弹窗右上角 `×` 关闭键，`sameModal` 走紧凑自动消退模式。
+- **其余共享原语**：`Switch`（翡翠胶囊开关）、`StitchCheckbox`（确认与多选）、`LockedControlGuard`（真实 `disabled`/`inert` 阻断键盘穿透）、`DependencyChips`、`SecretField`（首尾掩码、write-only）、`DdnsDomainTagInput`、`StorageMeter`、`DangerConfirmModal`（非破坏性增量开通确认必须显式传 `undoable: false`，严禁误入延迟撤回队列；严禁原生 `window.confirm`）。
+
+## Scoped CSS 与静态 QA 机器门禁
+
+- **Scoped CSS 安全红线**：Vue `<style scoped>` 块内严禁编写 `:global(...)` 后代选择器；暗色覆盖或全局动效独立写入非 scoped `<style>` 并携带明确组件语义类前缀。
+- **全仓 100% AST 门禁**：递归扫描全部 `src/frontend/**/*.{vue,js}`，强制拦截原生 `<select>` / `<details>` / `<progress>`、裸 Unicode UI 图标、`<style scoped>` `:global(...)` 泄漏、业务辅字 `< 12px`、原生 `window.confirm`、非破坏性开通确认漏传 `undoable: false` 及绕过确认弹窗直调 `onConfirm()`。
+- **全路由 × 7 视口几何门禁**：Playwright 实测 `1440/1280/1150/1024/768/390/320` + `844×390` 横屏的 `getBoundingClientRect()`，强制顶栏 0 重叠/0 右裁、表单单行不掉行、行内操作钮 0 右裁、移动热区 `>= 44×44px`、零 Console/Page/HTTP 错误与零外部 CDN 请求。
 
 ## Elevation & Depth · 表面纵深
 
 | 层级 | 场景 | 浅色 | 深色 |
 | --- | --- | --- | --- |
-| 0 | 页面底色 | --background | --background |
-| 1 | 内联卡片、静止拓扑 | --card、细边框、shadow-sm | --card、低透明度亮边 |
+| 0 | 页面底色 | `--background` (`#fbfcfd`) | `--background` (`#090c12`) |
+| 1 | 内联卡片、静止拓扑 | `--card` (`#ffffff`)、细边框、shadow-sm | `--card` (`#121720`)、低透明度亮边 |
 | 2 | 吸顶拓扑、筛选条、吸底保存栏 | 高不透明度表面、描边与定向投影 | 高阶表面、亮边环与深色投影 |
-| 3 | 菜单与弹层 | --popover、shadow-lg | --popover、亮边、shadow-lg 与 dark:shadow-black/50 |
+| 3 | 菜单与弹层 | `--popover` (`#ffffff`)、shadow-lg | `--popover` (`#161c27`)、亮边、shadow-lg 与 dark:shadow-black/50 |
 
-[浮动拓扑](src/frontend/components/admin/CloudflareArchitectureDiagram.vue)（Floating Sticky Dock）与顶栏留 **8px** 呼吸缝。首帧同步测高，尺寸变动时重算，跳转使用同一偏移。缝隙和上圆角后方铺画布底色。内边距左右 16px，sm 起 20px，与下方分区对齐。视口高度不超过 480px 时，拓扑随表单滚动，跳转只避开顶栏。
+[浮动拓扑](../src/frontend/components/admin/CloudflareArchitectureDiagram.vue)（Floating Sticky Dock）与顶栏留 **8px** 呼吸缝。首帧同步测高，尺寸变动时重算，跳转使用同一偏移。缝隙和上圆角后方铺画布底色。内边距左右 16px，sm 起 20px，与下方分区对齐。视口高度不超过 480px 时，拓扑随表单滚动，跳转只避开顶栏。
 
 吸顶时标记 `data-stuck="true"`，展开和收起均保留立体边界。边框、表面和阴影用 200ms ease-out，减弱动态效果时取消过渡。
 
-- 浅色用 95% --card、1px 冷灰环（5%）和双层冷灰投影 `0 14px 32px -8px rgb(15 23 42 / 16%), 0 4px 12px -4px rgb(15 23 42 / 8%)`。
-- 深色从 --card 提亮到 95% --popover，叠加 15% 白边、10% 白环与双层暗投影 `0 18px 38px -8px rgb(0 0 0 / 72%), 0 4px 14px -4px rgb(0 0 0 / 48%)`。
-- [保存栏](src/frontend/components/admin/AdminSettingsView.vue)向上投影，顶边清晰。跟随表单宽度和边距，Cloudflare 上限 1280px，其他页 880px。
+- 浅色用 95% `--card`、1px 冷灰环（5%）和双层冷灰投影 `0 14px 32px -8px rgb(15 23 42 / 16%), 0 4px 12px -4px rgb(15 23 42 / 8%)`。
+- 深色从 `--card` 提亮到 95% `--popover`，叠加 15% 白边、10% 白环与双层暗投影 `0 18px 38px -8px rgb(0 0 0 / 72%), 0 4px 14px -4px rgb(0 0 0 / 48%)`。
+- [保存栏](../src/frontend/components/admin/AdminSettingsView.vue)向上投影，顶边清晰。跟随表单宽度和边距，Cloudflare 上限 1280px，其他页 880px。
 
 ## Iconography · 图标与展开
 
-UI 图标唯一来源为 Tabler SVG。通过 [离线插件](scripts/local-icons.js)收集完整的 `tabler:*` 字面量，按访客端与管理端分包，禁止运行时外链图标和字体。禁止裸折叠符 `⌃⌄▴▾▸▼▶▲` 和裸图标 `🔒⚠⇄`。
+UI 图标唯一来源为 Tabler SVG。通过 [离线插件](../scripts/local-icons.js)收集完整的 `tabler:*` 字面量，按访客端与管理端分包，禁止运行时外链图标和字体。全仓严禁裸字符 UI 图标（`✓✔✕✗○●›↗ℹ⬡⚠▴▾▸▼▶▲⌃⌄🔒⇄`）。
 
-- 折叠按钮用 `aria-expanded` 标记状态，直接子元素使用 `tabler:chevron-down` 和 `.cf-chevron`，展开时旋转 180°。复用[全局折叠动画](src/frontend/styles/main.css)，收起时设 inert。禁用原生 `<details>`。
+- 折叠按钮用 `aria-expanded` 标记状态，直接子元素使用 `tabler:chevron-down` 和 `.cf-chevron`，展开时旋转 180°。复用[全局折叠动画](../src/frontend/styles/main.css)，收起时设 `inert`。禁用原生 `<details>`。
 - 进度条采用圆角轨道和语义色填充，禁用原生 `<progress>`。以 `role="progressbar"`、可读名称和数值范围保留辅助技术语义，超过上限仍显示实际用量。
 
 ## Interactive vs. Static · 操作与状态
@@ -195,7 +243,6 @@ UI 图标唯一来源为 Tabler SVG。通过 [离线插件](scripts/local-icons.
 | `system` | 系统信息 | `系统` 列头 | 移除系统列、在线时长与展开区 OS/内核/Agent 版本 | `os`, `kernel_version`, `agent_version`, `boot_time` |
 
 - **`速率 / 累计` 合并格智能半保留**：仅隐藏 `traffic` 时，游客列头切换为「实时速率」并彻底移除 `Σ` 累计行；仅隐藏 `rate` 时，游客列头切换为「开机累计」并彻底移除 `↑↓` 速率行（单侧隐藏时紧凑保存条内联给出温和提示「仅隐藏流量或带宽单侧时，另一侧仍可粗略估算」）；两者同时隐藏时整列彻底移除，严禁出现假 `0B` 或 `--C` 占位空洞。
-- **组件精准解冻授权**：仅针对本次 Item 133 授权精准解冻 [NodeList.vue](src/frontend/components/NodeList.vue)（合并格智能半保留、就地编辑态小眼睛与 `GPU` 列充足留白），不得破坏其他既有冻结约束与静态治理门禁。
 
 ### 6. 解除隐藏二次确认 + 单飞防重 + R2 静态快照生效提示
 

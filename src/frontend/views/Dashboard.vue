@@ -3,6 +3,7 @@ import { staticMode, refreshMs, refreshSnapshot } from '../utils/staticMode.js'
 import { LATENCY_TIMEFRAMES } from '../utils/constants.js'
 import { Icon } from '@iconify/vue'
 import ControlIcon from '../components/ui/ControlIcon.vue'
+import SelectMenu from '../components/ui/SelectMenu.vue'
 import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useAdminEditDeepLink } from '../composables/useAdminEditDeepLink.js'
 import { persistOrder } from '../utils/batchSelection.js'
@@ -95,6 +96,7 @@ const guestEditMode = ref(false)
 const guestPopoverOpen = ref(false)
 const guestHideTriggerRef = ref(null)
 const guestConfirmRef = ref(null)
+const actionConfirmRef = ref(null)
 const savedGuestHidden = ref([])
 const draftGuestHidden = ref([])
 const savingGuestHidden = ref(false)
@@ -158,7 +160,10 @@ const requestSaveGuestHidden = async () => {
     const confirmed = await guestConfirmRef.value.confirm(
       t('guestHideConfirmTitle'),
       names,
-      t('guestHideConfirmImpact')
+      t('guestHideConfirmImpact'),
+      '',
+      '',
+      { undoable: false }
     )
     if (!confirmed) return
   }
@@ -1065,8 +1070,16 @@ const handleSyncAllDdns = async () => {
     return
   }
   const confirmMsg = String(t('ddnsSyncAllConfirm') || '').replace('{count}', String(enabledCount))
-  if (typeof window !== 'undefined' && confirmMsg && !window.confirm(confirmMsg)) {
-    return
+  if (confirmMsg && actionConfirmRef.value?.confirm) {
+    const ok = await actionConfirmRef.value.confirm(
+      t('ddnsSyncAllBtn'),
+      `${enabledCount} ${t('onlineNodes')}`,
+      confirmMsg,
+      '',
+      '',
+      { undoable: false }
+    )
+    if (!ok) return
   }
   syncingAllDdns.value = true
   try {
@@ -1113,8 +1126,14 @@ const handleBatchDelete = async () => {
   const site = selectedApiIndex.value
   if (!batchMode.value || !targets.length) return
   const names = targets.map(s => s.name || s.id).join(' · ')
-  if (!window.confirm(`${t('batchDeleteBtn')} (${targets.length}) · ${t('siteNumber')} ${site + 1}
-${names}`)) return
+  if (!actionConfirmRef.value?.confirm) return
+  const ok = await actionConfirmRef.value.confirm(
+    t('batchDeleteBtn'),
+    `${targets.length} · ${names}`,
+    `${t('batchDeleteBtn')} (${targets.length}) · ${t('siteNumber')} ${site + 1}`,
+    'DELETE'
+  )
+  if (!ok) return
   const res = await adminPost({
     action: 'batch_delete',
     ids: targets.map(s => s.id)
@@ -1125,7 +1144,7 @@ ${names}`)) return
     return
   }
   selectedIds.value = []
-  showAdminToast(`${t('batchDeleteBtn')} ✓`, 'success')
+  showAdminToast(t('batchDeleteBtn'), 'success')
   await loadDashboard({ initial: false })
 }
 
@@ -1375,7 +1394,7 @@ const handleOpenEditServer = async (server) => {
         </div>
         <button
           type="button"
-          class="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-500/40 bg-background px-2.5 text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-300"
+          class="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-500/40 bg-background px-2.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/10 dark:text-amber-300"
           @click="handleGoCloudflareSettings"
         >
           <span>{{ t('navSettingsCloudflare') }}</span>
@@ -1452,12 +1471,12 @@ const handleOpenEditServer = async (server) => {
             </span>
             <button
               type="button"
-              class="rounded-md border border-border/70 bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+              class="rounded-md border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
               @click="handleToggleSelectAll"
             >
               {{ allSelected ? t('clearSelectionBtn') : t('selectAllBtn') }}
             </button>
-            <span class="hidden items-center gap-1 text-[11px] text-muted-foreground md:inline-flex">
+            <span class="hidden items-center gap-1 text-xs text-muted-foreground md:inline-flex">
               <Icon icon="tabler:grip-vertical" width="13" height="13" />
               <span>{{ canReorder ? t('dragSortHint') : t('sortLocked') }}</span>
             </span>
@@ -1471,7 +1490,7 @@ const handleOpenEditServer = async (server) => {
             <button
               type="button"
               :disabled="!selectedServersForBatch.length"
-              class="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950"
+              class="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950"
               @click="showBatchEditModal = true"
             >
               <Icon icon="tabler:pencil" width="13" height="13" />
@@ -1480,7 +1499,7 @@ const handleOpenEditServer = async (server) => {
             <button
               type="button"
               :disabled="!selectedServersForBatch.length"
-              class="inline-flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-45"
+              class="inline-flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-45"
               @click="handleBatchDelete"
             >
               <Icon icon="tabler:trash" width="13" height="13" />
@@ -1488,7 +1507,7 @@ const handleOpenEditServer = async (server) => {
             </button>
             <button
               type="button"
-              class="inline-flex h-7 items-center rounded-lg border border-border/70 bg-background px-2.5 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+              class="inline-flex h-7 items-center rounded-lg border border-border/70 bg-background px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
               @click="toggleBatchMode"
             >
               {{ t('exitBatchSortBtn') }}
@@ -1569,7 +1588,7 @@ const handleOpenEditServer = async (server) => {
                 <span
                   v-if="draftHiddenCount > 0"
                   data-hidden-count
-                  class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border px-1.5 text-[11px] font-semibold leading-none tabular-nums"
+                  class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border px-1.5 text-xs font-semibold leading-none tabular-nums"
                   :class="inlineEditActive
                     ? 'border-transparent bg-emerald-600/18 text-emerald-800 dark:bg-emerald-400/25 dark:text-emerald-200'
                     : 'border-border bg-muted text-muted-foreground'"
@@ -1602,13 +1621,19 @@ const handleOpenEditServer = async (server) => {
               <span>{{ t('guestPreviewBtn') }}</span>
             </button>
 
-            <label v-if="mergedSysConfig.show_three_net_details && !(isGuestView && effectiveGuestHidden.includes('probes'))" class="cf-latency-window inline-flex items-center gap-2 text-xs">
-              {{ t('latencyWindowLabel') }}
-              <select class="cf-select h-8 min-w-20 rounded-lg border border-input bg-card px-2" data-latency-window-select
-                :title="t('latencyWindowTip')" :value="latencyWindow" @change="setLatencyWindow($event.target.value)">
-                <option v-for="key in LATENCY_TIMEFRAMES" :key="key" :value="key">{{ key === 'now' ? t('latencyWindowNow') : key }}</option>
-              </select>
-            </label>
+            <div v-if="mergedSysConfig.show_three_net_details && !(isGuestView && effectiveGuestHidden.includes('probes'))" class="cf-latency-window inline-flex items-center gap-2 text-xs">
+              <span>{{ t('latencyWindowLabel') }}</span>
+              <SelectMenu
+                data-latency-window-select
+                size="sm"
+                :min-width="84"
+                :model-value="latencyWindow"
+                :aria-label="t('latencyWindowLabel')"
+                :title="t('latencyWindowTip')"
+                :options="LATENCY_TIMEFRAMES.map(key => ({ value: key, label: key === 'now' ? t('latencyWindowNow') : key }))"
+                @change="setLatencyWindow($event)"
+              />
+            </div>
           </div>
 
           <!-- 排序与故障优先 -->
@@ -1618,16 +1643,15 @@ const handleOpenEditServer = async (server) => {
           >
             <button type="button" class="h-full shrink-0 rounded-lg px-2 text-xs aria-pressed:bg-muted" :aria-pressed="faultsFirst"
               @click="faultsFirst = !faultsFirst">{{ t('faultsFirst') }}</button>
-            <select
-              :value="sortKey"
+            <SelectMenu
+              size="sm"
+              borderless
+              :min-width="112"
+              :model-value="sortKey"
               :aria-label="t('sortLabel')"
-              class="cf-select h-full min-w-0 bg-transparent pl-2.5 text-xs font-medium text-foreground focus:outline-none"
-              @change="e => selectSortKey(e.target.value)"
-            >
-              <option v-for="opt in sortOptions" :key="opt.key" :value="opt.key" class="bg-popover text-popover-foreground">
-                {{ opt.label }}
-              </option>
-            </select>
+              :options="sortOptions.map(opt => ({ value: opt.key, label: opt.label }))"
+              @change="selectSortKey($event)"
+            />
             <button
               type="button"
               class="inline-flex h-full w-7 shrink-0 items-center justify-center border-l border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1940,6 +1964,7 @@ const handleOpenEditServer = async (server) => {
         :confirm-label="t('guestHideConfirmBtn')"
         :confirm-disabled="savingGuestHidden"
       />
+      <DangerConfirmModal ref="actionConfirmRef" />
     </template>
   </main>
 </template>

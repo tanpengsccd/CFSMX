@@ -48,7 +48,7 @@ const submit = async () => {
       errorMsg.value = res.error
       return
     }
-    showAdminToast(`${name.value.trim()} ✓`, 'success')
+    showAdminToast(`${name.value.trim()} · ${t('saveBtn')}`, 'success')
     emit('created', res.data?.id || '')
     emit('close')
   } finally {

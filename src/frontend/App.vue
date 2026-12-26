@@ -5,6 +5,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, re
 import { useRoute, useRouter } from 'vue-router'
 import AppFooter from './components/AppFooter.vue'
 import AppHeader from './components/AppHeader.vue'
+import BottomStack from './components/ui/BottomStack.vue'
 import TurnstileGate from './components/TurnstileGate.vue'
 import { useAdminSession } from './composables/useAdminSession.js'
 import { applyServerClientDefaults } from './composables/useClientPreferences.js'
@@ -414,24 +415,7 @@ const showAdminChrome = computed(() => !embedMode.value && showApp.value && isLo
     />
     <SettingsCommandPalette v-if="showAdminChrome" />
 
-    <!-- Global Emerald Admin Toast Notification -->
-    <Transition name="fade">
-      <div
-        v-if="toastState.message"
-        role="status"
-        class="admin-toast fixed bottom-5 right-5 z-[60] flex max-w-[min(24rem,calc(100vw-40px))] items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-lg"
-        :class="toastState.type === 'error'
-          ? 'border-rose-500/40 bg-rose-50 text-rose-900 dark:bg-rose-950/95 dark:text-rose-200'
-          : 'border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/95 dark:text-emerald-200'"
-      >
-        <Icon
-          :icon="toastState.type === 'error' ? 'tabler:alert-circle' : 'tabler:circle-check'"
-          width="16"
-          height="16"
-          class="shrink-0"
-        />
-        <span class="min-w-0 wrap-anywhere">{{ toastState.message }}</span>
-      </div>
-    </Transition>
+    <!-- Unified BottomStack (safe-area aware, avoids modal × close button, supports sameModal compact toast) -->
+    <BottomStack />
   </div>
 </template>

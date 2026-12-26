@@ -68,15 +68,15 @@ const short = {
 const label = (a, b) => (zh.value ? a : b)
 const sides = computed(() => [
   label('管理', 'Admin'),
-  plan.value.r2 ? 'R2' : plan.value.visitor ? 'SSR' : label('游客↗', 'Web↗'),
-  (props.count ?? '—') + (plan.value.agent ? ' VPS' : ' VPS↗')
+  plan.value.r2 ? 'R2' : plan.value.visitor ? 'SSR' : label('游客', 'Web'),
+  (props.count ?? '—') + ' VPS'
 ])
 const graph = computed(() => {
   const s = state.value,
     { visitor: v, r2: r, agent: a } = plan.value
   const nodes = [],
     edges = []
-  const follow = label('跟随管理侧 ↗', 'Follow Admin ↗')
+  const follow = label('跟随管理侧', 'Follow Admin')
   const node = (side, x, y, w, title, sub, id, keys = [], on = true, h = 38) =>
     nodes.push({ side, x, y, w, title, sub, id, keys, on, h })
   const line = (side, d, id, on = true, text = '', x = 0, y = 0, push = false) =>
@@ -367,7 +367,7 @@ watch(
               <text y="14" :class="n.keys.every(ok) ? 'green' : 'amber'">
                 {{
                   n.keys.length
-                    ? n.keys.map((k) => (ok(k) ? '✓' : '+') + short[k]).join(' ')
+                    ? n.keys.map((k) => (ok(k) ? '' : '+') + short[k]).join(' ')
                     : label('免 CF Token', 'No CF Token')
                 }}
               </text>
@@ -458,9 +458,6 @@ text {
 .amber[data-side] {
   color: light-dark(#92400e, #fcd34d);
 }
-:global(.dark) [data-topology] {
-  color-scheme: dark;
-}
 @media (max-width: 767px), (max-height: 500px) {
   .viewport {
     max-height: 36vh;
@@ -469,6 +466,9 @@ text {
 }
 </style>
 <style>
+.dark [data-topology] {
+  color-scheme: dark;
+}
 .cfsmx-flash-target {
   animation: cf-target 0.7s ease-in-out 3;
 }

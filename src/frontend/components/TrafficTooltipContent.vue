@@ -37,7 +37,7 @@ const forecastToneClass = computed(() => ({
 </script>
 
 <template>
-  <div class="w-72 max-w-full wrap-anywhere space-y-1.5 text-[11px] leading-relaxed tabular-nums">
+  <div class="w-72 max-w-full wrap-anywhere space-y-1.5 text-xs leading-relaxed tabular-nums">
     <div class="flex items-center justify-between border-b border-border/60 pb-1 font-semibold text-foreground">
       <span>{{ t('trafficTitle') }}</span>
       <span v-if="forecast.hasLimit" :class="forecastToneClass">
@@ -89,7 +89,7 @@ const forecastToneClass = computed(() => ({
 
     <div
       v-if="forecast.isResetDaySmoothed"
-      class="border-t border-border/50 pt-1 text-[10px] text-muted-foreground"
+      class="border-t border-border/50 pt-1 text-xs text-muted-foreground"
     >
       {{ t('trafficSmoothedNote') }}
     </div>

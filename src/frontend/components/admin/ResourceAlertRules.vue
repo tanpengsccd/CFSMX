@@ -3,11 +3,13 @@ import { t } from './i18n.js'
 import CollapsibleSection from './CollapsibleSection.vue'
 import LockedControlGuard from './LockedControlGuard.vue'
 import SegmentedControl from './SegmentedControl.vue'
+import SelectMenu from '../ui/SelectMenu.vue'
 import { jumpToSetting } from './settingFocus.js'
 
 defineProps({ gate: Object })
 const rules = defineModel({ type: Array, required: true })
 const metrics = { cpu: 'CPU %', ram: 'RAM %', disk: 'Disk %', netIn: '↓ Mbps', netOut: '↑ Mbps', tcpConn: 'TCP', udpConn: 'UDP' }
+const metricOptions = Object.entries(metrics).map(([value, label]) => ({ value, label }))
 function add() {
   rules.value = [...rules.value, {
     id: 'rule_' + Date.now(), name: '', metric: 'cpu', threshold: '80', servers: [], intervalMinutes: '5', mode: 'average'
@@ -25,11 +27,10 @@ function add() {
           <button type="button" class="action shrink-0" @click="rules.splice(i,1)">{{ t('deleteBtn') }}</button>
         </div>
         <div class="grid items-end gap-3 sm:grid-cols-3">
-          <label>{{ t('metricLabel') }}
-            <select v-model="rule.metric" class="setting-input cf-select">
-              <option v-for="(label, metric) in metrics" :key="metric" :value="metric">{{ label }}</option>
-            </select>
-          </label>
+          <div class="space-y-1">
+            <span class="block">{{ t('metricLabel') }}</span>
+            <SelectMenu v-model="rule.metric" full-width :aria-label="t('metricLabel')" :options="metricOptions" />
+          </div>
           <label>{{ t('thresholdLabel') }}<input v-model="rule.threshold" class="setting-input" type="number" required
             :min="rule.metric.endsWith('Conn') ? 1 : 0.01" :step="rule.metric.endsWith('Conn') ? 1 : 0.01"
             :max="rule.metric.endsWith('Conn') ? 10000000 : rule.metric.startsWith('net') ? 100000 : 100"></label>

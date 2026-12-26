@@ -175,7 +175,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             </span>
             <div class="min-w-0">
               <h3 class="text-sm font-bold tracking-tight text-foreground">{{ t('ddnsQuickTitle') }}</h3>
-              <p class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+              <p class="mt-0.5 truncate font-mono text-xs text-muted-foreground">
                 {{ server.name }}
                 <template v-if="serverIp.ipv4"> · IPv4 {{ serverIp.ipv4 }}</template>
                 <template v-if="serverIp.ipv6"> · IPv6 {{ serverIp.ipv6 }}</template>
@@ -201,7 +201,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           <div class="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-accent/70 px-3.5 py-3">
             <div>
               <div class="font-semibold text-foreground">{{ t('ddnsEnabledLabel') }}</div>
-              <div class="mt-0.5 text-[11px] text-muted-foreground">{{ t('ddnsEnableSub') }}</div>
+              <div class="mt-0.5 text-xs text-muted-foreground">{{ t('ddnsEnableSub') }}</div>
             </div>
             <Switch v-model="form.enabled" :label="t('ddnsEnabledLabel')" />
           </div>
@@ -212,7 +212,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
               <label class="font-semibold text-foreground">{{ t('ddnsMultiDomainLabel') }}</label>
               <span
                 v-if="boundDomains.length > 0"
-                class="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground tabular-nums"
+                class="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums"
               >
                 {{ t('ddnsMultiDomainCount').replace('{n}', String(boundDomains.length)) }}
               </span>
@@ -237,7 +237,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                 <StitchCheckbox v-model="form.recordA" />
                 <span class="min-w-0">
                   <span class="block font-semibold text-foreground">{{ t('ddnsRecordA') }}</span>
-                  <span class="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
+                  <span class="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
                     {{ serverIp.ipv4 || t('ddnsNoIpReported') }}
                   </span>
                 </span>
@@ -252,7 +252,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                 <StitchCheckbox v-model="form.recordAAAA" />
                 <span class="min-w-0">
                   <span class="block font-semibold text-foreground">{{ t('ddnsRecordAAAA') }}</span>
-                  <span class="mt-0.5 block truncate font-mono text-[10.5px] text-muted-foreground">
+                  <span class="mt-0.5 block truncate font-mono text-xs text-muted-foreground">
                     {{ serverIp.ipv6 || t('ddnsNoIpReported') }}
                   </span>
                 </span>
@@ -301,7 +301,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           <!-- Last Sync Strip -->
           <div
             v-if="lastSyncText || server.ddns?.last_error"
-            class="flex items-start gap-2 rounded-xl border border-border/70 bg-muted/45 px-3 py-2 text-[11px]"
+            class="flex items-start gap-2 rounded-xl border border-border/70 bg-muted/45 px-3 py-2 text-xs"
           >
             <span
               class="mt-1 size-1.5 shrink-0 rounded-full"

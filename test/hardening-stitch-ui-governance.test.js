@@ -22,7 +22,7 @@ test('管理端原生控件仅在共享原语内部使用', () => {
 const frontend = new URL('../src/frontend/', import.meta.url)
 const sources = readdirSync(frontend, { recursive: true })
   .map(path => path.replaceAll('\\', '/'))
-  .filter(path => /\.(vue|js)$/.test(path) && path !== 'components/NodeList.vue')
+  .filter(path => /\.(vue|js)$/.test(path))
   .map(path => [path, readFileSync(new URL(path, frontend), 'utf8')])
 
 test('全站折叠和状态图标使用 SVG，禁用原生进度条和折叠控件', () => {
@@ -41,7 +41,7 @@ test('全站折叠和状态图标使用 SVG，禁用原生进度条和折叠控�
 
 test('外链箭头与状态符号统一为 Tabler 图标，分区字阶不倒挂', () => {
   for (const [file, code] of sources) {
-    if (!file.endsWith('.vue') || file === 'components/admin/CloudflareArchitectureDiagram.vue') continue
+    if (!file.endsWith('.vue')) continue
     assert.doesNotMatch(code, /↗/, file)
   }
   for (const file of ['DependencyChips.vue', 'TokenWizard.vue', 'CloudflareAction.vue']) assert.doesNotMatch(read(file), /[✓○✗]/u, file)

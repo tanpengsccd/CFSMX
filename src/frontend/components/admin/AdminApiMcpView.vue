@@ -111,7 +111,7 @@ const issueToken = async () => {
     createdPlaintext.value = res.data?.token || ''
     newName.value = ''
     issuePassword.value = ''
-    showAdminToast('Token created ✓', 'success')
+    showAdminToast('Token created', 'success')
     await loadAll()
   } finally {
     busy.value = false
@@ -138,7 +138,7 @@ const confirmRevoke = async (id) => {
     }
     revokingId.value = ''
     revokePassword.value = ''
-    showAdminToast('Token revoked ✓', 'success')
+    showAdminToast('Token revoked', 'success')
     await loadAll()
   } finally {
     busy.value = false
@@ -187,7 +187,7 @@ useSettingFocus(loading)
           <p class="mt-0.5 text-muted-foreground">{{ t('apiMcpQuickDesc') }}</p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 font-semibold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950" @click="copySnippet">
+          <button type="button" class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 font-semibold text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950" @click="copySnippet">
             <Icon icon="tabler:code" width="14" height="14" />
             <span>{{ t('apiMcpCopyHttpBtn') }}</span>
           </button>
@@ -197,7 +197,7 @@ useSettingFocus(loading)
       <div class="mt-3 divide-y divide-border rounded-lg border border-border bg-muted/40 px-3">
         <div v-for="[label, url] in addresses" :key="url" class="flex items-center gap-2 py-1.5">
           <div class="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
-            <span class="block shrink-0 text-[11px] text-muted-foreground sm:w-40">{{ label }}</span>
+            <span class="block shrink-0 text-xs text-muted-foreground sm:w-40">{{ label }}</span>
             <code class="break-all font-mono text-foreground">{{ url }}</code>
           </div>
           <button type="button" :aria-label="t('copyBtn') + ' ' + label" class="inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-foreground hover:bg-muted" @click="copyVal(url)">
@@ -210,7 +210,7 @@ useSettingFocus(loading)
     <!-- Card 2: Authorized Tokens & OAuth Clients (Full Width) -->
     <CollapsibleSection id="api_tokens" default-open :title="t('apiMcpTokensTitle')" :badge="String(tokens.length)">
       <div class="mb-3 flex items-center justify-between">
-        <button type="button" :disabled="loading" class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 sm:h-7 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground" @click="loadAll">
+        <button type="button" :disabled="loading" class="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 sm:h-7 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" @click="loadAll">
           <Icon icon="tabler:refresh" width="13" height="13" :class="loading ? 'animate-spin' : ''" />
           <span class="sr-only sm:not-sr-only">{{ t('refreshCacheBtn') }}</span>
         </button>
@@ -223,24 +223,24 @@ useSettingFocus(loading)
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-semibold text-foreground">{{ item.name }}</span>
               <span
-                class="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                class="rounded-md px-1.5 py-0.5 text-xs font-semibold"
                 :class="isOAuth(item) ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400' : 'bg-muted text-muted-foreground'"
               >
                 {{ isOAuth(item) ? 'OAuth 2.1' : 'Static' }}
               </span>
               <span
-                class="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                class="rounded-md px-1.5 py-0.5 text-xs font-semibold"
                 :class="item.scope === 'full' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-muted text-muted-foreground'"
               >
                 {{ item.scope === 'full' ? t('apiMcpScopeFull') : t('apiMcpScopeRead') }}
               </span>
             </div>
             <div class="flex items-center gap-3">
-              <code class="rounded bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">{{ item.token_prefix }}</code>
-              <span class="hidden font-mono text-[11px] text-muted-foreground sm:inline">{{ formatTime(item.last_used_at || item.created_at) }}</span>
+              <code class="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">{{ item.token_prefix }}</code>
+              <span class="hidden font-mono text-xs text-muted-foreground sm:inline">{{ formatTime(item.last_used_at || item.created_at) }}</span>
               <button
                 type="button"
-                class="h-7 rounded-md px-2.5 text-[11px] font-medium transition-colors"
+                class="h-7 rounded-md px-2.5 text-xs font-medium transition-colors"
                 :class="revokingId === item.id ? 'bg-rose-500/15 text-rose-500' : 'text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500'"
                 @click="openRevoke(item.id)"
               >
@@ -271,13 +271,13 @@ useSettingFocus(loading)
         <button
                 type="button"
                 :disabled="busy"
-                class="h-7 rounded-md bg-rose-600 px-3 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                class="h-7 rounded-md bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
                 @click="confirmRevoke(item.id)"
               >
                 {{ t('apiMcpRevokeConfirmBtn') }}
               </button>
         </LockedControlGuard>
-              <button type="button" class="text-[11px] text-muted-foreground hover:text-foreground" @click="revokingId = ''">
+              <button type="button" class="text-xs text-muted-foreground hover:text-foreground" @click="revokingId = ''">
                 {{ t('cancelBtn') }}
               </button>
             </div>
@@ -358,23 +358,23 @@ useSettingFocus(loading)
 
         <div v-if="createdPlaintext" class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
           <div class="flex items-center justify-between gap-2">
-            <code class="break-all font-mono text-[11px] text-emerald-700 dark:text-emerald-300">{{ createdPlaintext }}</code>
-            <button type="button" class="shrink-0 rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white" @click="copyVal(createdPlaintext)">
+            <code class="break-all font-mono text-xs text-emerald-700 dark:text-emerald-300">{{ createdPlaintext }}</code>
+            <button type="button" class="shrink-0 rounded bg-emerald-600 px-2 py-1 text-xs font-semibold text-white" @click="copyVal(createdPlaintext)">
               {{ t('copyBtn') }}
             </button>
           </div>
           <div class="mt-2 border-t border-emerald-500/30 pt-2">
-            <span class="text-[11px] text-muted-foreground">{{ t('apiRootLabel') }}</span>
+            <span class="text-xs text-muted-foreground">{{ t('apiRootLabel') }}</span>
             <div class="flex items-center justify-between gap-2">
-              <code class="break-all font-mono text-[11px] text-foreground">{{ urls.root }}</code>
-              <button type="button" class="shrink-0 rounded border border-emerald-500/40 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300" @click="copyVal(urls.root)">
+              <code class="break-all font-mono text-xs text-foreground">{{ urls.root }}</code>
+              <button type="button" class="shrink-0 rounded border border-emerald-500/40 px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300" @click="copyVal(urls.root)">
                 {{ t('apiCopyAddress') }}
               </button>
             </div>
           </div>
         </div>
 
-        <p class="text-center text-[11px] text-muted-foreground">{{ t('apiMcpOnceHint') }}</p>
+        <p class="text-center text-xs text-muted-foreground">{{ t('apiMcpOnceHint') }}</p>
       </CollapsibleSection>
 
       <!-- Card 4: Recent Audit Log -->
@@ -382,7 +382,7 @@ useSettingFocus(loading)
 
         <p v-if="!auditLogs.length" class="py-10 text-center text-muted-foreground">{{ t('apiMcpAuditEmpty') }}</p>
         <div v-else class="max-h-72 overflow-y-auto">
-          <table class="w-full text-left text-[11px]">
+          <table class="w-full text-left text-xs">
             <thead class="sticky top-0 bg-card text-muted-foreground">
               <tr class="border-b border-border/70">
                 <th class="py-2 pr-3 font-medium">Time</th>

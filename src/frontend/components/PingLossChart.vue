@@ -174,10 +174,10 @@ const lossOption = computed(() => ({
         <span class="text-muted-foreground">
           {{ s.avgPing !== null ? `${Math.round(s.avgPing)}ms` : t('timeout') }}
         </span>
-        <span v-if="s.avgLoss !== null" class="text-[11px] text-muted-foreground">
+        <span v-if="s.avgLoss !== null" class="text-xs text-muted-foreground">
           · {{ t('loss') }} {{ s.avgLoss.toFixed(s.avgLoss === 0 ? 0 : 1) }}%
         </span>
-        <span v-if="s.timeoutCount > 0" class="rounded bg-rose-500/15 px-1 text-[10px] text-rose-500">
+        <span v-if="s.timeoutCount > 0" class="rounded bg-rose-500/15 px-1 text-xs text-rose-500">
           {{ t('timeout') }} ×{{ s.timeoutCount }}
         </span>
       </div>

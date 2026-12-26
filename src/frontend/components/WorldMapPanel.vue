@@ -352,13 +352,13 @@ const handleChartClick = (params) => {
     <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
       <div class="flex items-center gap-2">
         <span class="font-medium text-foreground">{{ t('worldMapTitle') }}</span>
-        <span class="hidden text-[11px] opacity-75 sm:inline">{{ t('mapClickTip') }}</span>
+        <span class="hidden text-xs opacity-75 sm:inline">{{ t('mapClickTip') }}</span>
       </div>
       <div class="flex items-center gap-2">
         <button
           v-if="selectedRegion"
           type="button"
-          class="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400"
+          class="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400"
           @click="emit('select-region', '')"
         >
           <span>{{ getRegionDisplayName(selectedRegion, currentLang) }} ({{ selectedRegion }})</span>
@@ -388,7 +388,7 @@ const handleChartClick = (params) => {
           v-for="pt in regionPoints"
           :key="pt.code"
           type="button"
-          class="flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[11px] transition-colors tabular-nums"
+          class="flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-xs transition-colors tabular-nums"
           :class="selectedRegion === pt.code
             ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
             : 'border-border/60 bg-muted/30 text-foreground/90 hover:border-emerald-500/40 hover:bg-muted/60'"

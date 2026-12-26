@@ -56,7 +56,7 @@ const confirmDelete = async () => {
       errorMsg.value = res.error
       return
     }
-    showAdminToast(`${props.server.name} ${t('deleteBtn')} ✓`, 'success')
+    showAdminToast(`${props.server.name} ${t('deleteBtn')}`, 'success')
     emit('deleted', props.server.id)
     emit('close')
   } finally {
@@ -113,8 +113,8 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             <p v-if="instanceHasInvalidChars && !deleteAllInstances" role="alert" class="text-rose-800 dark:text-rose-200">{{ t('instanceError') }}</p>
           </CollapsibleSection>
             <div class="flex items-center gap-2 rounded-lg border border-border bg-muted/50 p-2">
-              <pre class="min-w-0 flex-1 overflow-x-auto px-1 font-mono text-[11px] text-foreground">{{ commandLock || preview }}</pre>
-              <button type="button" class="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] font-medium hover:bg-muted" :disabled="!!commandLock || copying" @click="copyCmd">
+              <pre class="min-w-0 flex-1 overflow-x-auto px-1 font-mono text-xs text-foreground">{{ commandLock || preview }}</pre>
+              <button type="button" class="shrink-0 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium hover:bg-muted" :disabled="!!commandLock || copying" @click="copyCmd">
                 {{ copied ? t('copiedBtn') : t('copyFullCommand') }}
               </button>
             </div>

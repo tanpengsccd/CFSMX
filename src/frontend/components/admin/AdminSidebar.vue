@@ -9,6 +9,7 @@ import { getApiBases, hasMultipleApiBases } from '../../utils/config.js'
 import { currentLang, t, toggleLanguage } from '../../utils/i18n.js'
 import { adminTabs, settingsSections, adminIcons as icons } from './navigation.js'
 import ControlIcon from '../ui/ControlIcon.vue'
+import SelectMenu from '../ui/SelectMenu.vue'
 import FieldHelpTip from './FieldHelpTip.vue'
 
 defineProps({ siteTitle: { type: String, default: 'CFSMX' } })
@@ -62,9 +63,9 @@ function move(event) {
 function outside(event) {
   if (!menu.value?.contains(event.target) && !trigger()?.contains(event.target)) hideMenu()
 }
-async function changeSite(event) {
-  const site = Number(event.target.value)
-  event.target.value = String(selectedApiIndex.value)
+async function changeSite(nextSite) {
+  const site = Number(nextSite)
+  if (Number.isNaN(site) || site === selectedApiIndex.value) return
   if (await canLeaveSettings()) selectedApiIndex.value = site
 }
 function go(tab, section) {
@@ -162,11 +163,16 @@ const utilities = computed(() => [
         </div>
       </nav>
       <div class="space-y-1 border-t border-border p-2 pb-[max(8px,env(safe-area-inset-bottom))]">
-        <label v-if="hasMultipleApiBases() && expanded" class="block px-1 text-xs">{{ t('adminSiteSelector') }}
-          <select :value="selectedApiIndex" @change="changeSite" class="cf-select mt-1 h-9 w-full rounded-lg border border-input bg-background px-2">
-            <option v-for="(base, idx) in getApiBases()" :key="idx" :value="idx">[{{ idx }}] {{ base }}</option>
-          </select>
-        </label>
+        <div v-if="hasMultipleApiBases() && expanded" class="space-y-1 px-1 text-xs">
+          <span class="block">{{ t('adminSiteSelector') }}</span>
+          <SelectMenu
+            :model-value="selectedApiIndex"
+            full-width
+            :aria-label="t('adminSiteSelector')"
+            :options="getApiBases().map((base, idx) => ({ value: idx, label: `[${idx}] ${base}` }))"
+            @change="changeSite"
+          />
+        </div>
         <FieldHelpTip v-for="[id, icon, label, run] in utilities" :key="id" block :disabled="expanded" :text="label">
           <button type="button" :aria-label="label" class="side-item" :class="{ logout: id === 'logout' }" @click="run">
             <Icon v-if="icon" :icon="icon" width="18" class="shrink-0" />

@@ -41,7 +41,9 @@ async function run(action, dryRun = false) {
       t(action),
       hosts?.join('\n') || 'Cloudflare Access',
       zh.value ? '将修改云端配置，可能影响登录或流量。' : 'Cloud changes may affect sign-in or traffic.',
-      action === 'cf_access_remove' ? 'DELETE' : ''
+      action === 'cf_access_remove' ? 'DELETE' : '',
+      '',
+      action === 'cf_access_remove' ? {} : { undoable: false }
     ))
   )
     return

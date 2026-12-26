@@ -1,7 +1,12 @@
 <script setup>
 import ControlIcon from './ControlIcon.vue'
 import { onBeforeUnmount, watch } from 'vue'
-import { acquireBodyScrollLock, releaseBodyScrollLock } from '../../composables/useStackedModalLayer.js'
+import {
+  acquireBodyScrollLock,
+  getOverlayStackDepth,
+  registerRouteOverlayCleanup,
+  releaseBodyScrollLock
+} from '../../composables/useStackedModalLayer.js'
 import { t } from '../../utils/i18n.js'
 
 const props = defineProps({
@@ -13,17 +18,19 @@ const props = defineProps({
 const emit = defineEmits(['update:open', 'close'])
 
 const close = () => {
+  if (!props.open) return
   emit('update:open', false)
   emit('close')
 }
 
 const onKeydown = (e) => {
-  if (e.key === 'Escape' && props.open) {
+  if (e.key === 'Escape' && props.open && getOverlayStackDepth() === 0) {
     close()
   }
 }
 
 let scrollLocked = false
+let unregisterRouteCleanup = null
 
 const lock = () => {
   if (scrollLocked) return
@@ -31,6 +38,7 @@ const lock = () => {
   if (typeof document !== 'undefined') {
     document.addEventListener('keydown', onKeydown)
   }
+  unregisterRouteCleanup = registerRouteOverlayCleanup(close)
   acquireBodyScrollLock()
 }
 
@@ -40,6 +48,8 @@ const unlock = () => {
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', onKeydown)
   }
+  unregisterRouteCleanup?.()
+  unregisterRouteCleanup = null
   releaseBodyScrollLock()
 }
 

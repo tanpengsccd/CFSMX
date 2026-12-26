@@ -41,7 +41,7 @@
 
 所有被下游功能依赖或承载多子项的大容器必须支持平滑折叠（[CollapsibleSection.vue](src/frontend/components/admin/CollapsibleSection.vue) + `inert`），且折叠态下支持通过 `reveal-setting` 冒泡逐层自动展开跳转。
 
-[CFSM Emerald Light Gen-2](https://stitch.google.com/projects/12759568053391743449) 是唯一设计源，遵循 [DESIGN.md](DESIGN.md)。复用 Switch、StitchCheckbox、SegmentedControl、CollapsibleSection、DependencyChips、SecretField、DdnsDomainTagInput、DangerConfirmModal、StorageMeter。禁止在共享原语之外手写裸 checkbox、radio，禁止裸 details 和无样式纯文本状态列表。由[静态测试](test/hardening-stitch-ui-governance.test.js)拦截。
+[CFSM Emerald Light Gen-2](https://stitch.google.com/projects/12759568053391743449) 与全局 `Verdant Core`（`assets/4131425679880826882`）是唯一设计源，遵循 [.stitch/DESIGN.md](.stitch/DESIGN.md)（v1.3.0）。复用 Switch、StitchCheckbox、SegmentedControl、SelectMenu、CollapsibleSection、DependencyChips、SecretField、DdnsDomainTagInput、DangerConfirmModal、BottomStack、StorageMeter。禁止在共享原语之外手写裸 `<select>`、checkbox、radio，禁止裸 details 和无样式纯文本状态列表。由[静态测试](test/hardening-stitch-ui-governance.test.js)与[全仓 QA 门禁](test/hardening-qa-systemic-gates.test.js)拦截。
 
 - 全站 UI 图标仅用 [Tabler SVG 离线分包](scripts/local-icons.js)。折叠按钮用 `aria-expanded` 和直接子元素 `tabler:chevron-down` + `.cf-chevron`。禁用裸折叠符、emoji 图标与原生 `<progress>`。进度条保留可读名称、角色和数值范围。
 - [浮动拓扑](src/frontend/components/admin/CloudflareArchitectureDiagram.vue)距顶栏 8px，`data-stuck` 吸顶态须有浅色双层投影和深色高阶表面、亮边环与强暗投影。验收须看浅深主题滚动叠压截图，核对展开、收起与跳转。

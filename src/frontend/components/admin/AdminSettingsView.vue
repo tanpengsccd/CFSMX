@@ -51,6 +51,7 @@ import { getApiBaseByIndex } from '../../utils/config.js'
 import { currentLang, t } from './i18n.js'
 import LockedControlGuard from './LockedControlGuard.vue'
 import SegmentedControl from './SegmentedControl.vue'
+import SelectMenu from '../ui/SelectMenu.vue'
 
 const props = defineProps({
   apiIndex: { type: Number, default: 0 }
@@ -1071,10 +1072,12 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                           <Icon v-if="!expireReminderEnabled || !hasConfiguredNotificationChannel" icon="tabler:lock" width="12" height="12" class="text-muted-foreground" />
                         </label>
                       </div>
-                      <select v-model="form.expire_notification_time" :aria-label="t('settingsExpireTime')"
-                        class="cf-select h-9 w-28 rounded-lg border border-input bg-background px-3 font-mono text-foreground">
-                        <option v-for="n in 24" :key="n" :value="String(n - 1)">{{ String(n - 1).padStart(2, '0') }}:00</option>
-                      </select>
+                      <SelectMenu
+                        v-model="form.expire_notification_time"
+                        :aria-label="t('settingsExpireTime')"
+                        :min-width="112"
+                        :options="Array.from({ length: 24 }, (_, n) => ({ value: String(n), label: `${String(n).padStart(2, '0')}:00` }))"
+                      />
                       <p class="hint">{{ t('helpExpiry') }}</p>
                     </div>
                   </LockedControlGuard>
@@ -1151,7 +1154,7 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                     type="button"
                     class="min-h-9 rounded-lg px-4 font-semibold"
                     :class="
-                      dirty ? 'action' : 'bg-emerald-600 text-white hover:bg-emerald-800'
+                      dirty ? 'action' : 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950'
                     "
                     @click="verify()"
                   >
@@ -1160,26 +1163,18 @@ const healthCards = computed(() => Object.keys(allPermissions).map(key => {
                 </div>
                 <p class="hint">{{ t('helpToken') }}</p>
                 <p v-if="failure" role="alert" class="notice">{{ failure }}</p>
-                <div v-if="selection || accounts.length > 1" data-setting-id="cloudflare_account_id">
-                  <label for="account-choice">{{ t('selectAccount') }}</label>
-                  <input
-                    v-if="accounts.length > 10"
-                    v-model="accountSearch"
-                    type="search"
-                    class="setting-input"
-                    :placeholder="t('searchAccount')"
-                  />
-                  <select
+                <div v-if="selection || accounts.length > 1" data-setting-id="cloudflare_account_id" class="space-y-1">
+                  <span class="block">{{ t('selectAccount') }}</span>
+                  <SelectMenu
                     id="account-choice"
-                    class="setting-input cf-select"
-                    :value="form.cloudflare_account_id"
-                    @change="verify($event.target.value)"
-                  >
-                    <option disabled value="">{{ t('selectAccount') }}</option>
-                    <option v-for="item in filteredAccounts" :key="item.id" :value="item.id">
-                      {{ item.name }} ({{ accountLabel(item.id) }})
-                    </option>
-                  </select>
+                    full-width
+                    :model-value="form.cloudflare_account_id"
+                    :placeholder="t('selectAccount')"
+                    :aria-label="t('selectAccount')"
+                    :search-placeholder="t('searchAccount')"
+                    :options="filteredAccounts.map(item => ({ value: item.id, label: `${item.name} (${accountLabel(item.id)})`, keywords: `${item.name} ${item.id}` }))"
+                    @change="verify($event)"
+                  />
                 </div>
                 <p v-else-if="report && form.cloudflare_account_id" class="inline-block max-w-full rounded-lg bg-muted px-3 py-2">
                   {{ t('boundAccount') }}{{ accounts[0]?.name ? ' · ' + accounts[0].name : '' }} ({{

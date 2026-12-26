@@ -1,6 +1,7 @@
 import { readPreference } from '../utils/storage.js'
 import { computed, ref, watch } from 'vue'
 import { STORAGE } from '../utils/constants.js'
+import { closeAllOverlayLayers } from './useStackedModalLayer.js'
 
 const readBool = (key, fallback = false) => {
   try {
@@ -53,19 +54,30 @@ let highlightTimer = null
 const adminFleetCounts = ref({ online: 0, total: 0 })
 const adminGlobalDdnsEnabled = ref(false)
 const activeDetailBreadcrumbName = ref('')
-const toastState = ref({ message: '', type: 'success', id: 0 })
+const toastState = ref({ message: '', type: 'success', id: 0, sameModal: false })
 let toastTimer = null
 
 watch(sidebarExpanded, (val) => {
   writeBool(STORAGE.ADMIN_SIDEBAR_EXPANDED, val)
 })
 
-export const showAdminToast = (message, type = 'success', durationMs = 3600) => {
+export const dismissAdminToast = () => {
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = null
+  toastState.value = { message: '', type: 'success', id: 0, sameModal: false }
+}
+
+export const showAdminToast = (message, type = 'success', durationOrOpts = 3600) => {
   if (!message) return
   if (toastTimer) clearTimeout(toastTimer)
-  toastState.value = { message: String(message), type, id: Date.now() }
+  const opts = typeof durationOrOpts === 'object' && durationOrOpts !== null
+    ? durationOrOpts
+    : { durationMs: durationOrOpts }
+  const sameModal = Boolean(opts.sameModal)
+  const durationMs = Number(opts.durationMs) > 0 ? Number(opts.durationMs) : (sameModal ? 2200 : 3600)
+  toastState.value = { message: String(message), type, id: Date.now(), sameModal }
   toastTimer = setTimeout(() => {
-    toastState.value = { message: '', type: 'success', id: 0 }
+    toastState.value = { message: '', type: 'success', id: 0, sameModal: false }
   }, durationMs)
 }
 
@@ -84,6 +96,7 @@ export const useAdminSession = () => {
       }
     }
     mobileSidebarOpen.value = false
+    closeAllOverlayLayers()
     return true
   }
 

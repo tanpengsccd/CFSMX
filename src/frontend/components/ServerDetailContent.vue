@@ -205,7 +205,7 @@ const handleCopyIp = async (ip) => {
             <span class="font-bold text-foreground">{{ cpuPct.toFixed(1) }}%</span>
           </div>
           <ProgressBar :percentage="cpuPct" :tone="getUsageTone(cpuPct)" :height="5" />
-          <div class="text-[11px] text-muted-foreground">
+          <div class="text-xs text-muted-foreground">
             Load: {{ load.load1.toFixed(2) }} / {{ load.load5.toFixed(2) }} / {{ load.load15.toFixed(2) }}
           </div>
         </div>
@@ -216,7 +216,7 @@ const handleCopyIp = async (ip) => {
             <span class="font-bold text-foreground">{{ ramPct.toFixed(1) }}%</span>
           </div>
           <ProgressBar :percentage="ramPct" :tone="getUsageTone(ramPct)" :height="5" />
-          <div class="text-[11px] text-muted-foreground">
+          <div class="text-xs text-muted-foreground">
             {{ formatMb(server.ram_used) }} / {{ formatMb(server.ram_total) }}
             <span v-if="server.swap_total > 0"> · Swap {{ formatMb(server.swap_used) }}</span>
           </div>
@@ -228,7 +228,7 @@ const handleCopyIp = async (ip) => {
             <span class="font-bold text-foreground">{{ diskPct.toFixed(1) }}%</span>
           </div>
           <ProgressBar :percentage="diskPct" :tone="getUsageTone(diskPct)" :height="5" />
-          <div class="text-[11px] text-muted-foreground">
+          <div class="text-xs text-muted-foreground">
             {{ formatMb(server.disk_used) }} / {{ formatMb(server.disk_total) }}
           </div>
         </div>
@@ -244,10 +244,10 @@ const handleCopyIp = async (ip) => {
             <span class="text-emerald-600 dark:text-emerald-400">↑ {{ online && server.net_out_speed != null ? formatSpeed(server.net_out_speed) : '—' }}</span>
             <span class="text-sky-600 dark:text-sky-400">↓ {{ online && server.net_in_speed != null ? formatSpeed(server.net_in_speed) : '—' }}</span>
           </div>
-          <div v-if="!isHidden('traffic') && (server.net_tx != null || server.net_rx != null)" class="truncate text-[11px] text-muted-foreground" :title="t('colNetTotal')">
+          <div v-if="!isHidden('traffic') && (server.net_tx != null || server.net_rx != null)" class="truncate text-xs text-muted-foreground" :title="t('colNetTotal')">
             Σ↑ {{ server.net_tx == null ? '—' : formatBytes(server.net_tx) }} ↓ {{ server.net_rx == null ? '—' : formatBytes(server.net_rx) }}
           </div>
-          <div v-if="!isHidden('connections')" class="text-[11px] text-muted-foreground">
+          <div v-if="!isHidden('connections')" class="text-xs text-muted-foreground">
             TCP {{ server.tcp_conn ?? '—' }} · UDP {{ server.udp_conn ?? '—' }} · P {{ server.processes ?? '—' }}
           </div>
         </div>
@@ -290,7 +290,7 @@ const handleCopyIp = async (ip) => {
             <div class="text-xs text-muted-foreground">{{ t('trafficUsed') }}</div>
             <div class="font-semibold">
               {{ formatBytes(forecast.usedBytes) }}
-              <span v-if="forecast.hasLimit" class="text-[10px] text-muted-foreground">/ {{ formatBytes(forecast.limitBytes) }}</span>
+              <span v-if="forecast.hasLimit" class="text-xs text-muted-foreground">/ {{ formatBytes(forecast.limitBytes) }}</span>
             </div>
           </div>
           <div class="rounded-lg bg-muted/40 p-2">
@@ -359,7 +359,7 @@ const handleCopyIp = async (ip) => {
                     v-if="ipInfo.ipv4"
                     type="button"
                     data-copy-ip="ipv4"
-                    class="cf-chip-btn inline-flex items-center gap-1 rounded border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
+                    class="cf-chip-btn inline-flex items-center gap-1 rounded border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
                     :title="t('copyIp')"
                     @click="handleCopyIp(ipInfo.ipv4)"
                   >
@@ -370,7 +370,7 @@ const handleCopyIp = async (ip) => {
                     v-if="ipInfo.ipv6"
                     type="button"
                     data-copy-ip="ipv6"
-                    class="cf-chip-btn inline-flex max-w-[220px] items-center gap-1 rounded border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
+                    class="cf-chip-btn inline-flex max-w-[220px] items-center gap-1 rounded border border-border/70 bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:border-emerald-500/50 hover:text-emerald-600 dark:hover:text-emerald-400"
                     :title="t('copyIp')"
                     @click="handleCopyIp(ipInfo.ipv6)"
                   >
@@ -379,7 +379,7 @@ const handleCopyIp = async (ip) => {
                   </button>
                 </template>
                 <template v-else>
-                  <span>· IPv4 {{ ipInfo.hasV4 ? '✓' : '✗' }} · IPv6 {{ ipInfo.hasV6 ? '✓' : '✗' }}</span>
+                  <span class="inline-flex items-center gap-1">· IPv4 <Icon :icon="ipInfo.hasV4 ? 'tabler:check' : 'tabler:x'" width="12" height="12" class="inline shrink-0" /> · IPv6 <Icon :icon="ipInfo.hasV6 ? 'tabler:check' : 'tabler:x'" width="12" height="12" class="inline shrink-0" /></span>
                 </template>
               </span>
             </template>
@@ -405,7 +405,7 @@ const handleCopyIp = async (ip) => {
             <template v-if="tags.length > 0">
               <span class="shrink-0 whitespace-nowrap text-muted-foreground">{{ t('specTags') }}</span>
               <span class="flex flex-wrap gap-1">
-                <span v-for="tag in tags" :key="tag" class="rounded bg-muted px-1.5 py-0.5 text-[10px]">{{ tag }}</span>
+                <span v-for="tag in tags" :key="tag" class="rounded bg-muted px-1.5 py-0.5 text-xs">{{ tag }}</span>
               </span>
             </template>
           </div>
@@ -432,7 +432,7 @@ const handleCopyIp = async (ip) => {
           <!-- Disk IO (only when present) -->
           <div v-if="hasDiskIo" class="border-t border-border/50 pt-2">
             <div class="mb-1.5 font-semibold">{{ t('specDiskIo') }}</div>
-            <div class="grid grid-cols-3 gap-2 text-[11px]">
+            <div class="grid grid-cols-3 gap-2 text-xs">
               <div class="rounded bg-muted/40 p-1.5">R {{ formatSpeed(server.disk.read_bps) }} ({{ Math.round(server.disk.read_iops || 0) }} IOPS)</div>
               <div class="rounded bg-muted/40 p-1.5">W {{ formatSpeed(server.disk.write_bps) }} ({{ Math.round(server.disk.write_iops || 0) }} IOPS)</div>
               <div class="rounded bg-muted/40 p-1.5">Await {{ Number(server.disk.await_ms || 0).toFixed(1) }}ms · Util {{ Number(server.disk.util || 0).toFixed(1) }}%</div>
@@ -446,14 +446,14 @@ const handleCopyIp = async (ip) => {
               <span
                 v-for="g in gpus"
                 :key="`${g.id}-${g.name}`"
-                class="rounded bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-600 dark:text-sky-300"
+                class="rounded bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-600 dark:text-sky-300"
               >
                 {{ g.name || `GPU ${g.id}` }}<template v-if="g.info != null"> · {{ Number(g.info).toFixed(1) }}%</template>
               </span>
             </div>
           </div>
 
-          <div class="border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
+          <div class="border-t border-border/50 pt-2 text-xs text-muted-foreground">
             {{ t('specLastReport') }}: {{ formatDateTime(server.last_updated) }}
             <span v-if="agentVersionLabel"> · Agent {{ agentVersionLabel }}</span>
           </div>
@@ -487,7 +487,7 @@ const handleCopyIp = async (ip) => {
           type="button"
           :title="item.hours > 24 && item.hours < 720 && !isLoggedIn ? t('guestLongHistoryTip') : undefined"
           :aria-label="item.hours > 24 && item.hours < 720 && !isLoggedIn ? `${item.label} - ${t('guestLongHistoryTip')}` : item.label"
-          class="min-w-11 shrink-0 sm:data-first:ml-1 sm:data-first:border-l data-first:border-border cursor-pointer rounded-md px-1 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2"
+          class="min-w-11 shrink-0 sm:data-first:ml-1 sm:data-first:border-l data-first:border-border cursor-pointer rounded-md px-1 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:px-2"
           :class="selectedHours === item.hours
             ? 'bg-emerald-500 text-white shadow-xs'
             : item.hours > 24 && item.hours < 720 && !isLoggedIn
@@ -509,7 +509,7 @@ const handleCopyIp = async (ip) => {
       <span>{{ t('guestLongHistoryTip') }}</span>
       <a
         :href="adminLoginUrl"
-        class="rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-600"
+        class="rounded-md bg-amber-500 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-600"
       >
         {{ t('goAdminLogin') }}
       </a>

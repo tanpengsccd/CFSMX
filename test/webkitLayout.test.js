@@ -26,14 +26,13 @@ test('sticky surfaces keep both backdrop declarations in prefix-first order', ()
   assert.match(css, /\.perf-no-blur \.emerald-header-blur\s*\{[^}]*background-color: var\(--card\)/)
 })
 
-test('select controls use the shared chevron and WebKit appearance reset', () => {
-  assert.match(css, /\.cf-select\s*\{[^}]*-webkit-appearance: none;\s*appearance: none;[^}]*padding-right: 24px;[^}]*background-image:/)
-  assert.match(css, /\.cf-select\[data-latency-window-select\]\s*\{[^}]*height: 44px;[^}]*font-size: 16px;/)
+test('select controls use shared SelectMenu primitive without native <select> and preserve 44px mobile touch targets', () => {
+  const selectMenu = component('ui/SelectMenu')
+  assert.match(selectMenu, /min-height:\s*44px;[\s\S]*font-size:\s*16px;/)
   assert.match(css, /\.cf-latency-window\s*\{[^}]*min-height: 44px;/)
   for (const source of [dashboard, component('admin/EditServerModal'), component('admin/BatchEditModal')]) {
-    const selects = source.match(/<select\b[^>]*>/g)
-    assert.ok(selects?.length)
-    for (const tag of selects) assert.match(tag, /class="[^"]*\bcf-select\b/)
+    assert.doesNotMatch(source, /<select\b/i)
+    assert.match(source, /<SelectMenu\b/)
   }
 })
 

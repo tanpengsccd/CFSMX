@@ -22,7 +22,7 @@ defineEmits(['toggle'])
         </div>
         <Switch :label="title" :checked="enabled" :disabled="busy || gate.locked" @toggle="$emit('toggle', $event)" />
       </div>
-      <div class="cf-collapse-grid" :data-open="show && !gate.locked" :inert="!show || gate.locked">
+      <div class="cf-collapse-grid" :data-open="show && !gate.locked" :data-overflow="show && !gate.locked ? 'visible' : 'hidden'" :inert="!show || gate.locked">
         <div class="cf-collapse-inner">
           <div class="space-y-3 pt-3"><slot /></div>
         </div>

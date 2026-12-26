@@ -84,7 +84,7 @@ useStackedModalLayer(isVisible, () => emit('close'))
         <div class="flex shrink-0 items-center justify-between border-b border-border/70 px-5 py-3.5">
           <div class="min-w-0">
             <h3 class="truncate text-sm font-bold text-foreground">{{ t('copyCmdTitle') }} · {{ server.name }}</h3>
-            <p class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{{ server.id }}</p>
+            <p class="mt-0.5 truncate font-mono text-xs text-muted-foreground">{{ server.id }}</p>
           </div>
           <button
             type="button"
@@ -131,7 +131,7 @@ useStackedModalLayer(isVisible, () => emit('close'))
           <p v-if="settings.agent_report_host" class="rounded-lg bg-amber-100 px-3 py-2 text-amber-950 dark:bg-amber-950 dark:text-amber-100">{{ t('routeReminder') }}</p>
           <p class="text-xs leading-relaxed text-muted-foreground">{{ t('commandHint') }}</p>
           <p v-if="error" role="alert">{{ error }} <button type="button" @click="refresh">{{ t('retry') }}</button></p>
-          <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : preview }}</pre>
+          <pre class="overflow-x-auto rounded-xl border border-border bg-muted/60 p-3.5 font-mono text-xs leading-relaxed text-foreground whitespace-pre-wrap break-all">{{ commandLock ? '—' : preview }}</pre>
         </div>
 
         <div class="flex shrink-0 items-center justify-end border-t border-border/70 px-5 py-3">

@@ -62,12 +62,14 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
 <template>
   <section class="space-y-3">
     <div v-if="small" class="flex flex-wrap items-center justify-between gap-1 text-xs tabular-nums">
-      <button type="button" class="inline-flex cursor-pointer items-center gap-1" :aria-expanded="expanded" @click="expanded = !expanded">
+      <button type="button" class="inline-flex cursor-pointer items-center gap-1" :aria-expanded="expanded" aria-controls="overview-kpi-grid" @click="expanded = !expanded">
         {{ t('online') }} <strong>{{ stats.online }}/{{ stats.total }}</strong>
         <Icon aria-hidden="true" icon="tabler:chevron-down" width="14" class="cf-chevron" />
       </button>
     </div>
-    <div v-if="!small || expanded" class="grid gap-2.5 tabular-nums" :class="kpiGridClass">
+    <div id="overview-kpi-grid" class="cf-collapse-grid" :data-open="!small || expanded" :data-overflow="!small || expanded ? 'visible' : 'hidden'" :inert="small && !expanded">
+      <div class="cf-collapse-inner">
+        <div class="grid gap-2.5 tabular-nums" :class="kpiGridClass">
       <!-- Online / Total (Hero full-width on narrow mobile when odd card count) -->
       <div
         data-kpi="online"
@@ -141,7 +143,7 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
             <span class="text-xl font-bold">{{ totalTrafficSplit.value }}</span>
             <span class="text-xs text-muted-foreground">{{ totalTrafficSplit.unit }}</span>
           </div>
-          <span class="hidden text-[10px] text-muted-foreground xl:inline">
+          <span class="hidden text-xs text-muted-foreground xl:inline">
             ↑{{ txSplit.value }}{{ txSplit.unit }} ↓{{ rxSplit.value }}{{ rxSplit.unit }}
           </span>
         </div>
@@ -202,6 +204,8 @@ const regionCount = computed(() => Object.keys(props.regionStats || {}).length)
         <div class="cf-kpi-val flex items-baseline gap-1">
           <span class="text-xl font-bold text-sky-600 dark:text-sky-400">{{ speedInSplit.value }}</span>
           <span class="text-xs text-muted-foreground">{{ speedInSplit.unit }}/s</span>
+        </div>
+      </div>
         </div>
       </div>
     </div>

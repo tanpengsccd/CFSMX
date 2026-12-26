@@ -44,7 +44,7 @@ const run = async (name) => {
       return
     }
     const routes = hosts.map(host => host + '/* → ' + script.value).join('\n')
-    if (!await confirmDialog.value.confirm(t(visitor ? 'visitorRoute' : 'buildRoute'), routes, t('helpRoute'))) return
+    if (!await confirmDialog.value.confirm(t(visitor ? 'visitorRoute' : 'buildRoute'), routes, t('helpRoute'), '', '', { undoable: false })) return
     payload.script = script.value
     if (visitor) payload.hosts = hosts
   }

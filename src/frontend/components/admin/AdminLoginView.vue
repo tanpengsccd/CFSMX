@@ -12,6 +12,7 @@ import { startAuthentication, WebAuthnAbortService } from '@simplewebauthn/brows
 import { STORAGE } from '../../utils/constants.js'
 import { t } from '../../utils/i18n.js'
 import { loadTurnstileScript } from '../../utils/turnstile.js'
+import SelectMenu from '../ui/SelectMenu.vue'
 
 const props = defineProps({
   siteTitle: { type: String, default: 'CFSMX' },
@@ -211,15 +212,13 @@ const handlePasskeyLogin = async () => {
       <form class="space-y-4" @submit.prevent="handleSubmit">
         <div v-if="multiSite">
           <label class="mb-1.5 block text-xs font-medium text-foreground">{{ t('adminSiteSelector') }}</label>
-          <select
-            v-model.number="selectedApiIndex"
+          <SelectMenu
+            v-model="selectedApiIndex"
+            full-width
             :disabled="loading"
-            class="cf-select h-9 w-full rounded-lg border border-input bg-background pl-3 text-xs text-foreground focus:border-emerald-500 focus:outline-none"
-          >
-            <option v-for="(base, idx) in apiBases" :key="idx" :value="idx" class="bg-popover text-popover-foreground">
-              [{{ idx }}] {{ base }}
-            </option>
-          </select>
+            :aria-label="t('adminSiteSelector')"
+            :options="apiBases.map((base, idx) => ({ value: idx, label: `[${idx}] ${base}` }))"
+          />
         </div>
 
         <div>

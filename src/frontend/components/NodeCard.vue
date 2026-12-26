@@ -35,7 +35,7 @@ const subtitle = computed(() => [
         <span v-if="subtitle" class="block truncate">{{ subtitle }}</span>
       </button>
       <div class="max-w-[45%] shrink-0 text-right">
-        <span class="cf-status whitespace-nowrap">● {{ t(m.state) }}</span>
+        <span class="cf-status whitespace-nowrap"><span class="mr-1 inline-block size-1.5 rounded-full bg-current align-middle" aria-hidden="true" />{{ t(m.state) }}</span>
         <span v-if="!m.online && m.report" class="mt-1 block">{{ t('lastSeenMinutes', { n: m.age }) }}</span>
       </div>
     </div>

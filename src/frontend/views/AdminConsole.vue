@@ -157,7 +157,7 @@ const handleLoggedIn = async () => {
   <Dashboard v-else-if="showDashboard" />
 
   <!-- Authenticated: Focused Single-Column Settings / API-MCP / Database / Theme Store -->
-  <main v-else class="mx-auto w-full flex-1" :class="{ 'max-w-[1200px] px-4 py-5': !['settings', 'account'].includes(activeAdminTab) }">
+  <main v-else class="cf-admin-main mx-auto w-full flex-1" :class="{ 'max-w-[1200px] px-4 py-5': !['settings', 'account'].includes(activeAdminTab) }">
     <Suspense>
       <template #default>
         <AdminSettingsView

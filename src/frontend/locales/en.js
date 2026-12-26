@@ -610,6 +610,7 @@ export default {
   adminDetailSshCmdLabel: 'SSH Command',
   adminDetailCopySshTip: 'Click to copy SSH command',
   adminDetailDangerSummary: 'Permanently delete node & history',
+  confirmImmediateNotice: 'Executes immediately upon confirmation (no delayed undo queue).',
 
   // Guest Hidden Metrics (Item 133)
   guestHideBtn: 'Guest visibility',

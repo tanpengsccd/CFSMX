@@ -18,6 +18,7 @@ import QuickDdnsModal from './QuickDdnsModal.vue'
 import { validThrottle } from './dependencies.js'
 import LockedControlGuard from './LockedControlGuard.vue'
 import SegmentedControl from './SegmentedControl.vue'
+import SelectMenu from '../ui/SelectMenu.vue'
 
 const props = defineProps({
   ddnsLock: String,
@@ -258,7 +259,7 @@ const submit = async () => {
       errorMsg.value = res.error
       return
     }
-    showAdminToast(`${form.name} ✓`, 'success')
+    showAdminToast(`${form.name} · ${t('saveBtn')}`, 'success')
     emit('saved')
     emit('close')
   } finally {
@@ -285,7 +286,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
         <div class="flex shrink-0 items-center justify-between border-b border-border/70 px-5 py-3.5">
           <div class="min-w-0">
             <h3 class="truncate text-sm font-bold text-foreground">{{ t('editBtn') }} · {{ form.name || server.name }}</h3>
-            <p class="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{{ form.id }}</p>
+            <p class="mt-0.5 truncate font-mono text-xs text-muted-foreground">{{ form.id }}</p>
           </div>
           <button
             type="button"
@@ -329,9 +330,12 @@ useStackedModalLayer(isVisible, () => emit('close'), {
           <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
               <label class="mb-1 block font-medium text-foreground">{{ t('serverCurrencyLabel') }}</label>
-              <select v-model="form.currency" class="cf-select h-9 w-full rounded-lg border border-input bg-background pl-2 text-foreground focus:border-emerald-500 focus:outline-none">
-                <option v-for="c in CURRENCY_OPTIONS" :key="c.symbol" :value="c.symbol">{{ currencyLabel(c) }}</option>
-              </select>
+              <SelectMenu
+                v-model="form.currency"
+                full-width
+                :aria-label="t('serverCurrencyLabel')"
+                :options="CURRENCY_OPTIONS.map(c => ({ value: c.symbol, label: currencyLabel(c) }))"
+              />
             </div>
             <div>
               <label class="mb-1 block font-medium text-foreground">{{ t('serverPriceLabel') }}</label>
@@ -339,9 +343,12 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             </div>
             <div>
               <label class="mb-1 block font-medium text-foreground">{{ t('serverBillingCycleLabel') }}</label>
-              <select v-model="form.billing_cycle" class="cf-select h-9 w-full rounded-lg border border-input bg-background pl-2 text-foreground focus:border-emerald-500 focus:outline-none">
-                <option v-for="b in BILLING_CYCLES" :key="b.value" :value="b.value">{{ cycleLabel(b) }}</option>
-              </select>
+              <SelectMenu
+                v-model="form.billing_cycle"
+                full-width
+                :aria-label="t('serverBillingCycleLabel')"
+                :options="BILLING_CYCLES.map(b => ({ value: b.value, label: cycleLabel(b) }))"
+              />
             </div>
             <div>
               <label class="mb-1 block font-medium text-foreground">{{ t('serverExpireDateLabel') }}</label>
@@ -372,10 +379,12 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                 </div>
                 <div>
                   <label class="mb-1 block font-medium text-foreground">{{ t('serverResetDayLabel') }}</label>
-                  <select v-model.number="form.reset_day" class="cf-select h-9 w-full rounded-lg border border-input bg-background pl-2 text-foreground focus:border-emerald-500 focus:outline-none">
-                    <option :value="0">0</option>
-                    <option v-for="d in 31" :key="d" :value="d">{{ d }}</option>
-                  </select>
+                  <SelectMenu
+                    v-model="form.reset_day"
+                    full-width
+                    :aria-label="t('serverResetDayLabel')"
+                    :options="Array.from({ length: 32 }, (_, d) => ({ value: d, label: String(d) }))"
+                  />
                 </div>
                 <div>
                   <label class="mb-1 block font-medium text-foreground">{{ t('serverTrafficAlertLabel') }}</label>
@@ -494,7 +503,7 @@ useStackedModalLayer(isVisible, () => emit('close'), {
             :tone="badThrottle ? 'warning' : 'neutral'">
                   <SegmentedControl v-model="form.traffic_overage_action" size="sm" :options="overageOptions" />
                   <div v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-2 flex flex-col gap-1.5 sm:flex-row sm:items-center">
-                    <label class="shrink-0 text-[11px] font-medium text-muted-foreground">{{ t('serverTrafficThrottleKbpsLabel') }}</label>
+                    <label class="shrink-0 text-xs font-medium text-muted-foreground">{{ t('serverTrafficThrottleKbpsLabel') }}</label>
                     <input
                       v-model="form.traffic_throttle_kbps"
                       type="number"
@@ -505,10 +514,10 @@ useStackedModalLayer(isVisible, () => emit('close'), {
                       class="h-8 w-full max-w-[240px] rounded-lg border border-input bg-background px-2.5 font-mono text-foreground focus:border-emerald-500 focus:outline-none"
                     >
                   </div>
-                  <p v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                  <p v-if="hasTrafficLimit && form.traffic_overage_action === 'throttle'" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
                     {{ t(badThrottle ? 'throttleRange' : 'serverTrafficThrottleHint') }}
                   </p>
-                  <p v-else-if="hasTrafficLimit && form.traffic_overage_action === 'shutdown'" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                  <p v-else-if="hasTrafficLimit && form.traffic_overage_action === 'shutdown'" class="mt-1 text-xs text-rose-600 dark:text-rose-400">
                     {{ t('serverTrafficShutdownHint') }}
                   </p>
           </CollapsibleSection>

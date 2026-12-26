@@ -65,7 +65,7 @@ const hiddenSet = computed(() => new Set(props.hiddenColumns))
         <div class="flex items-center gap-1">
           <button
             type="button"
-            class="rounded px-1.5 py-0.5 text-[11px] font-medium text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
+            class="rounded px-1.5 py-0.5 text-xs font-medium text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
             @click="emit('reset')"
           >
             {{ t('colManagerReset') }}
@@ -92,7 +92,7 @@ const hiddenSet = computed(() => new Set(props.hiddenColumns))
             <div class="truncate font-medium text-foreground">
               {{ getColumnLabel(col, sysConfig, t) }}
             </div>
-            <div class="truncate text-[10px] text-muted-foreground">
+            <div class="truncate text-xs text-muted-foreground">
               {{ getColumnPurpose(col, currentLang) }}
             </div>
           </div>

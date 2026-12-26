@@ -287,7 +287,7 @@ test('历史六档、整点提醒与消息变量使用现有通知契约，规�
   assert.deepEqual([...detail.matchAll(/hours: ([\d.]+), label: '([^']+)'/g)].map(m => [+m[1], m[2]]),
     [[0.5, '30m'], [1, '1h'], [6, '6h'], [24, '24h'], [72, '3d'], [168, '7d']])
   const settings = component('AdminSettingsView')
-  assert.match(settings, /<select v-model="form.expire_notification_time"[\s\S]*?v-for="n in 24"[\s\S]*?:value="String\(n - 1\)"/)
+  assert.match(settings, /<SelectMenu[\s\S]*?v-model="form.expire_notification_time"[\s\S]*?Array\.from\(\{\s*length:\s*24\s*\}/)
   const message = settings.match(/<CollapsibleSection id="notif_lang_template"[\s\S]*?<\/CollapsibleSection>/)[0]
   assert.doesNotMatch(message, /default-open/)
   assert.match(message, /form.notification_language[\s\S]*form.notification_template/)

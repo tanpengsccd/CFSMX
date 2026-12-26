@@ -7,6 +7,7 @@ import { getApiBaseByIndex } from '../../utils/config.js'
 import DangerConfirmModal from './DangerConfirmModal.vue'
 import { estimateQuota } from '../../../shared/quotaEstimator.js'
 import StorageMeter from './StorageMeter.vue'
+import SegmentedControl from './SegmentedControl.vue'
 
 const archiveMiB = (estimateQuota({}, 50).archiveGrowthBytes / 1048576).toFixed(2)
 const props = defineProps({ apiIndex: Number })
@@ -64,12 +65,14 @@ onMounted(() => run('status'))
       <button type="button" class="rounded-lg border border-border px-3 py-2" @click="run('run')">
         {{ t('archiveRun') }}
       </button>
-      <label class="flex items-center gap-2"
-        >{{ t('archiveKeep') }}
-        <select v-model="years" class="rounded-lg border border-border bg-background p-2">
-          <option v-for="year in [3, 5, 10]" :key="year" :value="year">{{ year }}</option>
-        </select>
-      </label>
+      <div class="flex items-center gap-2">
+        <span>{{ t('archiveKeep') }}</span>
+        <SegmentedControl
+          v-model="years"
+          :aria-label="t('archiveKeep')"
+          :options="[3, 5, 10].map(year => ({ value: year, label: String(year) }))"
+        />
+      </div>
       <button
         type="button"
         class="rounded-lg border border-red-500/40 px-3 py-2 text-red-700 dark:text-red-300"

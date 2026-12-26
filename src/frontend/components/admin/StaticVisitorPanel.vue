@@ -15,6 +15,7 @@ import { jumpToSetting } from './settingFocus.js'
 import { activationLink, staticError, syncAssets, validBucket } from './staticVisitor.js'
 import LockedControlGuard from './LockedControlGuard.vue'
 import DangerConfirmModal from './DangerConfirmModal.vue'
+import SelectMenu from '../ui/SelectMenu.vue'
 
 const props = defineProps({
   config: Object,
@@ -259,15 +260,20 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
             <span class="hint block">{{ t('svBucketHint') }}</span>
             <span v-if="bucketInvalid" role="alert" class="block text-xs text-rose-700 dark:text-rose-300">{{ t('svInvalidBucket') }}</span></label
           >
-          <label
-            >{{ t('svRegion')
-            }}<select v-model="c.static_visitor_r2_jurisdiction" class="setting-input cf-select">
-              <option value="">{{ t('stateDefault') }}</option>
-              <option value="eu">EU</option>
-              <option value="us">US</option>
-            </select>
-            <span class="hint block">{{ t('svRegionHint') }}</span></label
-          >
+          <div class="space-y-1">
+            <span class="block">{{ t('svRegion') }}</span>
+            <SelectMenu
+              v-model="c.static_visitor_r2_jurisdiction"
+              full-width
+              :aria-label="t('svRegion')"
+              :options="[
+                { value: '', label: t('stateDefault') },
+                { value: 'eu', label: 'EU' },
+                { value: 'us', label: 'US' }
+              ]"
+            />
+            <span class="hint block">{{ t('svRegionHint') }}</span>
+          </div>
         </div>
       </LockedControlGuard>
       <label class="flex items-center gap-2"
@@ -275,15 +281,16 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
       >
       <p class="hint">{{ t('svHistoryHint') }}</p>
       <div class="grid min-w-0 gap-3 sm:grid-cols-3">
-        <label
-          >{{ t('svInterval') }}
-          <select v-model="c.static_visitor_push_interval_sec" class="setting-input cf-select">
-            <option v-for="n in [60, 120, 300]" :key="n" :value="String(n)">
-              {{ n }} {{ t('svSeconds') }} {{ n === 120 ? t('svRecommended') : '' }}
-            </option>
-          </select>
+        <div class="space-y-1">
+          <span class="block">{{ t('svInterval') }}</span>
+          <SelectMenu
+            v-model="c.static_visitor_push_interval_sec"
+            full-width
+            :aria-label="t('svInterval')"
+            :options="[60, 120, 300].map(n => ({ value: String(n), label: `${n} ${t('svSeconds')}${n === 120 ? ' ' + t('svRecommended') : ''}` }))"
+          />
           <span class="hint block">{{ t('svIntervalHint') }}</span>
-        </label>
+        </div>
         <label v-for="[key, min, max] in fields" :key="key"
           >{{ t('sv_' + key) }}
           <input
@@ -297,14 +304,15 @@ const date = (value) => (value ? new Date(value).toLocaleString() : '—')
           <span class="hint block">{{ min }}–{{ max }} · {{ t('sv_' + key + '_hint') }}</span>
         </label>
       </div>
-      <label v-if="c.static_visitor_history_enabled === 'true'" class="block"
-        >{{ t('svCycle') }}
-        <select v-model="c.static_visitor_history_cycle_min" class="setting-input cf-select">
-          <option v-for="n in [10, 15, 30]" :key="n" :value="String(n)">
-            {{ n }} {{ t('svMinutes') }} {{ n === 15 ? t('svRecommended') : '' }}
-          </option>
-        </select>
-      </label>
+      <div v-if="c.static_visitor_history_enabled === 'true'" class="space-y-1">
+        <span class="block">{{ t('svCycle') }}</span>
+        <SelectMenu
+          v-model="c.static_visitor_history_cycle_min"
+          full-width
+          :aria-label="t('svCycle')"
+          :options="[10, 15, 30].map(n => ({ value: String(n), label: `${n} ${t('svMinutes')}${n === 15 ? ' ' + t('svRecommended') : ''}` }))"
+        />
+      </div>
       <p class="tabular-nums">
         {{ t('svWrites', { count }) }} · {{ writes.classA.toLocaleString() }} / {{ writes.limits.classA.toLocaleString() }}
       </p>

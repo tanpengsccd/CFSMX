@@ -610,6 +610,7 @@ export default {
   adminDetailSshCmdLabel: 'SSH 命令',
   adminDetailCopySshTip: '点击复制 SSH 命令',
   adminDetailDangerSummary: '永久删除节点及历史数据',
+  confirmImmediateNotice: '该操作确认后将立即执行，不进入延迟撤回队列。',
 
   // Guest Hidden Metrics (Item 133)
   guestHideBtn: '游客显隐配置',

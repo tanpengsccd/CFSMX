@@ -2,7 +2,8 @@
 import { Icon } from '@iconify/vue'
 const props = defineProps({
   modelValue: { type: [String, Number, Boolean], default: '' },
-  options: { type: Array, required: true }, // [{ value, label }]
+  options: { type: Array, required: true }, // [{ value, label, icon? }]
+  ariaLabel: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
   size: { type: String, default: 'md' }, // 'sm' | 'md'
   wrap: { type: Boolean, default: true }
@@ -21,15 +22,20 @@ function move(event, index) {
   const delta = ['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : 1
   const next = (index + delta + props.options.length) % props.options.length
   selectOption(props.options[next].value)
-  event.currentTarget.parentElement.children[next].focus()
+  event.currentTarget.parentElement?.children?.[next]?.focus?.()
 }
 </script>
 
 <template>
   <div
     role="radiogroup"
-    class="inline-flex max-w-full items-center gap-0.5 rounded-lg border border-input bg-muted/55 p-0.5"
-    :class="[wrap ? 'flex-wrap' : 'flex-nowrap', disabled ? 'opacity-60' : '']"
+    :aria-label="ariaLabel || undefined"
+    class="cf-segmented inline-flex w-fit max-w-full items-center gap-0.5 rounded-lg border border-input bg-muted/55 p-0.5"
+    :class="[
+      size === 'sm' ? 'min-h-8' : 'min-h-9',
+      wrap ? 'flex-wrap' : 'flex-nowrap',
+      disabled ? 'opacity-60' : ''
+    ]"
   >
     <button
       v-for="(opt, index) in options"
@@ -40,17 +46,26 @@ function move(event, index) {
       :disabled="disabled"
       :tabindex="modelValue === opt.value || (!index && !options.some(item => item.value === modelValue)) ? 0 : -1"
       @keydown="move($event, index)"
-      class="inline-flex items-center gap-1 rounded-md font-medium transition-colors whitespace-nowrap disabled:cursor-not-allowed"
+      class="cf-segmented-btn inline-flex items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap disabled:cursor-not-allowed"
       :class="[
-        size === 'sm' ? 'h-7 px-2 text-[11px]' : 'h-8 px-2.5 text-xs',
+        size === 'sm' ? 'h-[26px] px-2' : 'h-[30px] px-2.5',
         modelValue === opt.value
           ? 'bg-emerald-700 text-white shadow-xs dark:bg-emerald-400 dark:text-slate-950'
           : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'
       ]"
       @click="selectOption(opt.value)"
     >
-      {{ opt.label }}
+      <span>{{ opt.label }}</span>
       <Icon v-if="opt.icon" aria-hidden="true" :icon="opt.icon" width="13" class="shrink-0" />
     </button>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 767.98px), (pointer: coarse) {
+  .cf-segmented-btn {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+}
+</style>

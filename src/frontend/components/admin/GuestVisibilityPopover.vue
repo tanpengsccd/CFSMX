@@ -23,16 +23,11 @@ const hiddenSet = computed(() => new Set(props.hiddenMetrics || []))
 const hiddenCount = computed(() => hiddenSet.value.size)
 
 // Mobile sheet uses stacked modal layer (capture Escape + body scroll lock).
-// Desktop popover also listens to capture Escape & outside click so LIFO stack closes popover before exiting edit mode.
+// Desktop popover also joins the LIFO stack (without scroll lock) so Escape & route change close it cleanly.
 const mobileSheetOpen = computed(() => props.open && narrow.value)
+const desktopPopoverOpen = computed(() => props.open && !narrow.value)
 useStackedModalLayer(mobileSheetOpen, () => emit('close'))
-
-const onDesktopKeydown = (e) => {
-  if (!props.open || narrow.value || e.key !== 'Escape') return
-  e.preventDefault()
-  e.stopPropagation()
-  emit('close')
-}
+useStackedModalLayer(desktopPopoverOpen, () => emit('close'), { lockScroll: false })
 
 const onDesktopPointerDown = (e) => {
   if (!props.open || narrow.value) return
@@ -43,13 +38,11 @@ const onDesktopPointerDown = (e) => {
 
 onMounted(() => {
   window.addEventListener('resize', updateNarrow)
-  window.addEventListener('keydown', onDesktopKeydown, true)
   document.addEventListener('pointerdown', onDesktopPointerDown)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', updateNarrow)
-  window.removeEventListener('keydown', onDesktopKeydown, true)
   document.removeEventListener('pointerdown', onDesktopPointerDown)
 })
 </script>
@@ -69,7 +62,7 @@ onBeforeUnmount(() => {
         <div class="truncate text-[12.5px] font-semibold text-foreground">
           {{ t('guestHidePopoverTitle') }}（{{ t('guestHidePopoverCount', { count: hiddenCount }) }}）
         </div>
-        <div class="mt-0.5 truncate text-[11.5px] text-muted-foreground">
+        <div class="mt-0.5 truncate text-xs text-muted-foreground">
           {{ t('guestHidePopoverSub') }}
         </div>
       </div>
@@ -116,7 +109,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="mt-1.5 flex items-center justify-between gap-2 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
+    <div class="mt-1.5 flex items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
       <span>{{ t('guestHidePopoverFoot') }}</span>
       <button
         type="button"

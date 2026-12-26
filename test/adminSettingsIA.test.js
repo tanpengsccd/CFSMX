@@ -907,7 +907,8 @@ test('双语词典对齐，备份告警、日期、窄屏徽章、Toast 和预�
   assert.match(detail, /forecast.value.hasLimit && forecast.value.willExceedBeforeReset/)
   assert.match(detail, /showExhaustion \? 'trafficExhaustDate' : 'trafficNextResetDate'/)
   assert.match(detail, /onBeforeUnmount\(\(\) => clearTimeout\(copyResetTimer\)\)/)
-  assert.match(read('App.vue'), /bg-rose-50 text-rose-900[^]*bg-emerald-50 text-emerald-900/)
+  assert.match(read('App.vue'), /<BottomStack\b/)
+  assert.match(read('components/ui/BottomStack.vue'), /bg-rose-50 text-rose-900[^]*bg-emerald-50 text-emerald-900/)
   assert.match(await render('CloudflareQuotaPanel', { draft: {}, counts: { actualServerCount: 50 } }), /whitespace-nowrap shrink-0[^>]*>50 (nodes|台节点)/)
   const { resolveDependencies } = (await import('../vite.config.js')).default.build.modulePreload
   const deps = ['static/index-demo.js', 'static/vue-vendor-demo.js', 'static/index-demo.css']

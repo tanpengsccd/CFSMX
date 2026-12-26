@@ -15,10 +15,11 @@ function finish(answer) {
   settle?.(answer)
   settle = null
 }
-function confirm(title, target, impact, word = '', warning = '') {
+function confirm(title, target, impact, word = '', warning = '', options = {}) {
   if (request.value) return Promise.resolve(false)
   typed.value = ''
-  request.value = { title, target, impact, word, warning }
+  const undoable = typeof options?.undoable === 'boolean' ? options.undoable : undefined
+  request.value = { title, target, impact, word, warning, undoable }
   nextTick(() => dialog.value?.showModal())
   return new Promise(resolve => { settle = resolve })
 }
@@ -33,6 +34,13 @@ defineExpose({ confirm, cancel: () => finish(false) })
       <h2 class="font-semibold">{{ request.title }}</h2>
       <p class="rounded-lg bg-muted p-3 font-mono text-xs whitespace-pre-line wrap-anywhere">{{ request.target }}</p>
       <p class="whitespace-pre-line wrap-anywhere">{{ request.impact }}</p>
+      <p
+        v-if="request.undoable === false"
+        data-confirm-immediate="true"
+        class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+      >
+        {{ t('confirmImmediateNotice') }}
+      </p>
       <p v-if="request.warning" role="alert" class="rounded-lg bg-rose-100 p-3 font-semibold whitespace-pre-line wrap-anywhere text-rose-900 dark:bg-rose-950 dark:text-rose-100">{{ request.warning }}</p>
       <slot />
       <label v-if="request.word" class="block">
@@ -41,8 +49,17 @@ defineExpose({ confirm, cancel: () => finish(false) })
       </label>
       <div class="flex flex-wrap justify-end gap-2">
         <button type="button" autofocus class="rounded-lg border border-border px-4 py-2" @click="finish(false)">{{ cancelLabel || t('cancelBtn') }}</button>
-        <button type="button" class="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white disabled:opacity-50 dark:bg-rose-300 dark:text-slate-950"
-          :disabled="confirmDisabled || typed !== request.word" @click="finish(true)">{{ confirmLabel || request.title }}</button>
+        <button
+          type="button"
+          class="rounded-lg px-4 py-2 font-medium disabled:opacity-50"
+          :class="request.undoable === false
+            ? 'bg-emerald-700 text-white hover:bg-emerald-800 dark:bg-emerald-500 dark:text-slate-950'
+            : 'bg-rose-700 text-white hover:bg-rose-800 dark:bg-rose-300 dark:text-slate-950'"
+          :disabled="confirmDisabled || typed !== request.word"
+          @click="finish(true)"
+        >
+          {{ confirmLabel || request.title }}
+        </button>
       </div>
     </div>
   </dialog>
