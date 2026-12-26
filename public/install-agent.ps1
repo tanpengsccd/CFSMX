@@ -292,13 +292,13 @@ function Get-CandidateUrls {
   $list = New-Object System.Collections.Generic.List[object]
   $cleanExplicit = Remove-TrailingSlashes $ExplicitMirror
   if (-not [string]::IsNullOrWhiteSpace($cleanExplicit)) {
-    $list.Add([PSCustomObject]@{ Attempts = 2; Label = "显式镜像 $cleanExplicit"; Url = "${cleanExplicit}/${GitHubUrl}" })
+    $list.Add([PSCustomObject]@{ IsDirect = $false; Attempts = 2; Label = "显式镜像 $cleanExplicit"; Url = "${cleanExplicit}/${GitHubUrl}" })
   }
-  $list.Add([PSCustomObject]@{ Attempts = $CfsmxRetryMax; Label = 'GitHub 直连'; Url = $GitHubUrl })
+  $list.Add([PSCustomObject]@{ IsDirect = $true; Attempts = $CfsmxRetryMax; Label = 'GitHub 直连'; Url = $GitHubUrl })
   foreach ($fb in $CfsmxFallbackMirrors) {
     $cleanFb = Remove-TrailingSlashes $fb
     if ([string]::IsNullOrWhiteSpace($cleanFb) -or $cleanFb -eq $cleanExplicit) { continue }
-    $list.Add([PSCustomObject]@{ Attempts = 1; Label = "公共加速源 $cleanFb"; Url = "${cleanFb}/${GitHubUrl}" })
+    $list.Add([PSCustomObject]@{ IsDirect = $false; Attempts = 1; Label = "公共加速源 $cleanFb"; Url = "${cleanFb}/${GitHubUrl}" })
   }
   return $list
 }
@@ -314,7 +314,7 @@ function Invoke-DownloadWithRetry {
       Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
     }
     try {
-      Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -TimeoutSec 45 -Headers @{ 'User-Agent' = 'cfsmx-installer/2.0' }
+      Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -TimeoutSec 45 -UserAgent 'cfsmx-installer/2.0'
       if ((Test-Path -LiteralPath $OutFile -PathType Leaf) -and (Get-Item -LiteralPath $OutFile).Length -gt 0) {
         return @{ Ok = $true; StatusCode = 200 }
       }
@@ -431,8 +431,11 @@ function Resolve-CfsmxReleaseTag {
         }
       } catch {}
     } elseif ($res.StatusCode -eq 404) {
-      $saw404 = $true
-      break
+      if ($cand.IsDirect) {
+        $saw404 = $true
+        break
+      }
+      Write-Host "[WARN] $($cand.Label) 对 /releases/latest 返回 HTTP 404（镜像可能不支持代理 GitHub API），继续尝试下一来源..."
     }
   }
 
@@ -520,7 +523,7 @@ function Install-CfsmxAgentBinary {
       throw '所有下载源均未能通过 PE 魔数与 SHA-256 双重校验，安装已中止。'
     }
 
-    # 第 3 步：原子落盘
+    # 第 3 步：安全原子落盘（先将旧文件迁至 .prev，遇运行中文件锁则停服务后重试，失败回滚 .prev）
     $binDir = if (-not [string]::IsNullOrWhiteSpace($env:INSTALL_BIN_DIR)) {
       $env:INSTALL_BIN_DIR
     } elseif (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
@@ -530,9 +533,44 @@ function Install-CfsmxAgentBinary {
     }
     New-Item -ItemType Directory -Path $binDir -Force | Out-Null
     $targetBin = Join-Path $binDir 'cfsmx-agent.exe'
+    $prevBin = Join-Path $binDir 'cfsmx-agent.exe.prev'
     $atomicStage = Join-Path $binDir ("cfsmx-agent.exe.staging.{0}" -f $PID)
     Copy-Item -LiteralPath $binStage -Destination $atomicStage -Force
-    Move-Item -LiteralPath $atomicStage -Destination $targetBin -Force
+
+    $movedPrev = $false
+    if (Test-Path -LiteralPath $targetBin -PathType Leaf) {
+      if (Test-Path -LiteralPath $prevBin -PathType Leaf) {
+        Remove-Item -LiteralPath $prevBin -Force -ErrorAction SilentlyContinue
+      }
+      try {
+        Move-Item -LiteralPath $targetBin -Destination $prevBin -Force
+        $movedPrev = $true
+      } catch {
+        Write-Host '[WARN] 旧版 cfsmx-agent.exe 正在运行或被锁定，尝试停止 cfsmx-agent 服务后重试重命名...'
+        try {
+          Get-Service -Name 'cfsmx-agent*' -ErrorAction SilentlyContinue | Where-Object { $_.Status -ne 'Stopped' } | Stop-Service -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+        } catch {}
+        Move-Item -LiteralPath $targetBin -Destination $prevBin -Force
+        $movedPrev = $true
+      }
+    }
+
+    try {
+      Move-Item -LiteralPath $atomicStage -Destination $targetBin -Force
+    } catch {
+      if ($movedPrev -and (Test-Path -LiteralPath $prevBin -PathType Leaf) -and -not (Test-Path -LiteralPath $targetBin -PathType Leaf)) {
+        try { Move-Item -LiteralPath $prevBin -Destination $targetBin -Force } catch {}
+      }
+      if (Test-Path -LiteralPath $atomicStage -PathType Leaf) {
+        Remove-Item -LiteralPath $atomicStage -Force -ErrorAction SilentlyContinue
+      }
+      throw
+    }
+
+    if ($movedPrev -and (Test-Path -LiteralPath $prevBin -PathType Leaf)) {
+      Remove-Item -LiteralPath $prevBin -Force -ErrorAction SilentlyContinue
+    }
     Write-Host "[OK] cfsmx-agent ($tag) 已原子安装至 $targetBin"
     return @{ BinaryPath = $targetBin; Channel = $finalChannel; Tag = $tag }
   } finally {
@@ -579,21 +617,41 @@ function Invoke-CfsmxAgentAction {
     }
   }
 
+  # 仅 install / update 子命令允许转发 --mirror 与 --channel；
+  # uninstall / status / doctor 等子命令严禁透传，且统一归一化大小写不敏感的 -Mirror / -InstallGhProxy
+  $allowDownloadFlags = ($ActionName -eq 'install' -or $ActionName -eq 'update')
   $cleanArgs = New-Object System.Collections.Generic.List[string]
   $skipNext = $false
   $mirrorNext = $false
+  $channelNext = $false
   $hasChannel = $false
   foreach ($a in $ForwardArgs) {
     if ($skipNext) { $skipNext = $false; continue }
     if ($mirrorNext) { $mirrorNext = $false; $cleanArgs.Add("--mirror=$a"); continue }
-    if ($a -eq '--legacy-go' -or $a -like '--version=*' -or $a -like '--install-version=*' -or $a -like '-Version=*') { continue }
+    if ($channelNext) { $channelNext = $false; $hasChannel = $true; $cleanArgs.Add("--channel=$a"); continue }
+    if ($a -eq '--legacy-go' -or $a -eq '-LegacyGo' -or $a -like '--version=*' -or $a -like '--install-version=*' -or $a -like '-Version=*') { continue }
     if ($a -eq '--version' -or $a -eq '--install-version' -or $a -eq '-Version') { $skipNext = $true; continue }
-    if ($a -like '--install-ghproxy=*' -or $a -like '-InstallGhProxy=*') {
-      $cleanArgs.Add('--mirror=' + ($a -split '=', 2)[1])
+    if ($a -like '--install-ghproxy=*' -or $a -like '-InstallGhProxy=*' -or $a -like '--mirror=*' -or $a -like '-Mirror=*') {
+      if ($allowDownloadFlags) {
+        $cleanArgs.Add('--mirror=' + ($a -split '=', 2)[1])
+      }
       continue
     }
-    if ($a -eq '--install-ghproxy' -or $a -eq '-InstallGhProxy') { $mirrorNext = $true; continue }
-    if ($a -like '--channel=*' -or $a -eq '--channel' -or $a -like '-Channel=*' -or $a -eq '-Channel') { $hasChannel = $true }
+    if ($a -eq '--install-ghproxy' -or $a -eq '-InstallGhProxy' -or $a -eq '--mirror' -or $a -eq '-Mirror') {
+      if ($allowDownloadFlags) { $mirrorNext = $true } else { $skipNext = $true }
+      continue
+    }
+    if ($a -like '--channel=*' -or $a -like '-Channel=*') {
+      if ($allowDownloadFlags) {
+        $hasChannel = $true
+        $cleanArgs.Add('--channel=' + ($a -split '=', 2)[1])
+      }
+      continue
+    }
+    if ($a -eq '--channel' -or $a -eq '-Channel') {
+      if ($allowDownloadFlags) { $channelNext = $true } else { $skipNext = $true }
+      continue
+    }
     $cleanArgs.Add($a)
   }
 
@@ -758,17 +816,33 @@ while ($i -lt $rawArgs.Count) {
     continue
   }
 
-  if ($arg -like '--install-ghproxy=*' -or $arg -like '-InstallGhProxy=*' -or $arg -like '--mirror=*' -or $arg -like '-Mirror=*') {
+  if ($arg -like '--install-ghproxy=*' -or $arg -like '-InstallGhProxy=*') {
     $GhProxy = ($arg -split '=', 2)[1]
     $PassArgs.Add($arg)
     $i++
     continue
   }
-  if ($arg -eq '--install-ghproxy' -or $arg -eq '-InstallGhProxy' -or $arg -eq '--mirror' -or $arg -eq '-Mirror') {
+  if ($arg -eq '--install-ghproxy' -or $arg -eq '-InstallGhProxy') {
     $PassArgs.Add($arg)
     if (($i + 1) -lt $rawArgs.Count) {
       $GhProxy = [string]$rawArgs[$i + 1]
       $PassArgs.Add($GhProxy)
+      $i += 2
+    } else {
+      $i++
+    }
+    continue
+  }
+  if ($arg -like '--mirror=*' -or $arg -like '-Mirror=*') {
+    $GhProxy = ($arg -split '=', 2)[1]
+    $PassArgs.Add("--mirror=$GhProxy")
+    $i++
+    continue
+  }
+  if ($arg -eq '--mirror' -or $arg -eq '-Mirror') {
+    if (($i + 1) -lt $rawArgs.Count) {
+      $GhProxy = [string]$rawArgs[$i + 1]
+      $PassArgs.Add("--mirror=$GhProxy")
       $i += 2
     } else {
       $i++

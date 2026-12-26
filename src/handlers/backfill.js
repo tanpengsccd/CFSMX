@@ -281,7 +281,7 @@ function validateDailyRollupPoints(points, nowMs) {
       const ping = toOptionalProbePing(pt[`ping_${k}_avg`]);
       const loss = toOptionalProbeLoss(pt[`loss_${k}_avg`]);
       if (ping === null && loss === null) continue;
-      const avgMs = ping !== null && ping > 0 ? Math.max(1, Math.round(ping)) : -1;
+      const avgMs = ping !== null && ping >= 0 ? Math.max(1, Math.round(ping)) : -1;
       const lossTenths = loss !== null ? Math.round(Math.min(100, loss) * 10) : 0;
       latencySummary[k] = [avgMs, avgMs, lossTenths];
     }

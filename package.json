@@ -27,7 +27,7 @@
     "probe"
   ],
   "author": "",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@iconify-json/tabler": "^1.2.53",
     "@tailwindcss/vite": "^4.1.16",

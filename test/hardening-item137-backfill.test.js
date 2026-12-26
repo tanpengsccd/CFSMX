@@ -579,3 +579,50 @@ test('backfill rate limiting returns 429 + Retry-After and strict validation rej
   const otherOk = await post(JSON.stringify(makeHistoryPayload(otherServerId, [validTs])));
   assert.equal(otherOk.status, 200);
 });
+
+test('tier=daily_rollup preserves 0ms LAN RTT as 1ms instead of unreachable -1 (P3-1)', async (t) => {
+  clearAllCaches();
+  clearSiteSettingsCache();
+  resetBackfillRateLimitForTest();
+
+  const now = Date.UTC(2026, 11, 26, 12, 0, 0);
+  t.mock.timers.enable({ apis: ['Date'], now });
+
+  const serverId = 'srv-backfill-zero-rtt-06';
+  await seedServer(serverId, 16, now - 30 * dayMs);
+  await saveSiteOptions(db, {
+    ua: 'cfsm',
+    agent_report_host: '',
+    agent_report_path: '',
+    agent_report_host_only: 'false',
+    visitor_only_hosts: ''
+  });
+
+  const dayTs = Date.UTC(2026, 11, 15, 0, 0, 0);
+  const payload = makeDailyRollupPayload(serverId, [dayTs]);
+  // Sub-1ms LAN RTT rounded to 0 by agent; null ping with 100% loss stays -1
+  payload.points[0].ping_ct_avg = 0;
+  payload.points[0].loss_ct_avg = 0;
+  payload.points[0].ping_bd_avg = null;
+  payload.points[0].loss_bd_avg = 100;
+
+  const env = createEnv();
+  const res = await worker.fetch(new Request(PANEL + '/api/agent/backfill', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CFSM-Secret': SECRET, 'User-Agent': 'cfsm' },
+    body: JSON.stringify(payload)
+  }), env, { waitUntil() {} });
+  assert.equal(res.status, 200);
+
+  const row = await db.prepare('SELECT summary_json FROM latency_daily_rollup WHERE server_id=? AND day=?')
+    .bind(serverId, utcDay(dayTs)).first();
+  const summary = JSON.parse(row.summary_json);
+  assert.deepEqual(summary.ct, [1, 1, 0], '0ms RTT must be preserved as 1ms, not -1');
+  assert.deepEqual(summary.bd, [-1, -1, 1000], 'null ping with 100% loss stays unreachable -1');
+
+  const archived = await queryArchive(db, serverId, 30, now);
+  const pt = archived.points.find((p) => p.day === utcDay(dayTs));
+  assert.equal(pt.ping_ct, 1);
+  assert.equal(pt.ping_bd, null);
+  assert.equal(pt.loss_bd, 100);
+});

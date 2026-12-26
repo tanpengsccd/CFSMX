@@ -4,11 +4,14 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync
+  statSync,
+  writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -364,8 +367,208 @@ test('install-agent.sh supports Mach-O magic check, explicit --mirror priority, 
   assert.match(strictStable.stderr, /--channel=beta/);
 });
 
-test('install-agent.ps1 implements Scheme A multi-mirror failover, MZ magic + SHA-256 verification, and zero private domains', () => {
-  const ps1 = readFileSync(ps1Path, 'utf8');
+test('install-agent.sh continues failover to direct GitHub when explicit mirror returns 404 on /releases/latest (P1-2)', async (t) => {
+  const validBin = makeFakeElf('amd64', 'stable-v1-direct');
+  const validSha = sha256Hex(validBin);
+  const checksumsTxt = `${validSha}  cfsmx-agent-linux-amd64\n`;
+  const hits = [];
+
+  const mock = await startMockReleaseServer((req, res) => {
+    hits.push(req.url);
+    // Explicit mirror does not proxy api.github.com -> returns 404
+    if (req.url.startsWith('/badmirror/') && req.url.endsWith('/releases/latest')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('Mirror does not support API');
+      return;
+    }
+    // Direct GitHub API returns stable v1.0.0
+    if (req.url === '/repos/tanpengsccd/cfsmx-agent/releases/latest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ tag_name: 'v1.0.0', draft: false, prerelease: false }));
+      return;
+    }
+    // Release assets served via mirror or direct
+    if (req.url.endsWith('/releases/download/v1.0.0/checksums.txt')) {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(checksumsTxt);
+      return;
+    }
+    if (req.url.endsWith('/releases/download/v1.0.0/cfsmx-agent-linux-amd64')) {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      res.end(validBin);
+      return;
+    }
+    res.writeHead(404);
+    res.end('Not Found');
+  });
+  t.after(() => mock.close());
+
+  const tempDir = mkdtempSync(join(tmpdir(), 'cfsmx-item136-p1-2-'));
+  t.after(() => rmSync(tempDir, { recursive: true, force: true }));
+  const binDir = join(tempDir, 'bin');
+
+  const res = await runShAsync([
+    shPath,
+    'install',
+    '--channel=stable',
+    `--mirror=${mock.baseUrl}/badmirror`,
+    '-secret=demo_secret_placeholder',
+    '-url=https://panel.example.com/update'
+  ], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: tempDir,
+      TMPDIR: tempDir,
+      INSTALL_BIN_DIR: binDir,
+      CFSMX_CONFIG_BASE_DIR: join(tempDir, 'cfg'),
+      CFSMX_SKIP_INSTALL_RUN: '1',
+      CFSMX_TEST_OS: 'Linux',
+      CFSMX_TEST_ARCH: 'x86_64',
+      CFSMX_GITHUB_BASE: mock.baseUrl,
+      CFSMX_GITHUB_API_BASE: mock.baseUrl,
+      CFSMX_FALLBACK_MIRRORS: '',
+      CFSMX_RETRY_MAX: '1',
+      CFSMX_RETRY_SLEEP_SEC: '0'
+    }
+  });
+
+  assert.equal(res.status, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.ok(hits.some((u) => u.startsWith('/badmirror/') && u.endsWith('/releases/latest')));
+  assert.ok(hits.includes('/repos/tanpengsccd/cfsmx-agent/releases/latest'), 'must fail over to direct API after mirror 404');
+  assert.deepEqual(readFileSync(join(binDir, 'cfsmx-agent')), validBin);
+});
+
+test('install-agent.sh strips --mirror and --channel on uninstall/status/doctor and rejects truncated ELF and invalid mirror chars (P1-3, P2-1, P2-4)', async (t) => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'cfsmx-item136-p1-3-'));
+  t.after(() => rmSync(tempDir, { recursive: true, force: true }));
+  const binDir = join(tempDir, 'bin');
+  mkdirSync(binDir, { recursive: true });
+
+  // Fake installed cfsmx-agent that captures argv NUL-delimited
+  const argsFile = join(tempDir, 'agent-argv.txt');
+  const fakeAgent = join(binDir, 'cfsmx-agent');
+  writeFileSync(fakeAgent, `#!/bin/sh
+: > "$CFSMX_CAPTURE_ARGV"
+for a in "$@"; do
+  printf '%s\\0' "$a" >> "$CFSMX_CAPTURE_ARGV"
+done
+exit 0
+`, 'utf8');
+  chmodSync(fakeAgent, 0o755);
+
+  // 1. P1-3: uninstall MUST NOT receive --mirror or --channel
+  const uninst = await runShAsync([
+    shPath,
+    'uninstall',
+    '--install-ghproxy=https://gh-proxy.org/',
+    '--channel=beta',
+    '-instance=prod'
+  ], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: tempDir,
+      TMPDIR: tempDir,
+      INSTALL_BIN_DIR: binDir,
+      CFSMX_CAPTURE_ARGV: argsFile
+    }
+  });
+  assert.equal(uninst.status, 0, `stdout:\n${uninst.stdout}\nstderr:\n${uninst.stderr}`);
+  const captured = readFileSync(argsFile, 'utf8').replace(/\0$/, '').split('\0');
+  assert.deepEqual(captured, ['uninstall', '-instance=prod']);
+  assert.ok(!captured.some((a) => a.includes('mirror') || a.includes('channel') || a.includes('ghproxy')));
+
+  // Also test space-separated --mirror / --channel on status & doctor
+  const docRes = await runShAsync([
+    shPath,
+    'doctor',
+    '--mirror', 'https://gh-proxy.org/',
+    '--channel', 'beta',
+    '--instance=prod'
+  ], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: tempDir,
+      TMPDIR: tempDir,
+      INSTALL_BIN_DIR: binDir,
+      CFSMX_CAPTURE_ARGV: argsFile
+    }
+  });
+  assert.equal(docRes.status, 0, docRes.stderr);
+  assert.deepEqual(readFileSync(argsFile, 'utf8').replace(/\0$/, '').split('\0'), ['doctor', '--instance=prod']);
+
+  // 2. P2-4: mirror containing '|' or whitespace is rejected immediately
+  for (const badMirror of ['https://gh-proxy.org|evil', 'https://gh-proxy.org bad', 'ftp://gh-proxy.org']) {
+    const badRes = await runShAsync([
+      shPath,
+      'install',
+      `--mirror=${badMirror}`,
+      '-secret=demo_secret_placeholder',
+      '-url=https://panel.example.com/update'
+    ], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: tempDir,
+        TMPDIR: tempDir,
+        INSTALL_BIN_DIR: binDir,
+        CFSMX_SKIP_INSTALL_RUN: '1'
+      }
+    });
+    assert.equal(badRes.status, 1, `expected invalid mirror ${badMirror} to exit 1`);
+    assert.match(badRes.stderr, /无效的 --mirror/);
+  }
+
+  // 3. P2-1: truncated < 20-byte ELF must be rejected even if SHA-256 matches checksums.txt
+  const truncatedElf = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0x00, 0x00]);
+  const truncatedSha = sha256Hex(truncatedElf);
+  const mock = await startMockReleaseServer((req, res) => {
+    if (req.url.endsWith('/checksums.txt')) {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end(`${truncatedSha}  cfsmx-agent-linux-amd64\n`);
+      return;
+    }
+    if (req.url.endsWith('/cfsmx-agent-linux-amd64')) {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      res.end(truncatedElf);
+      return;
+    }
+    res.writeHead(404);
+    res.end('Not Found');
+  });
+  t.after(() => mock.close());
+
+  const truncBinDir = join(tempDir, 'trunc-bin');
+  const truncRes = await runShAsync([
+    shPath,
+    'install',
+    '--version=v0.1.0-beta.1',
+    '-secret=demo_secret_placeholder',
+    '-url=https://panel.example.com/update'
+  ], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: tempDir,
+      TMPDIR: tempDir,
+      INSTALL_BIN_DIR: truncBinDir,
+      CFSMX_CONFIG_BASE_DIR: join(tempDir, 'cfg'),
+      CFSMX_SKIP_INSTALL_RUN: '1',
+      CFSMX_TEST_OS: 'Linux',
+      CFSMX_TEST_ARCH: 'x86_64',
+      CFSMX_GITHUB_BASE: mock.baseUrl,
+      CFSMX_GITHUB_API_BASE: mock.baseUrl,
+      CFSMX_FALLBACK_MIRRORS: '',
+      CFSMX_RETRY_MAX: '1',
+      CFSMX_RETRY_SLEEP_SEC: '0'
+    }
+  });
+  assert.equal(truncRes.status, 1, 'truncated <20B ELF must be rejected');
+  assert.match(truncRes.stderr, /未通过 linux\/amd64 可执行文件魔数校验/);
+  assert.equal(existsSync(join(truncBinDir, 'cfsmx-agent')), false);
+});
+
+test('install-agent.ps1 implements Scheme A multi-mirror failover, PS 5.1 -UserAgent, -Mirror normalization, .prev overwrite safety, and zero private domains', () => {
+  const rawBytes = readFileSync(ps1Path);
+  assert.equal(rawBytes[0] === 0xef && rawBytes[1] === 0xbb && rawBytes[2] === 0xbf, true, 'install-agent.ps1 must preserve UTF-8 BOM for Windows PS 5.1');
+  const ps1 = rawBytes.toString('utf8');
   assert.match(ps1, /tanpengsccd\/cfsmx-agent/);
   assert.match(ps1, /https:\/\/gh-proxy\.org/);
   assert.match(ps1, /https:\/\/hk\.gh-proxy\.org/);
@@ -378,6 +581,15 @@ test('install-agent.ps1 implements Scheme A multi-mirror failover, MZ magic + SH
   assert.match(ps1, /-InstallGhProxy/);
   assert.match(ps1, /-Channel/);
   assert.match(ps1, /Move-Item/);
+  // P0-1 regression: PS 5.1 forbids setting User-Agent inside -Headers; must use native -UserAgent
+  assert.match(ps1, /Invoke-WebRequest[^\n]*-UserAgent\s+'cfsmx-installer\/2\.0'/);
+  assert.doesNotMatch(ps1, /-Headers\s*@\{[^}]*User-Agent/i, 'must never pass User-Agent inside -Headers (breaks PowerShell 5.1)');
+  // P1-1 / P1-2 / P1-3 / P2-2 static guards
+  assert.match(ps1, /IsDirect\s*=\s*\$true/);
+  assert.match(ps1, /if\s*\(\$cand\.IsDirect\)/);
+  assert.match(ps1, /\$allowDownloadFlags\s*=\s*\(\$ActionName\s*-eq\s*'install'\s*-or\s*\$ActionName\s*-eq\s*'update'\)/);
+  assert.match(ps1, /cfsmx-agent\.exe\.prev/);
+  assert.match(ps1, /Stop-Service/);
   const allowedHosts = new Set([
     'github.com',
     'api.github.com',
@@ -430,6 +642,9 @@ test('command generator supports --channel=beta and --mirror while LICENSE and b
   assert.match(license, /MIT Non-Commercial License \(MIT-NC\)/);
   assert.match(license, /Copyright \(c\) 2026 tanpengsccd/);
   assert.match(license, /Copyright \(c\) 2026 huilang-me/);
+
+  const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+  assert.equal(pkg.license, 'SEE LICENSE IN LICENSE');
 
   const readmeZh = readFileSync(resolve(root, 'README.md'), 'utf8');
   const readmeEn = readFileSync(resolve(root, 'README_EN.md'), 'utf8');

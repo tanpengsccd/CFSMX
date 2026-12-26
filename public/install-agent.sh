@@ -11,7 +11,7 @@ set -e
 CFSMX_AGENT_REPO="${CFSMX_AGENT_REPO:-tanpengsccd/cfsmx-agent}"
 CFSMX_GITHUB_BASE="${CFSMX_GITHUB_BASE:-https://github.com}"
 CFSMX_GITHUB_API_BASE="${CFSMX_GITHUB_API_BASE:-https://api.github.com}"
-CFSMX_FALLBACK_MIRRORS="${CFSMX_FALLBACK_MIRRORS:-https://gh-proxy.org https://hk.gh-proxy.org}"
+CFSMX_FALLBACK_MIRRORS="${CFSMX_FALLBACK_MIRRORS-https://gh-proxy.org https://hk.gh-proxy.org}"
 CFSMX_RETRY_MAX="${CFSMX_RETRY_MAX:-3}"
 CFSMX_RETRY_SLEEP_SEC="${CFSMX_RETRY_SLEEP_SEC:-2}"
 CFSMX_CONNECT_TIMEOUT="${CFSMX_CONNECT_TIMEOUT:-8}"
@@ -19,6 +19,7 @@ CFSMX_MAX_TIME="${CFSMX_MAX_TIME:-45}"
 
 UPSTREAM_RAW_BASE="https://raw.githubusercontent.com/huilang-me/cfsm-agent/main"
 TAB_CHAR=$(printf '\t')
+CR_CHAR=$(printf '\r')
 DEFAULT_SENTINEL="__DEFAULT__"
 
 ACTION=""
@@ -552,20 +553,36 @@ apply_mirror_prefix() {
   fi
 }
 
+is_valid_mirror_url() {
+  _im_val=$1
+  [ -n "$_im_val" ] || return 0
+  case "$_im_val" in
+    *"|"*|*" "*|*"${TAB_CHAR}"*|*"${CR_CHAR}"*|*"
+"*)
+      return 1
+      ;;
+  esac
+  case "$_im_val" in
+    http://*|https://*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # 生成换行分隔的候选下载源列表：
-# 每行格式: "<attempts>|<label>|<url>"
+# 每行格式: "<is_direct>|<attempts>|<label>|<url>"
 build_candidate_urls() {
   _bcu_github_url=$1
   _bcu_explicit=$(strip_trailing_slashes "$GH_PROXY")
-  if [ -n "$_bcu_explicit" ]; then
-    printf '2|显式镜像 %s|%s\n' "$_bcu_explicit" "$(apply_mirror_prefix "$_bcu_explicit" "$_bcu_github_url")"
+  if [ -n "$_bcu_explicit" ] && is_valid_mirror_url "$_bcu_explicit"; then
+    printf '0|2|显式镜像 %s|%s\n' "$_bcu_explicit" "$(apply_mirror_prefix "$_bcu_explicit" "$_bcu_github_url")"
   fi
-  printf '%s|GitHub 直连|%s\n' "$CFSMX_RETRY_MAX" "$_bcu_github_url"
+  printf '1|%s|GitHub 直连|%s\n' "$CFSMX_RETRY_MAX" "$_bcu_github_url"
   for _bcu_fb in $CFSMX_FALLBACK_MIRRORS; do
     _bcu_clean=$(strip_trailing_slashes "$_bcu_fb")
     [ -n "$_bcu_clean" ] || continue
+    is_valid_mirror_url "$_bcu_clean" || continue
     [ "$_bcu_clean" = "$_bcu_explicit" ] && continue
-    printf '1|公共加速源 %s|%s\n' "$_bcu_clean" "$(apply_mirror_prefix "$_bcu_clean" "$_bcu_github_url")"
+    printf '0|1|公共加速源 %s|%s\n' "$_bcu_clean" "$(apply_mirror_prefix "$_bcu_clean" "$_bcu_github_url")"
   done
 }
 
@@ -614,7 +631,7 @@ resolve_cfsmx_tag() {
     _rct_api_url="${_rct_api_base}/repos/${CFSMX_AGENT_REPO}/releases?per_page=20"
     _rct_cands=$(build_candidate_urls "$_rct_api_url")
     _rct_found=""
-    printf '%s\n' "$_rct_cands" | while IFS='|' read -r _rct_att _rct_lbl _rct_u; do
+    printf '%s\n' "$_rct_cands" | while IFS='|' read -r _rct_direct _rct_att _rct_lbl _rct_u; do
       [ -n "$_rct_u" ] || continue
       if http_fetch_with_retry "$_rct_u" "$_rct_tmp" "$_rct_att"; then
         _rct_t=$(extract_first_non_draft_tag "$_rct_tmp" "0")
@@ -633,13 +650,13 @@ resolve_cfsmx_tag() {
     return 1
   fi
 
-  # stable 通道：优先请求 /releases/latest
+  # stable 通道：优先请求 /releases/latest；仅当 GitHub 直连返回 404 时才判定尚无稳定版
   _rct_latest_url="${_rct_api_base}/repos/${CFSMX_AGENT_REPO}/releases/latest"
   _rct_cands=$(build_candidate_urls "$_rct_latest_url")
   _rct_saw_404=0
   : > "${_rct_tmp}.tag"
   : > "${_rct_tmp}.404"
-  printf '%s\n' "$_rct_cands" | while IFS='|' read -r _rct_att _rct_lbl _rct_u; do
+  printf '%s\n' "$_rct_cands" | while IFS='|' read -r _rct_direct _rct_att _rct_lbl _rct_u; do
     [ -n "$_rct_u" ] || continue
     if http_fetch_with_retry "$_rct_u" "$_rct_tmp" "$_rct_att"; then
       _rct_t=$(extract_first_non_draft_tag "$_rct_tmp" "1")
@@ -648,8 +665,11 @@ resolve_cfsmx_tag() {
         exit 0
       fi
     elif [ "$LAST_HTTP_CODE" = "404" ]; then
-      printf '1' > "${_rct_tmp}.404"
-      exit 0
+      if [ "$_rct_direct" = "1" ]; then
+        printf '1' > "${_rct_tmp}.404"
+        exit 0
+      fi
+      printf '[WARN] %s 对 /releases/latest 返回 HTTP 404（镜像可能不支持代理 GitHub API），继续尝试下一来源...\n' "$_rct_lbl" >&2
     fi
   done || true
   RESOLVED_TAG=$(cat "${_rct_tmp}.tag" 2>/dev/null || true)
@@ -732,17 +752,15 @@ validate_binary_magic() {
   _vbm_magic4=$(printf '%s' "$_vbm_hex" | cut -c 1-8)
 
   if [ "$_vbm_os" = "linux" ]; then
-    # 必须为 ELF 魔数 \x7fELF (7f454c46)
+    # 必须为完整 ELF 头（>= 20 字节），校验魔数 \x7fELF (7f454c46) 与 e_machine 架构字节
     [ "$_vbm_magic4" = "7f454c46" ] || return 1
-    # 若长度足够（>=20 字节），进一步校验 ELF e_machine 架构字节（小端偏移 18..19 -> hex 位置 37..40）
-    if [ "${#_vbm_hex}" -ge 40 ]; then
-      _vbm_emach=$(printf '%s' "$_vbm_hex" | cut -c 37-40)
-      case "$_vbm_arch" in
-        amd64) [ "$_vbm_emach" = "3e00" ] || return 1 ;;
-        arm64) [ "$_vbm_emach" = "b700" ] || return 1 ;;
-        armv7) [ "$_vbm_emach" = "2800" ] || return 1 ;;
-      esac
-    fi
+    [ "${#_vbm_hex}" -ge 40 ] || return 1
+    _vbm_emach=$(printf '%s' "$_vbm_hex" | cut -c 37-40)
+    case "$_vbm_arch" in
+      amd64) [ "$_vbm_emach" = "3e00" ] || return 1 ;;
+      arm64) [ "$_vbm_emach" = "b700" ] || return 1 ;;
+      armv7) [ "$_vbm_emach" = "2800" ] || return 1 ;;
+    esac
     return 0
   fi
 
@@ -792,7 +810,7 @@ install_cfsmx_agent_binary() {
   _ica_cs_file="${_ica_tmp_dir}/checksums.txt"
   _ica_cs_cands=$(build_candidate_urls "$_ica_checksums_url")
   : > "${_ica_tmp_dir}/expected.sha"
-  printf '%s\n' "$_ica_cs_cands" | while IFS='|' read -r _ica_att _ica_lbl _ica_u; do
+  printf '%s\n' "$_ica_cs_cands" | while IFS='|' read -r _ica_direct _ica_att _ica_lbl _ica_u; do
     [ -n "$_ica_u" ] || continue
     printf '[INFO] 正在获取校验清单 checksums.txt（%s）...\n' "$_ica_lbl"
     if http_fetch_with_retry "$_ica_u" "$_ica_cs_file" "$_ica_att"; then
@@ -822,7 +840,7 @@ install_cfsmx_agent_binary() {
   rm -f "$_ica_bin_ok"
   _ica_bin_cands=$(build_candidate_urls "$_ica_asset_url")
 
-  printf '%s\n' "$_ica_bin_cands" | while IFS='|' read -r _ica_att _ica_lbl _ica_u; do
+  printf '%s\n' "$_ica_bin_cands" | while IFS='|' read -r _ica_direct _ica_att _ica_lbl _ica_u; do
     [ -n "$_ica_u" ] || continue
     printf '[INFO] 正在下载 %s（%s）...\n' "$ASSET_NAME" "$_ica_lbl"
     if ! http_fetch_with_retry "$_ica_u" "$_ica_bin_stage" "$_ica_att"; then
@@ -894,12 +912,18 @@ run_cfsmx_agent_action() {
     fi
   fi
 
-  # 过滤仅由引导脚本消费的参数（--legacy-go / --version / --install-version），
-  # 并将 --install-ghproxy 映射为 cfsmx-agent CLI 原生支持的 --mirror
+  # 仅 install / update 子命令允许透传 --mirror / --channel；
+  # uninstall / status / doctor 等子命令严禁透传，并过滤引导层参数（--legacy-go / --version / --install-version）
+  _rca_allow_dl_flags=0
+  if [ "$ACTION" = "install" ] || [ "$ACTION" = "update" ]; then
+    _rca_allow_dl_flags=1
+  fi
+
   _rca_argc=$#
   _rca_i=0
   _rca_skip_next=0
   _rca_mirror_next=0
+  _rca_channel_next=0
   while [ "$_rca_i" -lt "$_rca_argc" ]; do
     _rca_a=$1
     shift
@@ -913,6 +937,11 @@ run_cfsmx_agent_action() {
       set -- "$@" "--mirror=${_rca_a}"
       continue
     fi
+    if [ "$_rca_channel_next" -eq 1 ]; then
+      _rca_channel_next=0
+      set -- "$@" "--channel=${_rca_a}"
+      continue
+    fi
     case "$_rca_a" in
       --legacy-go|--version=*|--install-version=*)
         continue
@@ -922,11 +951,37 @@ run_cfsmx_agent_action() {
         continue
         ;;
       --install-ghproxy=*)
-        set -- "$@" "--mirror=${_rca_a#--install-ghproxy=}"
+        if [ "$_rca_allow_dl_flags" -eq 1 ]; then
+          set -- "$@" "--mirror=${_rca_a#--install-ghproxy=}"
+        fi
         continue
         ;;
-      --install-ghproxy)
-        _rca_mirror_next=1
+      --mirror=*|-mirror=*)
+        if [ "$_rca_allow_dl_flags" -eq 1 ]; then
+          set -- "$@" "--mirror=${_rca_a#*=}"
+        fi
+        continue
+        ;;
+      --install-ghproxy|--mirror|-mirror)
+        if [ "$_rca_allow_dl_flags" -eq 1 ]; then
+          _rca_mirror_next=1
+        else
+          _rca_skip_next=1
+        fi
+        continue
+        ;;
+      --channel=*|-channel=*)
+        if [ "$_rca_allow_dl_flags" -eq 1 ]; then
+          set -- "$@" "--channel=${_rca_a#*=}"
+        fi
+        continue
+        ;;
+      --channel|-channel)
+        if [ "$_rca_allow_dl_flags" -eq 1 ]; then
+          _rca_channel_next=1
+        else
+          _rca_skip_next=1
+        fi
         continue
         ;;
     esac
@@ -1230,6 +1285,13 @@ if [ -n "$RELEASE_CHANNEL" ]; then
       exit 1
       ;;
   esac
+fi
+
+if [ -n "$GH_PROXY" ]; then
+  if ! is_valid_mirror_url "$GH_PROXY"; then
+    printf '%s\n' "[ERROR] 无效的 --mirror / --install-ghproxy 参数值: 仅支持不含空白、换行或 '|' 的 http(s):// URL" >&2
+    exit 1
+  fi
 fi
 
 # 非 install 或已显式指定 -instance= 时，零干预直接执行
