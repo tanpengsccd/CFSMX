@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
         :key="item.key"
         :data-guest-item="item.key"
         :data-hidden="hiddenSet.has(item.key)"
-        class="flex min-h-[30px] cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-0.5 select-none transition-colors hover:bg-muted/75"
+        class="flex min-h-[30px] cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-lg px-2 py-0.5 select-none transition-colors hover:bg-muted/75"
         @click="emit('toggle', item.key)"
       >
         <div class="flex min-w-0 items-center gap-1.5">
@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
             :key="item.key"
             :data-guest-item="item.key"
             :data-hidden="hiddenSet.has(item.key)"
-            class="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-1 select-none transition-colors active:bg-muted"
+            class="flex min-h-11 cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-lg px-2 py-1 select-none transition-colors active:bg-muted"
             @click="emit('toggle', item.key)"
           >
             <div class="flex min-w-0 items-center gap-2">

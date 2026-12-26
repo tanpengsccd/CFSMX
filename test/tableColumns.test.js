@@ -67,7 +67,7 @@ test('旧锁列偏好不再改变首列与右侧动作冻结规则', () => {
 
   // Guest mode without real IPs narrows ipStack column from 168px to 84px
   assert.equal(desktopDefault.columns.find(c => c.key === 'ipStack').effectiveWidthPx, 84)
-  assert.equal(desktopDefault.columns.find(c => c.key === 'cpu').effectiveWidthPx, 130)
+  assert.equal(desktopDefault.columns.find(c => c.key === 'cpu').effectiveWidthPx, 142)
   assert.equal(desktopDefault.columns.find(c => c.key === 'memory').effectiveWidthPx, 144)
 
   const heavyPins = ['name', 'cpu', 'memory', 'disk', 'traffic', 'gpu']

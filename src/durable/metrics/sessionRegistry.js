@@ -190,11 +190,16 @@ export class SessionRegistry {
 
 // IDs have already passed the ASCII alphabet and length checks. An empty
 // result must never turn a rejected filter into demand for every server.
-export function storeSubscription(ws, current, scope, ids, known, visible, now = Date.now()) {
+export function storeSubscription(ws, current, scope, ids, known, visible, now = Date.now(), policy = null) {
   if (current.lastSubscribe !== undefined && now - current.lastSubscribe < 1000) return null;
+  const usePolicy = Boolean(policy?.known && Number.isInteger(policy.mask));
+  const ghMask = usePolicy ? policy.mask : current.ghMask;
+  const ghTs = usePolicy
+    ? Math.max(Number(policy.ts) || 0, Number(current.ghTs) || 0)
+    : (Number(current.ghTs) || 0);
   const value = {
     v: 1, role: 'frontend', authenticated: current.authenticated ?? (current.view === 'admin'), view: current.view, ip: current.ip, expiresAt: current.expiresAt,
-    ...(Number.isInteger(current.ghMask) ? { ghMask: current.ghMask, ghTs: current.ghTs || 0 } : {}),
+    ...(Number.isInteger(ghMask) ? { ghMask, ghTs } : {}),
     lastSubscribe: now, scope: scope === 'all' || known(scope) ? scope : 'all',
     visible: false, serverIds: []
   };

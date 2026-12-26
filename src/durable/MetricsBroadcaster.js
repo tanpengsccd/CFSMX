@@ -117,12 +117,28 @@ export class MetricsBroadcaster extends MetricsState {
 
   _observeGuestHiddenMask(mask, ts = Date.now()) {
     const n = Number(mask);
-    if (!Number.isInteger(n) || n < 0 || n > 0x3fff) return;
+    if (!Number.isInteger(n) || n < 0 || n > 0x3fff) return false;
     const stamp = Number(ts) || 0;
-    if (this.guestHiddenMaskKnown && stamp > 0 && stamp < this.guestHiddenMaskTs) return;
+    if (this.guestHiddenMaskKnown && stamp < this.guestHiddenMaskTs) return false;
+    const changed = !this.guestHiddenMaskKnown || this.guestHiddenMask !== n || stamp > this.guestHiddenMaskTs;
     this.guestHiddenMask = n;
     this.guestHiddenMaskKnown = true;
     if (stamp > 0) this.guestHiddenMaskTs = Math.max(this.guestHiddenMaskTs, stamp);
+    return changed;
+  }
+
+  _syncFrontendPolicyAttachments() {
+    if (!this.registry || !this.guestHiddenMaskKnown) return;
+    const mask = this.guestHiddenMask;
+    const ts = this.guestHiddenMaskTs;
+    for (const [ws, sub] of this.registry.frontends) {
+      sub.ghMask = mask;
+      sub.ghTs = ts;
+      try {
+        const att = ws.deserializeAttachment() || {};
+        ws.serializeAttachment({ ...att, ghMask: mask, ghTs: ts });
+      } catch {}
+    }
   }
 
   get sessions() {
@@ -1078,11 +1094,12 @@ export class MetricsBroadcaster extends MetricsState {
           headers: { 'Content-Type': 'application/json' }
         });
       }
-      const now = Date.now();
+      const now = Math.max(Date.now(), (this.guestHiddenMaskTs || 0) + 1);
       this._observeGuestHiddenMask(mask, now);
+      this._syncFrontendPolicyAttachments();
       const policyMsg = JSON.stringify({
         type: 'guestPolicy',
-        ts: now,
+        ts: this.guestHiddenMaskTs || now,
         guestHiddenMetrics: decodeGuestHiddenMask(mask)
       });
       for (const [ws, sub] of this.sessions.frontends) {
@@ -1122,9 +1139,11 @@ export class MetricsBroadcaster extends MetricsState {
       const view = request.headers.get('X-CFSMX-View') === 'admin' ? 'admin' : 'public';
       const authenticated = view === 'admin' || request.headers.get('X-CFSMX-Authenticated') === '1';
       const rawMaskHeader = request.headers.get('X-CFSMX-Guest-Hidden-Mask');
-      const policyNow = Date.now();
+      const policyNow = Math.max(Date.now(), this.guestHiddenMaskTs || 0);
       if (rawMaskHeader !== null && rawMaskHeader !== '') {
-        this._observeGuestHiddenMask(Number(rawMaskHeader), policyNow);
+        if (this._observeGuestHiddenMask(Number(rawMaskHeader), policyNow)) {
+          this._syncFrontendPolicyAttachments();
+        }
       }
       await this.shield.ready(JSON.parse(request.headers.get('X-CFSMX-Shield-Config') || 'null'));
       const alreadyPaused = !authenticated && this.shield.checkGuest(true);
@@ -1151,7 +1170,7 @@ export class MetricsBroadcaster extends MetricsState {
         role: 'frontend', v: 1, scope, serverIds: [],
         view, ip, expiresAt, authenticated,
         ghMask: this.guestHiddenMask,
-        ghTs: policyNow,
+        ghTs: this.guestHiddenMaskTs || policyNow,
         // An idle viewer must never raise realtime demand for the whole fleet.
         visible: scope !== 'all'
       };
@@ -1304,7 +1323,10 @@ export class MetricsBroadcaster extends MetricsState {
       }
 
       if (Number.isInteger(body?.guestHiddenMask)) {
-        this._observeGuestHiddenMask(body.guestHiddenMask);
+        const nextTs = Math.max(Date.now(), this.guestHiddenMaskTs || 0);
+        if (this._observeGuestHiddenMask(body.guestHiddenMask, nextTs)) {
+          this._syncFrontendPolicyAttachments();
+        }
       }
       await this._restoreReplay(normalizedServerIds.ids);
       const updates = this._getLatestReportUpdates(normalizedServerIds.ids);
@@ -1432,8 +1454,16 @@ export class MetricsBroadcaster extends MetricsState {
 
         if (current.ip) await this._loadSubscriptionIds();
         if (this.closed.has(ws)) return;
-        const value = storeSubscription(ws, current, scope, normalizedServerIds.ids,
-          id => this._knownServer(id, current.authenticated ?? (current.view === 'admin')), msg.type !== 'unsubscribe' && msg.visible !== false);
+        const value = storeSubscription(
+          ws,
+          current,
+          scope,
+          normalizedServerIds.ids,
+          id => this._knownServer(id, current.authenticated ?? (current.view === 'admin')),
+          msg.type !== 'unsubscribe' && msg.visible !== false,
+          Date.now(),
+          { known: this.guestHiddenMaskKnown, mask: this.guestHiddenMask, ts: this.guestHiddenMaskTs }
+        );
         if (!value) return;
         const changed = this.sessions.replace(ws, value);
         this._sendWsJson(ws, { type: 'subscribed', ts: Date.now(), subscribed: value.scope, count: value.serverIds.length });

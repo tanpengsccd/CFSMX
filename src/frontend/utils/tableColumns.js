@@ -36,7 +36,7 @@ export const TABLE_COLUMNS = Object.freeze([
     key: 'cpu',
     group: 'core',
     labelKey: 'colCpu',
-    widthPx: 130,
+    widthPx: 142,
     minWidthPx: 118,
     sortable: true,
     sortKey: 'cpu',

@@ -304,6 +304,8 @@ test('HTTP /api/history/all and /api/history/archive prune for guests without po
     new Request('https://panel.example.com/api/history/archive?id=srv-1&days=30'),
     env, ctx
   )).json();
+  assert.equal(guestArchive.id, 'srv-1');
+  assert.equal(Object.hasOwn(guestArchive, 'serverId'), false);
   assert.deepEqual(guestArchive.points, []);
   assert.equal(guestArchive.totalDays, 0);
 
@@ -398,6 +400,92 @@ test('DO MetricsBroadcaster isolates admin vs public WS broadcasts, preserves hi
   const guestSample2 = guestWs.sent[2].updates[0].samples[0].data;
   assert.equal(Object.hasOwn(guestSample2, 'ram_used'), false);
   assert.equal(Object.hasOwn(guestSample2, 'ram_total'), false);
+});
+
+test('DO hibernation wake after POST /guest-policy never rolls back ghMask or leaks hidden metrics even after client re-subscribe', async () => {
+  const initialTs = Date.now() - 5_000;
+  const guestWs = createFakeSocket({
+    v: 1, role: 'frontend', view: 'public', authenticated: false,
+    scope: 'all', visible: true, serverIds: ['srv-1'], ghMask: 0, ghTs: initialTs
+  });
+  const adminWs = createFakeSocket({
+    v: 1, role: 'frontend', view: 'admin', authenticated: true,
+    scope: 'all', visible: true, serverIds: ['srv-1'], ghMask: 0, ghTs: initialTs
+  });
+  const storageMap = new Map();
+  const state = {
+    getWebSockets: () => [guestWs, adminWs],
+    storage: {
+      get: async (k) => storageMap.get(k),
+      put: async (k, v) => { storageMap.set(k, v); },
+      delete: async (k) => storageMap.delete(k)
+    }
+  };
+
+  // 1) Initial DO wakes with ghMask=0 sockets, then receives POST /guest-policy hiding traffic/rate/gpu
+  const do1 = new MetricsBroadcaster(state, {});
+  await do1._ready();
+  assert.equal(do1.guestHiddenMask, 0);
+
+  const nextMask = encodeGuestHiddenMask(['traffic', 'rate', 'gpu']);
+  const policyRes = await do1.fetch(new Request('http://internal/guest-policy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ guestHiddenMask: nextMask })
+  }));
+  assert.equal(policyRes.status, 200);
+  assert.equal(guestWs.deserializeAttachment().ghMask, nextMask);
+  assert.equal(adminWs.deserializeAttachment().ghMask, nextMask);
+  assert.ok(guestWs.deserializeAttachment().ghTs > initialTs);
+
+  // 2) Simulate DO hibernation destruction & fresh reconstruction from persisted WS attachments
+  const do2 = new MetricsBroadcaster(state, {});
+  await do2._ready();
+  assert.equal(do2.guestHiddenMask, nextMask);
+
+  const sample = {
+    cpu: 40,
+    ram_used: 1024,
+    ram_total: 4096,
+    net_in_speed: 9999,
+    net_out_speed: 8888,
+    net_rx: 777777,
+    net_tx: 666666,
+    gpu_info: JSON.stringify([{ name: 'RTX 4090', info: 25 }])
+  };
+  const beforeGuestSent = guestWs.sent.length;
+  const beforeAdminSent = adminWs.sent.length;
+  do2._broadcastBatch([{ serverId: 'srv-1', samples: [{ ts: Date.now(), data: sample }] }]);
+
+  assert.equal(guestWs.sent.length, beforeGuestSent + 1);
+  assert.equal(adminWs.sent.length, beforeAdminSent + 1);
+  const wokenGuest = guestWs.sent.at(-1).updates[0].samples[0].data;
+  const wokenAdmin = adminWs.sent.at(-1).updates[0].samples[0].data;
+  assert.equal(wokenGuest.cpu, 40);
+  assert.equal(wokenAdmin.net_in_speed, 9999);
+  assert.equal(wokenAdmin.gpu_info, sample.gpu_info);
+  for (const leaked of ['net_in_speed', 'net_out_speed', 'net_rx', 'net_tx', 'gpu_info']) {
+    assert.equal(Object.hasOwn(wokenGuest, leaked), false, `DO hibernation wake leaked ${leaked}`);
+  }
+
+  // 3) Connected guest sends a fresh subscribe frame (even with stale current object) -> ghMask never rolls back
+  const staleCurrent = { ...guestWs.deserializeAttachment(), ghMask: 0, ghTs: initialTs, lastSubscribe: 0 };
+  const persisted = storeSubscription(
+    guestWs, staleCurrent, 'all', ['srv-1'], () => true, true, Date.now(),
+    { known: do2.guestHiddenMaskKnown, mask: do2.guestHiddenMask, ts: do2.guestHiddenMaskTs }
+  );
+  assert.equal(persisted.ghMask, nextMask);
+  assert.equal(guestWs.deserializeAttachment().ghMask, nextMask);
+
+  // Also test full webSocketMessage subscribe path + second hibernation wake
+  do2.knownServers = { ids: new Map([['srv-1', true]]) };
+  guestWs.serializeAttachment({ ...guestWs.deserializeAttachment(), lastSubscribe: 0 });
+  await do2.webSocketMessage(guestWs, JSON.stringify({ type: 'subscribe', scope: 'all', ids: ['srv-1'], visible: true }));
+  assert.equal(guestWs.deserializeAttachment().ghMask, nextMask);
+
+  const do3 = new MetricsBroadcaster(state, {});
+  await do3._ready();
+  assert.equal(do3.guestHiddenMask, nextMask);
 });
 
 test('R2 staticSnapshot and archive prune all hidden metrics with zero extra steady-state writes', async (t) => {

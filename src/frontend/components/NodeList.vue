@@ -400,7 +400,7 @@ const handleHeaderSort = (col) => {
 
     <div class="cf-table-header" :style="{ top: stickyTop + 'px' }">
       <div ref="headerTrack" class="overflow-x-auto" data-table-header @scroll.passive="syncScroll" @wheel="scrollHeader">
-        <div class="cf-head grid items-center text-xs font-medium text-muted-foreground select-none"
+        <div class="cf-head grid items-stretch text-xs font-medium text-muted-foreground select-none"
           :style="gridStyle"
         >
           <div
@@ -408,9 +408,9 @@ const handleHeaderSort = (col) => {
             :key="col.key"
             :data-col="col.key"
             :data-guest-hidden="isColGuestHiddenInEdit(col.key) ? 'true' : undefined"
-            class="group/th cf-th relative flex items-center gap-1 whitespace-nowrap"
+            class="group/th cf-th relative flex gap-1 whitespace-nowrap"
             :class="[
-              edit && col.key === 'rate' ? 'min-h-9 flex-col items-start justify-center py-1 px-1.5' : 'h-9',
+              edit && col.key === 'rate' ? 'min-h-9 flex-col items-start justify-center py-1 px-1.5' : 'min-h-9 items-center',
               col.key === 'batchSelect'
                 ? 'justify-center px-1'
                 : col.key === 'actions'
@@ -707,7 +707,7 @@ const handleHeaderSort = (col) => {
                       :title="eyeTitle('cpuSpec')"
                       @click.stop="emit('toggle-guest-hide', 'cpuSpec')"
                     >
-                      <Icon :icon="isKeyHidden('cpuSpec') ? 'tabler:eye-off' : 'tabler:eye'" width="10" height="10" />
+                      <Icon :icon="isKeyHidden('cpuSpec') ? 'tabler:eye-off' : 'tabler:eye'" width="10" height="10" class="shrink-0" />
                       <span class="truncate">{{ vm.cpuInfo }}</span>
                     </button>
                     <span v-else-if="vm.cpuInfo && !(guestView && isKeyHidden('cpuSpec'))" class="truncate rounded bg-muted px-1">{{ vm.cpuInfo }}</span>

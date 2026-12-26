@@ -465,7 +465,7 @@ async function dispatch(request, env, ctx, url) {
         const exemptGuestPrune = !access.visitorOnly && isLoggedIn;
         if (!exemptGuestPrune && isGuestMetricHidden(sys.guest_hidden_metrics, 'probes')) {
           return createSuccessResponse(
-            pruneLatencyArchiveForGuest({ serverId: id, days, granularity: days >= 365 ? 'week' : 'day', totalDays: 0, sinceDay: null, points: [] }, sys.guest_hidden_metrics),
+            pruneLatencyArchiveForGuest({ id, days, granularity: days >= 365 ? 'week' : 'day', totalDays: 0, sinceDay: null, points: [] }, sys.guest_hidden_metrics),
             { 'Cache-Control': 'private, no-store' }
           );
         }
