@@ -9,7 +9,7 @@
 <img alt="Workers R2 D1" src="https://img.shields.io/badge/Cloudflare-Workers_%C2%B7_R2_%C2%B7_D1-047857?style=flat-square">
 <img alt="DDNS and Zero Trust" src="https://img.shields.io/badge/DDNS-Zero_Trust-0F766E?style=flat-square">
 <img alt="OpenAPI 3.1 and MCP" src="https://img.shields.io/badge/OpenAPI_3.1-MCP_22_Tools-0369A1?style=flat-square">
-<img alt="MIT" src="https://img.shields.io/badge/License-MIT-475569?style=flat-square">
+<img alt="MIT-NC" src="https://img.shields.io/badge/License-MIT--NC-475569?style=flat-square">
 
 <p><a href="docs/DEPLOY.md">部署指南</a> · <a href="docs/ARCHITECTURE.md">架构原理</a> · <a href="docs/AI-MCP.md">AI 与 MCP 接入</a></p>
 </div>
@@ -58,7 +58,7 @@ flowchart LR
 
 - **部署在哪里**：控制端直接托管在你自己的 Cloudflare 账号免费栈（也支持 Docker 自托管），无需另买中控机。
 - **流量经过谁**：数据全程直连你自己的 Cloudflare 账号，不经过作者或任何第三方中转服务器。
-- **探针怎么发**：Go 探针（~12 MB）单向主动外连上报，无需开放入站端口；无人浏览时自动节能护航免费额度。
+- **探针怎么发**：默认采用自研 Rust 跨平台探针 [`cfsmx-agent`](https://github.com/tanpengsccd/cfsmx-agent)（单向主动外连、本地离线缓冲、分级限速补传与多源加速回退，同时兼容旧 Go 探针），无需开放入站端口；无人浏览时自动节能护航免费额度。
 - **如何做隔离**：无远控通道、管理/游客/上报三域分流、私有台账独立侧挂表，详见[架构与安全边界](docs/ARCHITECTURE.md)。
 
 ### 3. 👁️ 游客模式 14 项可隐藏选择项（防 F12 抓包）
@@ -136,4 +136,4 @@ Worker 原生内置 **Streamable HTTP MCP（`/mcp`，22 个工具 + OAuth 2.1）
 > [!WARNING]
 > 截图均基于内置 Emerald Light 主题实拍。第三方主题可能暂未适配 R2 静态游客站与游客 14 项显隐裁剪，升级前请核对[主题开发契约](theme-develop.md)。
 
-[MIT 许可](LICENSE) · 感谢 [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor)、[cfsm-agent](https://github.com/huilang-me/cfsm-agent) 与上游社区。
+[MIT-NC 许可](LICENSE)（保留上游 MIT 声明） · 感谢 [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor)、[cfsm-agent](https://github.com/huilang-me/cfsm-agent) 与上游社区。

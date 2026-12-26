@@ -54,6 +54,15 @@ export function buildReportUrl(origin, settings) {
   return host + (settings.agent_report_path || '/update');
 }
 
+export const AGENT_BACKFILL_PATH = '/api/agent/backfill';
+
+export function buildBackfillUrl(origin, settings = {}) {
+  const host = settings.agent_host_mode !== 'follow_admin' && settings.agent_report_host
+    ? 'https://' + settings.agent_report_host
+    : origin.replace(/\/+$/, '');
+  return host + AGENT_BACKFILL_PATH;
+}
+
 // null = web route, false = isolated or retired endpoint.
 export function matchAgentReportRoute(url, settings) {
   const host = settings.agent_host_mode !== 'follow_admin' && (settings.agent_report_hosts || settings.agent_report_host);
@@ -64,4 +73,19 @@ export function matchAgentReportRoute(url, settings) {
     return url.pathname === path || !path || settings.agent_allow_legacy_update !== 'false';
   }
   return dedicated && settings.agent_report_host_block_web !== 'false' ? false : null;
+}
+
+// null = not a backfill path, false = isolated on panel host, true = allowed backfill endpoint.
+// Supports both canonical /api/agent/backfill (cfsmx-agent derive_backfill_url) and derived <agent_report_path>/backfill.
+export function matchAgentBackfillRoute(url, settings = {}) {
+  const host = settings.agent_host_mode !== 'follow_admin' && (settings.agent_report_hosts || settings.agent_report_host);
+  const dedicated = !!host && host.split(',').includes(url.hostname.toLowerCase().replace(/\.$/, ''));
+  const customPath = typeof settings.agent_report_path === 'string'
+    ? settings.agent_report_path.replace(/\/+$/, '')
+    : '';
+  const derivedPath = customPath ? `${customPath}/backfill` : '';
+  const matched = url.pathname === AGENT_BACKFILL_PATH || (!!derivedPath && url.pathname === derivedPath);
+  if (!matched) return null;
+  if (host && !dedicated && settings.agent_report_host_only === 'true') return false;
+  return true;
 }

@@ -25,9 +25,15 @@ const targetOs = ref('linux')
 const instance = ref('')
 const instanceHasInvalidChars = computed(() => hasInvalidInstanceChars(instance.value))
 const ghProxy = ref('')
+const releaseChannel = ref('')
 const name = ref('')
 const version = ref('')
 const autoUpdate = ref(false)
+
+const releaseChannelOptions = computed(() => [
+  { value: '', label: t('releaseChannelStable') },
+  { value: 'beta', label: t('releaseChannelBeta') }
+])
 
 const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
   value: o.value,
@@ -38,7 +44,7 @@ const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
 
 const blocked = computed(() => instanceHasInvalidChars.value ? t('instanceError') : !props.enabled ? t('autoDiscoveryDisabledWarn') : '')
 const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAgentCommand(props, () => ({
-  os: targetOs.value, instanceName: instance.value, version: version.value,
+  os: targetOs.value, instanceName: instance.value, version: version.value, channel: releaseChannel.value,
   useProxy: !!ghProxy.value, proxyUrl: ghProxy.value,
   mode: 'auto', name: name.value, autoUpdate: autoUpdate.value
 }), blocked)
@@ -63,6 +69,11 @@ const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAg
           <label class="mb-1 block font-medium text-foreground">{{ t('ghProxyLabel') }}</label>
           <SegmentedControl v-model="ghProxy" :options="ghProxyOptions" size="sm" />
         </div>
+      </div>
+      <div>
+        <label class="mb-1 block font-medium text-foreground">{{ t('releaseChannelLabel') }}</label>
+        <SegmentedControl v-model="releaseChannel" :options="releaseChannelOptions" size="sm" />
+        <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ t('releaseChannelHint') }}</p>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>

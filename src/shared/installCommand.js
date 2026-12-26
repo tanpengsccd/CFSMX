@@ -137,6 +137,8 @@ export function buildCustomInstallCommand({
   targetOs = 'linux',
   installMode = 'current-user',
   ghProxy = '',
+  mirror = '',
+  channel = '',
   version = '',
   instance = '',
   pingSource = '',
@@ -149,6 +151,8 @@ export function buildCustomInstallCommand({
 } = {}) {
   const autoUpdateFlag = autoUpdate ? 1 : 0;
   const proxy = String(ghProxy || '').trim();
+  const explicitMirror = !proxy ? String(mirror || '').trim() : '';
+  const safeChannel = channel === 'beta' ? 'beta' : '';
   const safeVersion = String(version || '').trim();
   const safePingSource = String(pingSource || '').trim();
   const instanceFlag = buildInstallInstanceFlag(instance);
@@ -156,6 +160,8 @@ export function buildCustomInstallCommand({
   if (targetOs === 'windows') {
     const params = ['install'];
     if (proxy) params.push(`--install-ghproxy=${quotePowerShellArg(proxy)}`);
+    else if (explicitMirror) params.push(`--mirror=${quotePowerShellArg(explicitMirror)}`);
+    if (safeChannel) params.push(`--channel=${quotePowerShellArg(safeChannel)}`);
     if (safeVersion) params.push(`--install-version=${quotePowerShellArg(safeVersion)}`);
     if (instanceFlag) params.push(instanceFlag);
     if (safePingSource) params.push(`-ping_source=${quotePowerShellArg(safePingSource)}`);
@@ -166,13 +172,17 @@ export function buildCustomInstallCommand({
       `-auto_update='${autoUpdateFlag}'`
     );
     if (ua) params.push(`-ua=${quotePowerShellArg(ua)}`);
-    const installerUrl = buildAgentInstallerUrl({ host, targetOs: 'windows', ghProxy: proxy });
+    const installerUrl = buildAgentInstallerUrl({ host, targetOs: 'windows', ghProxy: proxy || explicitMirror });
     return `$script = "$env:TEMP\\install-cf-probe.ps1"; Invoke-WebRequest -Uri ${quotePowerShellArg(installerUrl)} -OutFile $script -UseBasicParsing; PowerShell -ExecutionPolicy Bypass -File $script ${params.join(' ')}`;
   }
   if (targetOs === 'docker') {
-    const safeTag = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(safeVersion) ? safeVersion : 'latest';
-    // Tier 3B 冻结：上游 Go 探针镜像固定为 ghcr.io/huilang-me/cfsm-agent:*
-    const image = `ghcr.io/huilang-me/cfsm-agent:${safeTag}`;
+    const safeTag = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(safeVersion)
+      ? safeVersion
+      : (safeChannel === 'beta' ? 'beta' : 'latest');
+    // Tier 3B 冻结：默认镜像保持 ghcr.io/huilang-me/cfsm-agent:*；选择 beta 通道时切至自研 Rust 镜像
+    const image = safeChannel === 'beta'
+      ? `ghcr.io/tanpengsccd/cfsmx-agent:${safeTag}`
+      : `ghcr.io/huilang-me/cfsm-agent:${safeTag}`;
     const uaEnv = ua ? ` -e UA=${quotePosixShellArg(ua)}` : '';
     return [
       'docker run -d --name cf-probe --restart=unless-stopped --network=host --pid=host --cap-drop=ALL --cap-add=NET_RAW \\',
@@ -184,6 +194,8 @@ export function buildCustomInstallCommand({
   }
   const params = ['install'];
   if (proxy) params.push(`--install-ghproxy=${quotePosixShellArg(proxy)}`);
+  else if (explicitMirror) params.push(`--mirror=${quotePosixShellArg(explicitMirror)}`);
+  if (safeChannel) params.push(`--channel=${safeChannel}`);
   if (safeVersion) params.push(`--install-version=${quotePosixShellArg(safeVersion)}`);
   if (instanceFlag) params.push(instanceFlag);
   if (safePingSource) params.push(`-ping_source=${quotePosixShellArg(safePingSource)}`);
@@ -194,7 +206,7 @@ export function buildCustomInstallCommand({
     `-auto_update=${autoUpdateFlag}`
   );
   if (ua) params.push(`-ua=${quotePosixShellArg(ua)}`);
-  const installerUrl = buildAgentInstallerUrl({ host, targetOs, ghProxy: proxy });
+  const installerUrl = buildAgentInstallerUrl({ host, targetOs, ghProxy: proxy || explicitMirror });
   const installCommand = `curl -fsSL ${quotePosixShellArg(installerUrl)} | sh -s -- ${params.join(' ')}`;
   if (!isDedicatedUserInstall) return installCommand;
 
@@ -208,6 +220,8 @@ export function buildAutoDiscoveryInstallCommand({
   targetOs = 'linux',
   installMode = 'current-user',
   ghProxy = '',
+  mirror = '',
+  channel = '',
   name = '',
   instance = '',
   version = '',
@@ -218,6 +232,8 @@ export function buildAutoDiscoveryInstallCommand({
   trans = {}
 } = {}) {
   const proxy = String(ghProxy || '').trim();
+  const explicitMirror = !proxy ? String(mirror || '').trim() : '';
+  const safeChannel = channel === 'beta' ? 'beta' : '';
   const agentVersion = String(version || '').trim();
   const instanceFlag = buildInstallInstanceFlag(instance);
   const autoUpdateFlag = autoUpdate ? 1 : 0;
@@ -229,6 +245,8 @@ export function buildAutoDiscoveryInstallCommand({
   if (targetOs === 'windows') {
     const params = ['install'];
     if (proxy) params.push(`--install-ghproxy=${quotePowerShellArg(proxy)}`);
+    else if (explicitMirror) params.push(`--mirror=${quotePowerShellArg(explicitMirror)}`);
+    if (safeChannel) params.push(`--channel=${quotePowerShellArg(safeChannel)}`);
     if (agentVersion) params.push(`--install-version=${quotePowerShellArg(agentVersion)}`);
     if (instanceFlag) params.push(instanceFlag);
     params.push(
@@ -238,12 +256,14 @@ export function buildAutoDiscoveryInstallCommand({
     );
     if (serverName) params.push(`-name=${quotePowerShellArg(serverName)}`);
     if (ua) params.push(`-ua=${quotePowerShellArg(ua)}`);
-    const installerUrl = buildAgentInstallerUrl({ host, targetOs: 'windows', ghProxy: proxy });
+    const installerUrl = buildAgentInstallerUrl({ host, targetOs: 'windows', ghProxy: proxy || explicitMirror });
     return `$script = "$env:TEMP\\install-cf-probe.ps1"; Invoke-WebRequest -Uri ${quotePowerShellArg(installerUrl)} -OutFile $script -UseBasicParsing; PowerShell -ExecutionPolicy Bypass -File $script ${params.join(' ')}`;
   }
 
   const params = ['install'];
   if (proxy) params.push(`--install-ghproxy=${quotePosixShellArg(proxy)}`);
+  else if (explicitMirror) params.push(`--mirror=${quotePosixShellArg(explicitMirror)}`);
+  if (safeChannel) params.push(`--channel=${safeChannel}`);
   if (agentVersion) params.push(`--install-version=${quotePosixShellArg(agentVersion)}`);
   if (instanceFlag) params.push(instanceFlag);
   params.push(
@@ -253,7 +273,7 @@ export function buildAutoDiscoveryInstallCommand({
   );
   if (serverName) params.push(`-name=${quotePosixShellArg(serverName)}`);
   if (ua) params.push(`-ua=${quotePosixShellArg(ua)}`);
-  const installerUrl = buildAgentInstallerUrl({ host, targetOs, ghProxy: proxy });
+  const installerUrl = buildAgentInstallerUrl({ host, targetOs, ghProxy: proxy || explicitMirror });
   const installCommand = `curl -fsSL ${quotePosixShellArg(installerUrl)} | sh -s -- ${params.join(' ')}`;
   if (targetOs !== 'linux' || installMode !== 'cfsm-user') return installCommand;
 

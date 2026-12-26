@@ -12,7 +12,7 @@ import { runScheduledStaticSnapshotPush, staticSnapshotDue } from './services/st
 import { guestVisit, SHIELD_PATHS } from './services/surgeShield.js';
 import { encryptTurnstileData, isTurnstileVerified, ticketHeaders } from './utils/turnstileTicket.js';
 import { authenticateHarnessRequest } from './middleware/apiToken.js';
-import { matchAgentReportRoute } from './shared/agentReport.js';
+import { matchAgentBackfillRoute, matchAgentReportRoute } from './shared/agentReport.js';
 import { VISITOR_STATIC_PREFIXES, isVisitorAllowedRequest, isVisitorOnlyHost } from './shared/visitorHost.js';
 import { loadReportSettings } from './utils/settings.js';
 import { recordRouteSample } from './utils/routeSamples.js';
@@ -30,6 +30,7 @@ import {
 } from './handlers/oauth.js';
 import { resolveConfiguredAdminThemeMode, serveFrontend } from './handlers/frontend.js';
 import { handleUpdate, handleWebSocketUpgrade, handleUpdateWebSocketUpgrade } from './handlers/update.js';
+import { handleAgentBackfill } from './handlers/backfill.js';
 import { handleServerAPI, handleServersAPI } from './handlers/dashboard.js';
 import { handleTheme } from './handlers/theme.js';
 import { isValidThemeOptions, isLegacyBuiltinEmeraldThemeUrl, loadSettings, loadSiteSettings, loadAppearanceOptions, normalizeAdminTheme, normalizeFrontendWsTimeoutMinutes, normalizeLongHistoryPoints, saveThemeOptions, setDebug, debug } from './utils/settings.js';
@@ -186,7 +187,11 @@ async function dispatch(request, env, ctx, url) {
       return new Response(null, { status: 503 });
     }
     const visitorOnly = isVisitorOnlyHost(url.hostname, policy);
-    const report = visitorOnly ? null : matchAgentReportRoute(url, policy);
+    const backfill = visitorOnly ? null : matchAgentBackfillRoute(url, policy);
+    if (backfill === false) {
+      return new Response(null, { status: 404 });
+    }
+    const report = (visitorOnly || backfill === true) ? null : matchAgentReportRoute(url, policy);
     if (report === false || (report && method !== 'GET' && method !== 'POST')) {
       return new Response(null, { status: 404 });
     }
@@ -225,6 +230,20 @@ async function dispatch(request, env, ctx, url) {
       return applyCors(response, request, corsAllowedOrigins);
     }
     
+    if (backfill === true) {
+      if (method === 'OPTIONS') {
+        return createOptionsResponse(request, corsAllowedOrigins);
+      }
+      if (method !== 'POST') {
+        return applyCors(new Response(JSON.stringify({ ok: false, error: 'Method Not Allowed', code: 405 }), {
+          status: 405,
+          headers: { 'Content-Type': 'application/json', Allow: 'POST' }
+        }), request, corsAllowedOrigins);
+      }
+      const response = await handleAgentBackfill(request, env, ctx);
+      return applyCors(response, request, corsAllowedOrigins);
+    }
+
     if (report) {
       const response = method === 'GET'
         ? await handleUpdateWebSocketUpgrade(request, env, policy)

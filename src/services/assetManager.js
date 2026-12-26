@@ -1520,6 +1520,8 @@ export async function generateProbeCommandForHarness(env, principal, options = {
   const sys = await loadSiteSettings(env.DB);
   const ua = sys?.ua && sys.ua !== 'cfsm' ? sys.ua : '';
   const ghProxy = String(options.gh_proxy || options.ghProxy || '').trim();
+  const mirror = !ghProxy ? String(options.mirror || options.mirror_url || '').trim() : '';
+  const channel = String(options.channel || '').trim().toLowerCase() === 'beta' ? 'beta' : '';
   const version = String(options.version || '').trim();
   const instance = String(options.instance || '').trim();
 
@@ -1553,6 +1555,8 @@ export async function generateProbeCommandForHarness(env, principal, options = {
       targetOs: targetOs === 'docker' ? 'linux' : targetOs,
       installMode,
       ghProxy,
+      mirror,
+      channel,
       name: String(options.name || '').trim(),
       instance,
       version,
@@ -1601,6 +1605,8 @@ export async function generateProbeCommandForHarness(env, principal, options = {
     targetOs,
     installMode,
     ghProxy,
+    mirror,
+    channel,
     version,
     instance,
     autoUpdate,

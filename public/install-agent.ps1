@@ -1,5 +1,8 @@
-﻿# CFSMX 通用多面板（N 面板）智能引导脚本（Windows PowerShell 5.1+ / 7+）
-# Tier 3B 严格冻结：底层探针下载、SHA-256 校验与系统服务安装 100% 委托官方 huilang-me/cfsm-agent。
+﻿# CFSMX 通用多面板（N 面板）智能安装与容灾引导脚本（Windows PowerShell 5.1+ / 7+）
+# 默认安装自研 Rust 跨平台探针 tanpengsccd/cfsmx-agent：
+#   - 方案 A 三重容灾：显式 -Mirror/--mirror/-InstallGhProxy -> GitHub 直连重试 -> 内置公共加速源自动回退
+#   - 内容完整性双重硬校验：PE 魔数 MZ (0x4D 0x5A) + Get-FileHash SHA256 对照 checksums.txt 逐字节校验
+#   - 自动注册 Windows SCM 原生服务并无损迁移同面板旧 cf-probe，支持 --legacy-go 回退旧 Go 探针
 # 源码明文可审计，零外部依赖。
 
 $ErrorActionPreference = 'Stop'
@@ -8,6 +11,17 @@ $ErrorActionPreference = 'Stop'
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch {}
+
+$CfsmxAgentRepo = if (-not [string]::IsNullOrWhiteSpace($env:CFSMX_AGENT_REPO)) { $env:CFSMX_AGENT_REPO } else { 'tanpengsccd/cfsmx-agent' }
+$CfsmxGithubBase = if (-not [string]::IsNullOrWhiteSpace($env:CFSMX_GITHUB_BASE)) { $env:CFSMX_GITHUB_BASE } else { 'https://github.com' }
+$CfsmxGithubApiBase = if (-not [string]::IsNullOrWhiteSpace($env:CFSMX_GITHUB_API_BASE)) { $env:CFSMX_GITHUB_API_BASE } else { 'https://api.github.com' }
+$CfsmxFallbackMirrors = if (-not [string]::IsNullOrWhiteSpace($env:CFSMX_FALLBACK_MIRRORS)) {
+  @($env:CFSMX_FALLBACK_MIRRORS -split '\s+' | Where-Object { $_ })
+} else {
+  @('https://gh-proxy.org', 'https://hk.gh-proxy.org')
+}
+$CfsmxRetryMax = if ($env:CFSMX_RETRY_MAX -match '^\d+$') { [int]$env:CFSMX_RETRY_MAX } else { 3 }
+$CfsmxRetrySleepSec = if ($env:CFSMX_RETRY_SLEEP_SEC -match '^\d+$') { [int]$env:CFSMX_RETRY_SLEEP_SEC } else { 2 }
 
 $UpstreamRawBase = 'https://raw.githubusercontent.com/huilang-me/cfsm-agent/main'
 $InstanceNameRegex = '^[a-z0-9][a-z0-9_-]{0,31}$'
@@ -140,41 +154,55 @@ function Get-ConfigBaseDir {
   return 'C:\ProgramData'
 }
 
+function Add-InstanceIfMissing {
+  param(
+    [System.Collections.Generic.List[object]]$Items,
+    [string]$Name,
+    [string]$Label,
+    [string]$RawUrl
+  )
+  foreach ($existing in $Items) {
+    if ($existing.Name -ceq $Name) { return }
+  }
+  $Items.Add([PSCustomObject]@{
+    Name    = $Name
+    Label   = $Label
+    RawUrl  = $RawUrl
+    NormUrl = Normalize-PanelUrl $RawUrl
+  })
+}
+
 function Get-ExistingInstances {
   $baseDir = Get-ConfigBaseDir
   $items = New-Object System.Collections.Generic.List[object]
 
-  $defaultConf = Join-Path (Join-Path $baseDir 'cf-probe') 'config.conf'
-  if (Test-Path -LiteralPath $defaultConf -PathType Leaf) {
-    $rawUrl = Read-WorkerUrlFromConf $defaultConf
-    $items.Add([PSCustomObject]@{
-      Name    = ''
-      Label   = 'cf-probe（默认）'
-      RawUrl  = $rawUrl
-      NormUrl = Normalize-PanelUrl $rawUrl
-    })
-  }
+  foreach ($prefix in @('cf-probe', 'cfsmx-agent')) {
+    $defaultConf = Join-Path (Join-Path $baseDir $prefix) 'config.conf'
+    if (Test-Path -LiteralPath $defaultConf -PathType Leaf) {
+      $rawUrl = Read-WorkerUrlFromConf $defaultConf
+      Add-InstanceIfMissing -Items $items -Name '' -Label "${prefix}（默认）" -RawUrl $rawUrl
+    }
 
-  if (Test-Path -LiteralPath $baseDir -PathType Container) {
-    $dirs = Get-ChildItem -LiteralPath $baseDir -Directory -Filter 'cf-probe-*' -ErrorAction SilentlyContinue | Sort-Object Name
-    foreach ($dir in $dirs) {
-      $confPath = Join-Path $dir.FullName 'config.conf'
-      $instFile = Join-Path $dir.FullName '.instance'
-      if (-not (Test-Path -LiteralPath $confPath -PathType Leaf)) { continue }
-      if (-not (Test-Path -LiteralPath $instFile -PathType Leaf)) { continue }
+    if (Test-Path -LiteralPath $baseDir -PathType Container) {
+      $dirs = Get-ChildItem -LiteralPath $baseDir -Directory -Filter "${prefix}-*" -ErrorAction SilentlyContinue | Sort-Object Name
+      foreach ($dir in $dirs) {
+        $confPath = Join-Path $dir.FullName 'config.conf'
+        if (-not (Test-Path -LiteralPath $confPath -PathType Leaf)) { continue }
 
-      $suffix = $dir.Name.Substring('cf-probe-'.Length)
-      $instVal = ((Get-Content -LiteralPath $instFile -TotalCount 1 -ErrorAction SilentlyContinue) -join '').Trim()
-      if ([string]::IsNullOrEmpty($instVal) -or $instVal -cne $suffix) { continue }
-      if (-not (Test-ValidInstanceName $instVal)) { continue }
+        $suffix = $dir.Name.Substring(("${prefix}-").Length)
+        if ($prefix -eq 'cf-probe') {
+          $instFile = Join-Path $dir.FullName '.instance'
+          if (-not (Test-Path -LiteralPath $instFile -PathType Leaf)) { continue }
+          $instVal = ((Get-Content -LiteralPath $instFile -TotalCount 1 -ErrorAction SilentlyContinue) -join '').Trim()
+          if ([string]::IsNullOrEmpty($instVal) -or $instVal -cne $suffix) { continue }
+        } else {
+          $instVal = $suffix
+        }
+        if (-not (Test-ValidInstanceName $instVal)) { continue }
 
-      $rawUrl = Read-WorkerUrlFromConf $confPath
-      $items.Add([PSCustomObject]@{
-        Name    = $instVal
-        Label   = "cf-probe-$instVal"
-        RawUrl  = $rawUrl
-        NormUrl = Normalize-PanelUrl $rawUrl
-      })
+        $rawUrl = Read-WorkerUrlFromConf $confPath
+        Add-InstanceIfMissing -Items $items -Name $instVal -Label "${prefix}-${instVal}" -RawUrl $rawUrl
+      }
     }
   }
 
@@ -239,6 +267,353 @@ function Quote-PsSingle {
   return "'" + ($Value -replace "'", "''") + "'"
 }
 
+# ---------------------------------------------------------------------------
+# 方案 A：自研 Rust 探针 cfsmx-agent 多源容灾下载、PE 魔数 + SHA-256 双重校验与原子落盘
+# ---------------------------------------------------------------------------
+
+function Get-WindowsAssetName {
+  $arch = ''
+  try {
+    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+  } catch {
+    $arch = [string]$env:PROCESSOR_ARCHITECTURE
+  }
+  if ($arch -match 'arm64|aarch64') {
+    return 'cfsmx-agent-windows-arm64.exe'
+  }
+  return 'cfsmx-agent-windows-amd64.exe'
+}
+
+function Get-CandidateUrls {
+  param(
+    [string]$GitHubUrl,
+    [string]$ExplicitMirror
+  )
+  $list = New-Object System.Collections.Generic.List[object]
+  $cleanExplicit = Remove-TrailingSlashes $ExplicitMirror
+  if (-not [string]::IsNullOrWhiteSpace($cleanExplicit)) {
+    $list.Add([PSCustomObject]@{ Attempts = 2; Label = "显式镜像 $cleanExplicit"; Url = "${cleanExplicit}/${GitHubUrl}" })
+  }
+  $list.Add([PSCustomObject]@{ Attempts = $CfsmxRetryMax; Label = 'GitHub 直连'; Url = $GitHubUrl })
+  foreach ($fb in $CfsmxFallbackMirrors) {
+    $cleanFb = Remove-TrailingSlashes $fb
+    if ([string]::IsNullOrWhiteSpace($cleanFb) -or $cleanFb -eq $cleanExplicit) { continue }
+    $list.Add([PSCustomObject]@{ Attempts = 1; Label = "公共加速源 $cleanFb"; Url = "${cleanFb}/${GitHubUrl}" })
+  }
+  return $list
+}
+
+function Invoke-DownloadWithRetry {
+  param(
+    [string]$Url,
+    [string]$OutFile,
+    [int]$MaxAttempts = 1
+  )
+  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    if (Test-Path -LiteralPath $OutFile -PathType Leaf) {
+      Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+    }
+    try {
+      Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -TimeoutSec 45 -Headers @{ 'User-Agent' = 'cfsmx-installer/2.0' }
+      if ((Test-Path -LiteralPath $OutFile -PathType Leaf) -and (Get-Item -LiteralPath $OutFile).Length -gt 0) {
+        return @{ Ok = $true; StatusCode = 200 }
+      }
+    } catch {
+      $code = 0
+      try {
+        if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+          $code = [int]$_.Exception.Response.StatusCode
+        }
+      } catch {}
+      if ($code -eq 404) {
+        return @{ Ok = $false; StatusCode = 404; Error = $_.Exception.Message }
+      }
+      if ($attempt -lt $MaxAttempts) {
+        Write-Host "[WARN] 拉取 $Url 失败（HTTP $code），${CfsmxRetrySleepSec} 秒后重试（第 $($attempt + 1)/${MaxAttempts} 次）..."
+        if ($CfsmxRetrySleepSec -gt 0) { Start-Sleep -Seconds $CfsmxRetrySleepSec }
+      } else {
+        return @{ Ok = $false; StatusCode = $code; Error = $_.Exception.Message }
+      }
+    }
+  }
+  return @{ Ok = $false; StatusCode = 0 }
+}
+
+function Test-LooksLikeHtml {
+  param([string]$Text)
+  if ([string]::IsNullOrWhiteSpace($Text)) { return $true }
+  $sample = $Text.Substring(0, [Math]::Min($Text.Length, 256)).ToLowerInvariant()
+  return $sample.Contains('<!doctype') -or $sample.Contains('<html') -or $sample.Contains('<head') -or $sample.Contains('<body')
+}
+
+function Find-Sha256InChecksums {
+  param(
+    [string]$Content,
+    [string]$AssetName
+  )
+  if (Test-LooksLikeHtml $Content) { return '' }
+  foreach ($line in ($Content -split "`r?`n")) {
+    $trimmed = $line.Trim()
+    if ([string]::IsNullOrEmpty($trimmed) -or $trimmed.StartsWith('#')) { continue }
+    $parts = $trimmed -split '\s+'
+    if ($parts.Length -ge 2) {
+      $hash = $parts[0].ToLowerInvariant()
+      $name = $parts[1].TrimStart('*')
+      if ($name -ceq $AssetName -and $hash -match '^[0-9a-f]{64}$') {
+        return $hash
+      }
+    }
+  }
+  return ''
+}
+
+function Test-PeBinaryMagic {
+  param([string]$FilePath)
+  if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
+  $item = Get-Item -LiteralPath $FilePath
+  if ($item.Length -lt 4) { return $false }
+  $stream = [System.IO.File]::OpenRead($FilePath)
+  try {
+    $buf = New-Object byte[] 4
+    $read = $stream.Read($buf, 0, 4)
+    if ($read -lt 2) { return $false }
+    # Windows PE 可执行文件魔数必须为 MZ (0x4D 0x5A)
+    return ($buf[0] -eq 0x4D -and $buf[1] -eq 0x5A)
+  } finally {
+    $stream.Dispose()
+  }
+}
+
+function Resolve-CfsmxReleaseTag {
+  param(
+    [string]$ExplicitVersion,
+    [string]$Channel,
+    [bool]$ChannelExplicit,
+    [string]$ExplicitMirror,
+    [string]$TmpDir
+  )
+  if (-not [string]::IsNullOrWhiteSpace($ExplicitVersion) -and $ExplicitVersion -ne 'latest') {
+    if ($ExplicitVersion.StartsWith('v')) { return @{ Tag = $ExplicitVersion; Channel = $Channel } }
+    return @{ Tag = "v$ExplicitVersion"; Channel = $Channel }
+  }
+
+  $effChannel = if ([string]::IsNullOrWhiteSpace($Channel)) { 'stable' } else { $Channel }
+  $apiBase = Remove-TrailingSlashes $CfsmxGithubApiBase
+  $tmpJson = Join-Path $TmpDir 'release.json'
+
+  if ($effChannel -eq 'beta') {
+    $apiUrl = "${apiBase}/repos/${CfsmxAgentRepo}/releases?per_page=20"
+    foreach ($cand in (Get-CandidateUrls -GitHubUrl $apiUrl -ExplicitMirror $ExplicitMirror)) {
+      $res = Invoke-DownloadWithRetry -Url $cand.Url -OutFile $tmpJson -MaxAttempts $cand.Attempts
+      if ($res.Ok) {
+        try {
+          $rels = Get-Content -LiteralPath $tmpJson -Raw | ConvertFrom-Json
+          foreach ($rel in @($rels)) {
+            if (-not $rel.draft -and -not [string]::IsNullOrWhiteSpace($rel.tag_name)) {
+              return @{ Tag = [string]$rel.tag_name; Channel = 'beta' }
+            }
+          }
+        } catch {}
+      }
+    }
+    throw "无法解析 ${CfsmxAgentRepo} Beta 预发布版本，请检查网络或显式指定 --version=v0.1.0-beta.1"
+  }
+
+  $latestUrl = "${apiBase}/repos/${CfsmxAgentRepo}/releases/latest"
+  $saw404 = $false
+  foreach ($cand in (Get-CandidateUrls -GitHubUrl $latestUrl -ExplicitMirror $ExplicitMirror)) {
+    $res = Invoke-DownloadWithRetry -Url $cand.Url -OutFile $tmpJson -MaxAttempts $cand.Attempts
+    if ($res.Ok) {
+      try {
+        $rel = Get-Content -LiteralPath $tmpJson -Raw | ConvertFrom-Json
+        if (-not $rel.draft -and -not $rel.prerelease -and -not [string]::IsNullOrWhiteSpace($rel.tag_name)) {
+          return @{ Tag = [string]$rel.tag_name; Channel = 'stable' }
+        }
+      } catch {}
+    } elseif ($res.StatusCode -eq 404) {
+      $saw404 = $true
+      break
+    }
+  }
+
+  if ($saw404) {
+    if ($ChannelExplicit) {
+      throw "仓库 ${CfsmxAgentRepo} 尚未发布正式稳定版（/releases/latest 返回 404）。请传入 -Channel beta 或 --version=v0.1.0-beta.1 安装最新预发布版。"
+    }
+    Write-Host "[WARN] 仓库 ${CfsmxAgentRepo} 尚未发布正式稳定版，正在自动回退至最新 Beta 预发布版（可显式传入 -Channel beta 或 --version=...）"
+    return Resolve-CfsmxReleaseTag -ExplicitVersion '' -Channel 'beta' -ChannelExplicit $true -ExplicitMirror $ExplicitMirror -TmpDir $TmpDir
+  }
+
+  throw "无法获取 ${CfsmxAgentRepo} 最新版本信息，请检查网络或使用 -Mirror <加速源> / --version=<版本号>"
+}
+
+function Install-CfsmxAgentBinary {
+  param(
+    [string]$ExplicitVersion,
+    [string]$Channel,
+    [bool]$ChannelExplicit,
+    [string]$ExplicitMirror
+  )
+  $assetName = Get-WindowsAssetName
+  $tmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("cfsmx-install-{0}" -f ([Guid]::NewGuid().ToString('N')))
+  New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+
+  try {
+    $resolved = Resolve-CfsmxReleaseTag -ExplicitVersion $ExplicitVersion -Channel $Channel -ChannelExplicit $ChannelExplicit -ExplicitMirror $ExplicitMirror -TmpDir $tmpDir
+    $tag = $resolved.Tag
+    $finalChannel = $resolved.Channel
+    Write-Host "[INFO] 目标文件: $assetName（版本 $tag）"
+
+    $ghBase = Remove-TrailingSlashes $CfsmxGithubBase
+    $checksumsUrl = "${ghBase}/${CfsmxAgentRepo}/releases/download/${tag}/checksums.txt"
+    $assetUrl = "${ghBase}/${CfsmxAgentRepo}/releases/download/${tag}/${assetName}"
+
+    # 第 1 步：多源获取并校验 checksums.txt
+    $expectedSha = ''
+    $csFile = Join-Path $tmpDir 'checksums.txt'
+    foreach ($cand in (Get-CandidateUrls -GitHubUrl $checksumsUrl -ExplicitMirror $ExplicitMirror)) {
+      Write-Host "[INFO] 正在获取校验清单 checksums.txt（$($cand.Label)）..."
+      $res = Invoke-DownloadWithRetry -Url $cand.Url -OutFile $csFile -MaxAttempts $cand.Attempts
+      if ($res.Ok) {
+        $text = Get-Content -LiteralPath $csFile -Raw -ErrorAction SilentlyContinue
+        $sha = Find-Sha256InChecksums -Content $text -AssetName $assetName
+        if (-not [string]::IsNullOrEmpty($sha)) {
+          $expectedSha = $sha
+          break
+        }
+        Write-Host "[WARN] $($cand.Label) 返回的 checksums.txt 无效或不含 $assetName（可能为 HTML 错页），切换下一来源..."
+      } else {
+        Write-Host "[WARN] $($cand.Label) 获取 checksums.txt 失败（HTTP $($res.StatusCode)），切换下一来源..."
+      }
+    }
+    if ([string]::IsNullOrEmpty($expectedSha)) {
+      throw '所有来源均无法获取有效的 checksums.txt（请检查网络或指定 -Mirror <加速源>）'
+    }
+    Write-Host "[INFO] 已锁定 $assetName 期望 SHA-256: $expectedSha"
+
+    # 第 2 步：多源下载 + PE 魔数 MZ + SHA-256 双重硬校验
+    $binStage = Join-Path $tmpDir "${assetName}.staging"
+    $verified = $false
+    foreach ($cand in (Get-CandidateUrls -GitHubUrl $assetUrl -ExplicitMirror $ExplicitMirror)) {
+      Write-Host "[INFO] 正在下载 $assetName（$($cand.Label)）..."
+      $res = Invoke-DownloadWithRetry -Url $cand.Url -OutFile $binStage -MaxAttempts $cand.Attempts
+      if (-not $res.Ok) {
+        Write-Host "[WARN] $($cand.Label) 下载失败（HTTP $($res.StatusCode)），切换下一来源..."
+        continue
+      }
+      if (-not (Test-PeBinaryMagic -FilePath $binStage)) {
+        Write-Host "[WARN] $($cand.Label) 返回内容未通过 PE 魔数 MZ 校验（可能为 HTML 错页或镜像劫持），丢弃并切换下一来源..."
+        Remove-Item -LiteralPath $binStage -Force -ErrorAction SilentlyContinue
+        continue
+      }
+      $actualSha = (Get-FileHash -LiteralPath $binStage -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($actualSha -cne $expectedSha) {
+        Write-Host "[WARN] $($cand.Label) SHA-256 校验失败（期望 $expectedSha，实际 $actualSha），丢弃并切换下一来源..."
+        Remove-Item -LiteralPath $binStage -Force -ErrorAction SilentlyContinue
+        continue
+      }
+      Write-Host "[OK] PE 魔数与 SHA-256 双重校验通过（来源: $($cand.Label)）"
+      $verified = $true
+      break
+    }
+    if (-not $verified) {
+      throw '所有下载源均未能通过 PE 魔数与 SHA-256 双重校验，安装已中止。'
+    }
+
+    # 第 3 步：原子落盘
+    $binDir = if (-not [string]::IsNullOrWhiteSpace($env:INSTALL_BIN_DIR)) {
+      $env:INSTALL_BIN_DIR
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+      Join-Path $env:ProgramFiles 'cfsmx-agent'
+    } else {
+      'C:\Program Files\cfsmx-agent'
+    }
+    New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+    $targetBin = Join-Path $binDir 'cfsmx-agent.exe'
+    $atomicStage = Join-Path $binDir ("cfsmx-agent.exe.staging.{0}" -f $PID)
+    Copy-Item -LiteralPath $binStage -Destination $atomicStage -Force
+    Move-Item -LiteralPath $atomicStage -Destination $targetBin -Force
+    Write-Host "[OK] cfsmx-agent ($tag) 已原子安装至 $targetBin"
+    return @{ BinaryPath = $targetBin; Channel = $finalChannel; Tag = $tag }
+  } finally {
+    if (Test-Path -LiteralPath $tmpDir -PathType Container) {
+      Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+function Invoke-CfsmxAgentAction {
+  param(
+    [string]$ActionName,
+    [string[]]$ForwardArgs,
+    [string]$ExplicitVersion,
+    [string]$Channel,
+    [bool]$ChannelExplicit,
+    [string]$ExplicitMirror,
+    [string]$ConflictPolicy
+  )
+
+  $targetBin = ''
+  $resolvedChannel = $Channel
+  if ($ActionName -eq 'install') {
+    $installed = Install-CfsmxAgentBinary -ExplicitVersion $ExplicitVersion -Channel $Channel -ChannelExplicit $ChannelExplicit -ExplicitMirror $ExplicitMirror
+    $targetBin = $installed.BinaryPath
+    $resolvedChannel = $installed.Channel
+    if ($env:CFSMX_SKIP_INSTALL_RUN -eq '1') {
+      Write-Host "[OK] 已跳过 Windows 服务注册（CFSMX_SKIP_INSTALL_RUN=1），可执行文件位于 $targetBin"
+      return 0
+    }
+  } else {
+    $binDir = if (-not [string]::IsNullOrWhiteSpace($env:INSTALL_BIN_DIR)) {
+      $env:INSTALL_BIN_DIR
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+      Join-Path $env:ProgramFiles 'cfsmx-agent'
+    } else {
+      'C:\Program Files\cfsmx-agent'
+    }
+    $candidate = Join-Path $binDir 'cfsmx-agent.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+      $targetBin = $candidate
+    } else {
+      return Invoke-UpstreamInstaller -ForwardArgs $ForwardArgs -Proxy $ExplicitMirror
+    }
+  }
+
+  $cleanArgs = New-Object System.Collections.Generic.List[string]
+  $skipNext = $false
+  $mirrorNext = $false
+  $hasChannel = $false
+  foreach ($a in $ForwardArgs) {
+    if ($skipNext) { $skipNext = $false; continue }
+    if ($mirrorNext) { $mirrorNext = $false; $cleanArgs.Add("--mirror=$a"); continue }
+    if ($a -eq '--legacy-go' -or $a -like '--version=*' -or $a -like '--install-version=*' -or $a -like '-Version=*') { continue }
+    if ($a -eq '--version' -or $a -eq '--install-version' -or $a -eq '-Version') { $skipNext = $true; continue }
+    if ($a -like '--install-ghproxy=*' -or $a -like '-InstallGhProxy=*') {
+      $cleanArgs.Add('--mirror=' + ($a -split '=', 2)[1])
+      continue
+    }
+    if ($a -eq '--install-ghproxy' -or $a -eq '-InstallGhProxy') { $mirrorNext = $true; continue }
+    if ($a -like '--channel=*' -or $a -eq '--channel' -or $a -like '-Channel=*' -or $a -eq '-Channel') { $hasChannel = $true }
+    $cleanArgs.Add($a)
+  }
+
+  if ($ActionName -eq 'install') {
+    if (-not [string]::IsNullOrWhiteSpace($ConflictPolicy)) {
+      $cleanArgs.Add("--on-conflict=$ConflictPolicy")
+    }
+    if (-not $hasChannel -and -not [string]::IsNullOrWhiteSpace($resolvedChannel)) {
+      $cleanArgs.Add("--channel=$resolvedChannel")
+    }
+  }
+
+  & $targetBin @($cleanArgs.ToArray())
+  $rc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
+  if ($rc -ne 0) {
+    Write-Host "[ERROR] cfsmx-agent.exe $ActionName 执行失败（退出码 $rc），请运行 `"$targetBin`" doctor 排查问题。"
+  }
+  return $rc
+}
+
 function Invoke-UpstreamInstaller {
   param(
     [string[]]$ForwardArgs,
@@ -270,6 +645,23 @@ function Invoke-UpstreamInstaller {
   }
 }
 
+function Invoke-DispatchInstaller {
+  param(
+    [string]$ActionName,
+    [string[]]$ForwardArgs,
+    [string]$ExplicitVersion,
+    [string]$Channel,
+    [bool]$ChannelExplicit,
+    [string]$ExplicitMirror,
+    [string]$ConflictPolicy,
+    [bool]$UseLegacyGo
+  )
+  if (-not [string]::IsNullOrWhiteSpace($env:CFSMX_UPSTREAM_SCRIPT) -or $UseLegacyGo) {
+    return Invoke-UpstreamInstaller -ForwardArgs $ForwardArgs -Proxy $ExplicitMirror
+  }
+  return Invoke-CfsmxAgentAction -ActionName $ActionName -ForwardArgs $ForwardArgs -ExplicitVersion $ExplicitVersion -Channel $Channel -ChannelExplicit $ChannelExplicit -ExplicitMirror $ExplicitMirror -ConflictPolicy $ConflictPolicy
+}
+
 function Test-InteractiveConsole {
   if ($env:CFSMX_NON_INTERACTIVE -eq '1') { return $false }
   try {
@@ -288,6 +680,10 @@ $ExplicitInstance = ''
 $TargetUrl = ''
 $GhProxy = ''
 $OnConflict = ''
+$ReleaseChannel = ''
+$ChannelExplicit = $false
+$TargetVersion = ''
+$LegacyGo = $false
 $PassArgs = New-Object System.Collections.Generic.List[string]
 
 $rawArgs = @($args)
@@ -296,10 +692,16 @@ while ($i -lt $rawArgs.Count) {
   $arg = [string]$rawArgs[$i]
 
   # PowerShell -File may split a switch at the scheme colon into two arguments.
-  if ($arg -match '^(-{1,2}url|--report-url|--install-ghproxy)=https?$' -and
+  if ($arg -match '^(-{1,2}url|--report-url|--install-ghproxy|-InstallGhProxy|--mirror|-Mirror)=https?$' -and
       ($i + 1) -lt $rawArgs.Count -and $rawArgs[$i + 1] -like '//*') {
     $i++
     $arg = $arg + ':' + $rawArgs[$i]
+  }
+
+  if ($arg -eq '--legacy-go' -or $arg -eq '-LegacyGo') {
+    $LegacyGo = $true
+    $i++
+    continue
   }
 
   if ($arg -like '--on-conflict=*') {
@@ -356,17 +758,54 @@ while ($i -lt $rawArgs.Count) {
     continue
   }
 
-  if ($arg -like '--install-ghproxy=*') {
-    $GhProxy = $arg.Substring('--install-ghproxy='.Length)
+  if ($arg -like '--install-ghproxy=*' -or $arg -like '-InstallGhProxy=*' -or $arg -like '--mirror=*' -or $arg -like '-Mirror=*') {
+    $GhProxy = ($arg -split '=', 2)[1]
     $PassArgs.Add($arg)
     $i++
     continue
   }
-  if ($arg -eq '--install-ghproxy') {
+  if ($arg -eq '--install-ghproxy' -or $arg -eq '-InstallGhProxy' -or $arg -eq '--mirror' -or $arg -eq '-Mirror') {
     $PassArgs.Add($arg)
     if (($i + 1) -lt $rawArgs.Count) {
       $GhProxy = [string]$rawArgs[$i + 1]
       $PassArgs.Add($GhProxy)
+      $i += 2
+    } else {
+      $i++
+    }
+    continue
+  }
+
+  if ($arg -like '--channel=*' -or $arg -like '-Channel=*') {
+    $ReleaseChannel = ($arg -split '=', 2)[1]
+    $ChannelExplicit = $true
+    $PassArgs.Add("--channel=$ReleaseChannel")
+    $i++
+    continue
+  }
+  if ($arg -eq '--channel' -or $arg -eq '-Channel') {
+    if (($i + 1) -lt $rawArgs.Count) {
+      $ReleaseChannel = [string]$rawArgs[$i + 1]
+      $ChannelExplicit = $true
+      $PassArgs.Add("--channel=$ReleaseChannel")
+      $i += 2
+    } else {
+      $i++
+    }
+    continue
+  }
+
+  if ($arg -like '--version=*' -or $arg -like '--install-version=*' -or $arg -like '-Version=*') {
+    $TargetVersion = ($arg -split '=', 2)[1]
+    $PassArgs.Add($arg)
+    $i++
+    continue
+  }
+  if ($arg -eq '--version' -or $arg -eq '--install-version' -or $arg -eq '-Version') {
+    $PassArgs.Add($arg)
+    if (($i + 1) -lt $rawArgs.Count) {
+      $TargetVersion = [string]$rawArgs[$i + 1]
+      $PassArgs.Add($TargetVersion)
       $i += 2
     } else {
       $i++
@@ -397,9 +836,14 @@ if (-not [string]::IsNullOrEmpty($OnConflict) -and ($OnConflict -notin @('overwr
   exit 1
 }
 
-# 非 install 或显式指定 -instance= 时直接透传官方脚本
+if (-not [string]::IsNullOrEmpty($ReleaseChannel) -and ($ReleaseChannel -notin @('stable', 'beta'))) {
+  Write-Error "[ERROR] 无效的 --channel 参数值: $ReleaseChannel（仅支持 stable|beta）"
+  exit 1
+}
+
+# 非 install 或显式指定 -instance= 时直接执行
 if ($Action -ne 'install' -or -not [string]::IsNullOrEmpty($ExplicitInstance)) {
-  $rc = Invoke-UpstreamInstaller -ForwardArgs $PassArgs.ToArray() -Proxy $GhProxy
+  $rc = Invoke-DispatchInstaller -ActionName $Action -ForwardArgs $PassArgs.ToArray() -ExplicitVersion $TargetVersion -Channel $ReleaseChannel -ChannelExplicit $ChannelExplicit -ExplicitMirror $GhProxy -ConflictPolicy $OnConflict -UseLegacyGo $LegacyGo
   exit $rc
 }
 
@@ -411,7 +855,7 @@ $existing = Get-ExistingInstances
 
 # 分支 A：0 个已装实例，静默直通安装默认实例
 if ($existing.Count -eq 0) {
-  $rc = Invoke-UpstreamInstaller -ForwardArgs $PassArgs.ToArray() -Proxy $GhProxy
+  $rc = Invoke-DispatchInstaller -ActionName $Action -ForwardArgs $PassArgs.ToArray() -ExplicitVersion $TargetVersion -Channel $ReleaseChannel -ChannelExplicit $ChannelExplicit -ExplicitMirror $GhProxy -ConflictPolicy $OnConflict -UseLegacyGo $LegacyGo
   exit $rc
 }
 
@@ -434,7 +878,7 @@ if ($null -ne $matched) {
     Write-Host "[INFO] 检测到目标面板已连接到实例 cf-probe-$($matched.Name)，正在原地更新配置（其余面板不受影响）"
     $PassArgs.Add("-instance=$($matched.Name)")
   }
-  $rc = Invoke-UpstreamInstaller -ForwardArgs $PassArgs.ToArray() -Proxy $GhProxy
+  $rc = Invoke-DispatchInstaller -ActionName $Action -ForwardArgs $PassArgs.ToArray() -ExplicitVersion $TargetVersion -Channel $ReleaseChannel -ChannelExplicit $ChannelExplicit -ExplicitMirror $GhProxy -ConflictPolicy $OnConflict -UseLegacyGo $LegacyGo
   exit $rc
 }
 
@@ -502,7 +946,7 @@ if (-not [string]::IsNullOrEmpty($coexistName)) {
   $PassArgs.Add("-instance=$coexistName")
 }
 
-$exitCode = Invoke-UpstreamInstaller -ForwardArgs $PassArgs.ToArray() -Proxy $GhProxy
+$exitCode = Invoke-DispatchInstaller -ActionName $Action -ForwardArgs $PassArgs.ToArray() -ExplicitVersion $TargetVersion -Channel $ReleaseChannel -ChannelExplicit $ChannelExplicit -ExplicitMirror $GhProxy -ConflictPolicy $OnConflict -UseLegacyGo $LegacyGo
 if ($exitCode -ne 0) {
   exit $exitCode
 }
@@ -512,7 +956,7 @@ if (-not [string]::IsNullOrEmpty($coexistName)) {
   if (-not (Test-InstanceExists -Instances $after -Candidate $coexistName)) {
     $after.Add([PSCustomObject]@{
       Name    = $coexistName
-      Label   = "cf-probe-$coexistName"
+      Label   = "cfsmx-agent-$coexistName"
       RawUrl  = $TargetUrl
       NormUrl = $targetNorm
     })
@@ -520,7 +964,7 @@ if (-not [string]::IsNullOrEmpty($coexistName)) {
 
   Write-Host ''
   Write-Host '=================================================================='
-  Write-Host "[OK] 多面板共存实例 cf-probe-$coexistName 安装完成！"
+  Write-Host "[OK] 多面板共存实例 cfsmx-agent-$coexistName 安装完成！"
   Write-Host "当前本机全部已连接面板（共 $($after.Count) 个实例）："
   Write-InstanceList -Instances $after
   if ($after.Count -ge 3) {
@@ -533,8 +977,9 @@ if (-not [string]::IsNullOrEmpty($coexistName)) {
 
   Write-Host ''
   Write-Host '卸载参考命令：'
-  Write-Host "  仅卸载本实例: `$script = `"`$env:TEMP\install-cf-probe.ps1`"; Invoke-WebRequest -Uri $quotedUrl -OutFile `$script -UseBasicParsing; PowerShell -ExecutionPolicy Bypass -File `$script uninstall -instance=$coexistName$proxyFlag"
-  Write-Host "  卸载全部实例: `$script = `"`$env:TEMP\install-cf-probe.ps1`"; Invoke-WebRequest -Uri $quotedUrl -OutFile `$script -UseBasicParsing; PowerShell -ExecutionPolicy Bypass -File `$script uninstall --all$proxyFlag"
+  Write-Host "  仅卸载本实例 (cfsmx-agent): cfsmx-agent.exe uninstall --instance=$coexistName"
+  Write-Host "  仅卸载旧探针 (cf-probe)   : `$script = `"`$env:TEMP\install-cf-probe.ps1`"; Invoke-WebRequest -Uri $quotedUrl -OutFile `$script -UseBasicParsing; PowerShell -ExecutionPolicy Bypass -File `$script uninstall -instance=$coexistName$proxyFlag"
+  Write-Host "  卸载全部旧探针            : `$script = `"`$env:TEMP\install-cf-probe.ps1`"; Invoke-WebRequest -Uri $quotedUrl -OutFile `$script -UseBasicParsing; PowerShell -ExecutionPolicy Bypass -File `$script uninstall --all$proxyFlag"
   Write-Host '=================================================================='
 }
 

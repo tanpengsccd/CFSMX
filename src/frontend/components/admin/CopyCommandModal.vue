@@ -30,6 +30,7 @@ const instance = ref('')
 const instanceHasInvalidChars = computed(() => targetOs.value !== 'docker' && hasInvalidInstanceChars(instance.value))
 const installMode = ref('current-user')
 const ghProxy = ref('')
+const releaseChannel = ref('')
 const version = ref('')
 const pingSource = ref('')
 
@@ -44,6 +45,7 @@ watch(() => props.open, (isOpen) => {
   targetOs.value = 'linux'
   installMode.value = 'current-user'
   ghProxy.value = ''
+  releaseChannel.value = ''
   version.value = ''
   pingSource.value = ''
 })
@@ -51,6 +53,11 @@ watch(() => props.open, (isOpen) => {
 const installModeOptions = computed(() => [
   { value: 'current-user', label: t('installModeCurrent') },
   { value: 'cfsm-user', label: t('installModeCfsm') }
+])
+
+const releaseChannelOptions = computed(() => [
+  { value: '', label: t('releaseChannelStable') },
+  { value: 'beta', label: t('releaseChannelBeta') }
 ])
 
 const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
@@ -62,7 +69,7 @@ const ghProxyOptions = computed(() => GH_PROXY_OPTIONS.map((o) => ({
 
 const blocked = computed(() => instanceHasInvalidChars.value ? t('instanceError') : '')
 const { preview, commandLock, error, refresh, copying, copied, copyCmd } = useAgentCommand(props, () => props.open && props.server && ({
-  os: targetOs.value, instanceName: instance.value, version: version.value,
+  os: targetOs.value, instanceName: instance.value, version: version.value, channel: releaseChannel.value,
   useProxy: !!ghProxy.value, proxyUrl: targetOs.value === 'docker' ? '' : ghProxy.value,
   mode: 'server', serverId: props.server.id, installMode: installMode.value, probeSource: targetOs.value === 'docker' ? '' : pingSource.value
 }), blocked)
@@ -107,7 +114,12 @@ useStackedModalLayer(isVisible, () => emit('close'))
             <SegmentedControl v-model="ghProxy" :options="ghProxyOptions" size="sm" />
           </div>
           <CollapsibleSection id="install_options" :title="t('installAdvanced')"
-            :badge="version || instance || pingSource || installMode !== 'current-user' ? t('customized') : t('stateDefault')">
+            :badge="version || releaseChannel || instance || pingSource || installMode !== 'current-user' ? t('customized') : t('stateDefault')">
+            <div>
+              <label class="mb-1 block font-medium text-foreground">{{ t('releaseChannelLabel') }}</label>
+              <SegmentedControl v-model="releaseChannel" :options="releaseChannelOptions" size="sm" />
+              <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ t('releaseChannelHint') }}</p>
+            </div>
             <div v-if="targetOs === 'linux'">
               <label class="mb-1 block font-medium text-foreground">{{ t('installModeLabel') }}</label>
               <SegmentedControl v-model="installMode" :options="installModeOptions" size="sm" />

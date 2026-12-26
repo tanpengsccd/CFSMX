@@ -1284,6 +1284,10 @@ async function handleGetAgentInstallCommandAction({ request, env, sys, data }) {
   const ghProxy = (os === 'docker' || !useProxy)
     ? ''
     : String(data?.proxyUrl ?? data?.ghProxy ?? data?.gh_proxy ?? '').trim();
+  const mirror = (os === 'docker' || ghProxy)
+    ? ''
+    : String(data?.mirror ?? data?.mirrorUrl ?? '').trim();
+  const channel = String(data?.channel ?? '').trim().toLowerCase() === 'beta' ? 'beta' : '';
   const pingSource = os === 'docker'
     ? ''
     : String(data?.probeSource ?? data?.pingSource ?? data?.ping_source ?? '').trim();
@@ -1329,6 +1333,8 @@ async function handleGetAgentInstallCommandAction({ request, env, sys, data }) {
       targetOs: os === 'docker' ? 'linux' : os,
       installMode,
       ghProxy,
+      mirror,
+      channel,
       name: String(data?.name || '').trim(),
       instance: os === 'docker' ? '' : instanceName,
       version,
@@ -1366,6 +1372,8 @@ async function handleGetAgentInstallCommandAction({ request, env, sys, data }) {
     targetOs: os,
     installMode,
     ghProxy,
+    mirror,
+    channel,
     version,
     instance: os === 'docker' ? '' : instanceName,
     pingSource,

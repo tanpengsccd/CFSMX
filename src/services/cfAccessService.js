@@ -2,7 +2,7 @@ import { normalizeSecuritySettings } from '../shared/securitySettings.js';
 import { saveSiteOptions } from '../utils/settings.js';
 import { edgeHosts } from './cfEdgeRules.js';
 import { client } from './cfEdgeProtection.js';
-import { matchAgentReportRoute } from '../shared/agentReport.js';
+import { matchAgentBackfillRoute, matchAgentReportRoute } from '../shared/agentReport.js';
 import { isVisitorOnlyHost } from '../shared/visitorHost.js';
 
 const sessions = new WeakSet();
@@ -43,7 +43,7 @@ export async function verifyAccessJwt(token, cfg, fetcher = fetch) {
 export async function guardAccess(request, cfg, fetcher) {
   if (cfg.cf_access_enabled !== 'true' || !cfg.cf_access_aud || !cfg.cf_access_team_domain) return;
   const url = new URL(request.url);
-  if (isVisitorOnlyHost(url.hostname, cfg) || matchAgentReportRoute(url, cfg) === true) return;
+  if (isVisitorOnlyHost(url.hostname, cfg) || matchAgentReportRoute(url, cfg) === true || matchAgentBackfillRoute(url, cfg) === true) return;
   const admin = url.pathname.startsWith('/admin');
   if (!admin && cfg.cf_access_scope !== 'whole_host') return;
   if (!await verifyAccessJwt(request.headers.get('Cf-Access-Jwt-Assertion'), cfg, fetcher))

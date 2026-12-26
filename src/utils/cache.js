@@ -222,6 +222,13 @@ export function setMetricsHistoryCache(serverId, hours, columns, data, samplePoi
   }, METRICS_HISTORY_CACHE_MAX_ENTRIES);
 }
 
+export function clearMetricsHistoryCacheForServer(serverId) {
+  const prefix = `${serverId}:`;
+  for (const key of metricsHistoryCache.keys()) {
+    if (key.startsWith(prefix)) metricsHistoryCache.delete(key);
+  }
+}
+
 export function clearAllCaches() {
   clearServersListCache();
   clearLatestMetricsCache();

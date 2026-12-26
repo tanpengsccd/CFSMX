@@ -1,9 +1,21 @@
 #!/bin/sh
-# CFSMX 通用多面板（N 面板）智能引导脚本（严格 POSIX sh）
-# Tier 3B 严格冻结：底层探针下载、SHA-256 校验与系统服务安装 100% 委托官方 huilang-me/cfsm-agent。
-# 源码明文可审计，零外部依赖，兼容 Debian dash / Alpine & OpenWrt ash / Synology / FreeBSD / macOS。
+# CFSMX 通用多面板（N 面板）智能安装与容灾引导脚本（严格 POSIX sh）
+# 默认安装自研 Rust 跨平台探针 tanpengsccd/cfsmx-agent：
+#   - 方案 A 三重容灾：显式 --mirror/--install-ghproxy -> GitHub 直连重试 -> 内置公共加速源自动回退
+#   - 内容完整性双重硬校验：ELF/Mach-O 文件头魔数 + checksums.txt SHA-256 逐字节校验（防 503 HTML 错页与劫持）
+#   - 自动无缝迁移同面板旧 cf-probe（保留 SERVER_ID 与月流量），支持 --legacy-go 回退旧 Go 探针
+# 源码明文可审计，零外部依赖，兼容 Debian dash / Alpine & OpenWrt ash / Synology / macOS。
 
 set -e
+
+CFSMX_AGENT_REPO="${CFSMX_AGENT_REPO:-tanpengsccd/cfsmx-agent}"
+CFSMX_GITHUB_BASE="${CFSMX_GITHUB_BASE:-https://github.com}"
+CFSMX_GITHUB_API_BASE="${CFSMX_GITHUB_API_BASE:-https://api.github.com}"
+CFSMX_FALLBACK_MIRRORS="${CFSMX_FALLBACK_MIRRORS:-https://gh-proxy.org https://hk.gh-proxy.org}"
+CFSMX_RETRY_MAX="${CFSMX_RETRY_MAX:-3}"
+CFSMX_RETRY_SLEEP_SEC="${CFSMX_RETRY_SLEEP_SEC:-2}"
+CFSMX_CONNECT_TIMEOUT="${CFSMX_CONNECT_TIMEOUT:-8}"
+CFSMX_MAX_TIME="${CFSMX_MAX_TIME:-45}"
 
 UPSTREAM_RAW_BASE="https://raw.githubusercontent.com/huilang-me/cfsm-agent/main"
 TAB_CHAR=$(printf '\t')
@@ -14,6 +26,10 @@ EXPLICIT_INSTANCE=""
 TARGET_URL=""
 GH_PROXY=""
 ON_CONFLICT=""
+RELEASE_CHANNEL=""
+CHANNEL_EXPLICIT=0
+TARGET_VERSION=""
+LEGACY_GO=0
 
 # ---------------------------------------------------------------------------
 # 工具函数（严格 POSIX sh，不使用 bashisms / local / 数组 / eval）
@@ -232,7 +248,7 @@ quote_single_posix() {
 }
 
 # ---------------------------------------------------------------------------
-# 实例路径解析与全量扫描
+# 实例路径解析与全量扫描（兼容 cf-probe 与 cfsmx-agent）
 # ---------------------------------------------------------------------------
 
 resolve_config_scope() {
@@ -268,7 +284,7 @@ check_cross_scope_hint() {
   [ "$IS_CUSTOM_BASE" -eq 0 ] || return 0
   _cch_found=0
   if [ "$UID_NUM" -eq 0 ]; then
-    for _cch_f in /home/*/.cf-probe/config.conf /home/*/.cf-probe-*/config.conf; do
+    for _cch_f in /home/*/.cf-probe/config.conf /home/*/.cf-probe-*/config.conf /home/*/.config/cfsmx-agent/config.conf; do
       if [ -f "$_cch_f" ]; then
         _cch_found=1
         break
@@ -276,14 +292,14 @@ check_cross_scope_hint() {
     done
   else
     if [ "$OS_NAME" = "Darwin" ]; then
-      for _cch_f in /usr/local/etc/cf-probe/config.conf /usr/local/etc/cf-probe-*/config.conf; do
+      for _cch_f in /usr/local/etc/cf-probe/config.conf /usr/local/etc/cf-probe-*/config.conf /usr/local/etc/cfsmx-agent/config.conf; do
         if [ -f "$_cch_f" ]; then
           _cch_found=1
           break
         fi
       done
     else
-      for _cch_f in /etc/config/cf-probe/config.conf /etc/config/cf-probe-*/config.conf; do
+      for _cch_f in /etc/config/cf-probe/config.conf /etc/config/cf-probe-*/config.conf /etc/cfsmx-agent/config.conf; do
         if [ -f "$_cch_f" ]; then
           _cch_found=1
           break
@@ -296,41 +312,73 @@ check_cross_scope_hint() {
   fi
 }
 
+add_scanned_instance() {
+  _asi_name=$1
+  _asi_raw=$2
+  _asi_norm=$(normalize_url "$_asi_raw")
+  if instance_exists "$_asi_name"; then
+    return 0
+  fi
+  _asi_entry="${_asi_name}|${_asi_raw}|${_asi_norm}"
+  if [ -n "$FOUND_INSTANCES" ]; then
+    FOUND_INSTANCES="${FOUND_INSTANCES}
+${_asi_entry}"
+  else
+    FOUND_INSTANCES="${_asi_entry}"
+  fi
+  FOUND_COUNT=$((FOUND_COUNT + 1))
+  if [ "$_asi_name" = "$DEFAULT_SENTINEL" ]; then
+    HAS_DEFAULT_INSTANCE=1
+  fi
+}
+
+scan_prefix_dir() {
+  _spd_base=$1
+  _spd_prefix=$2
+
+  _spd_default_conf="${_spd_base}/${_spd_prefix}/config.conf"
+  if [ -f "$_spd_default_conf" ]; then
+    _spd_raw=$(read_worker_url_from_conf "$_spd_default_conf")
+    add_scanned_instance "$DEFAULT_SENTINEL" "$_spd_raw"
+  fi
+
+  for _spd_dir in "${_spd_base}/${_spd_prefix}-"*; do
+    [ -d "$_spd_dir" ] || continue
+    [ -f "${_spd_dir}/config.conf" ] || continue
+    _spd_suffix=${_spd_dir#"${_spd_base}/${_spd_prefix}-"}
+    if [ "$_spd_prefix" = "cf-probe" ] || [ "$_spd_prefix" = ".cf-probe" ]; then
+      [ -f "${_spd_dir}/.instance" ] || continue
+      _spd_inst=$(head -n 1 "${_spd_dir}/.instance" 2>/dev/null | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+      [ -n "$_spd_inst" ] || continue
+      [ "$_spd_inst" = "$_spd_suffix" ] || continue
+    else
+      _spd_inst="$_spd_suffix"
+    fi
+    is_valid_instance_name "$_spd_inst" || continue
+    _spd_raw=$(read_worker_url_from_conf "${_spd_dir}/config.conf")
+    add_scanned_instance "$_spd_inst" "$_spd_raw"
+  done
+}
+
 scan_instances() {
   FOUND_INSTANCES=""
   FOUND_COUNT=0
   HAS_DEFAULT_INSTANCE=0
 
-  _si_default_conf="${CONFIG_BASE}/${CONFIG_PREFIX}/config.conf"
-  if [ -f "$_si_default_conf" ]; then
-    _si_raw=$(read_worker_url_from_conf "$_si_default_conf")
-    _si_norm=$(normalize_url "$_si_raw")
-    FOUND_INSTANCES="${DEFAULT_SENTINEL}|${_si_raw}|${_si_norm}"
-    FOUND_COUNT=1
-    HAS_DEFAULT_INSTANCE=1
-  fi
+  scan_prefix_dir "$CONFIG_BASE" "$CONFIG_PREFIX"
 
-  for _si_dir in "${CONFIG_BASE}/${CONFIG_PREFIX}-"*; do
-    [ -d "$_si_dir" ] || continue
-    [ -f "${_si_dir}/config.conf" ] || continue
-    [ -f "${_si_dir}/.instance" ] || continue
-    _si_suffix=${_si_dir#"${CONFIG_BASE}/${CONFIG_PREFIX}-"}
-    _si_inst=$(head -n 1 "${_si_dir}/.instance" 2>/dev/null | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-    [ -n "$_si_inst" ] || continue
-    [ "$_si_inst" = "$_si_suffix" ] || continue
-    is_valid_instance_name "$_si_inst" || continue
-
-    _si_raw=$(read_worker_url_from_conf "${_si_dir}/config.conf")
-    _si_norm=$(normalize_url "$_si_raw")
-    _si_entry="${_si_inst}|${_si_raw}|${_si_norm}"
-    if [ -n "$FOUND_INSTANCES" ]; then
-      FOUND_INSTANCES="${FOUND_INSTANCES}
-${_si_entry}"
+  # 同步扫描自研 Rust 探针 cfsmx-agent 默认配置目录
+  if [ "$IS_CUSTOM_BASE" -eq 0 ]; then
+    if [ "$UID_NUM" -eq 0 ]; then
+      if [ "$OS_NAME" = "Darwin" ]; then
+        scan_prefix_dir "/usr/local/etc" "cfsmx-agent"
+      else
+        scan_prefix_dir "/etc" "cfsmx-agent"
+      fi
     else
-      FOUND_INSTANCES="${_si_entry}"
+      scan_prefix_dir "${HOME:-/tmp}/.config" "cfsmx-agent"
     fi
-    FOUND_COUNT=$((FOUND_COUNT + 1))
-  done
+  fi
 }
 
 # 命中返回：默认实例输出 "__DEFAULT__"，命名实例输出 "<name>"，未命中输出空串
@@ -398,7 +446,524 @@ print_instance_list() {
 }
 
 # ---------------------------------------------------------------------------
-# 执行官方上游脚本
+# 方案 A：自研 Rust 探针 cfsmx-agent 多源容灾下载、双重硬校验与原子安装
+# ---------------------------------------------------------------------------
+
+detect_rust_platform() {
+  _drp_os_raw="${CFSMX_TEST_OS:-$(uname -s 2>/dev/null || echo Linux)}"
+  _drp_arch_raw="${CFSMX_TEST_ARCH:-$(uname -m 2>/dev/null || echo x86_64)}"
+
+  case "$_drp_os_raw" in
+    Linux|linux) TARGET_OS="linux" ;;
+    Darwin|darwin) TARGET_OS="darwin" ;;
+    *)
+      printf '%s\n' "[ERROR] 当前系统暂不支持自动安装 cfsmx-agent: $_drp_os_raw（可使用 --legacy-go 或查看文档）" >&2
+      return 1
+      ;;
+  esac
+
+  case "$_drp_arch_raw" in
+    x86_64|amd64|x64) TARGET_ARCH="amd64" ;;
+    aarch64|arm64) TARGET_ARCH="arm64" ;;
+    armv7l|armv7|armhf)
+      if [ "$TARGET_OS" = "linux" ]; then
+        TARGET_ARCH="armv7"
+      else
+        printf '%s\n' "[ERROR] macOS 不支持架构: $_drp_arch_raw" >&2
+        return 1
+      fi
+      ;;
+    *)
+      printf '%s\n' "[ERROR] 不支持的 CPU 架构: $_drp_arch_raw" >&2
+      return 1
+      ;;
+  esac
+
+  ASSET_NAME="cfsmx-agent-${TARGET_OS}-${TARGET_ARCH}"
+}
+
+http_fetch_once() {
+  # $1=url, $2=dest_file -> outputs HTTP status code on stdout (000 on transport error)
+  _hf_url=$1
+  _hf_dest=$2
+  rm -f "$_hf_dest"
+  if command -v curl >/dev/null 2>&1; then
+    _hf_code=$(curl -sSL \
+      --connect-timeout "$CFSMX_CONNECT_TIMEOUT" \
+      --max-time "$CFSMX_MAX_TIME" \
+      -A "cfsmx-installer/2.0" \
+      -o "$_hf_dest" \
+      -w '%{http_code}' \
+      "$_hf_url" 2>/dev/null || printf '000')
+    printf '%s' "$_hf_code"
+    return 0
+  elif command -v wget >/dev/null 2>&1; then
+    if wget -q -T "$CFSMX_MAX_TIME" -U "cfsmx-installer/2.0" -O "$_hf_dest" "$_hf_url" 2>/dev/null; then
+      printf '200'
+    else
+      printf '000'
+    fi
+    return 0
+  else
+    printf '%s\n' "[ERROR] 未找到 curl 或 wget，无法下载探针" >&2
+    return 1
+  fi
+}
+
+http_fetch_with_retry() {
+  # $1=url, $2=dest_file, $3=max_attempts -> sets LAST_HTTP_CODE; returns 0 on HTTP 2xx
+  _hfr_url=$1
+  _hfr_dest=$2
+  _hfr_max=${3:-1}
+  _hfr_try=1
+  LAST_HTTP_CODE="000"
+  while [ "$_hfr_try" -le "$_hfr_max" ]; do
+    LAST_HTTP_CODE=$(http_fetch_once "$_hfr_url" "$_hfr_dest")
+    case "$LAST_HTTP_CODE" in
+      200|201|206)
+        if [ -s "$_hfr_dest" ]; then
+          return 0
+        fi
+        LAST_HTTP_CODE="000"
+        ;;
+      404)
+        return 1
+        ;;
+    esac
+    if [ "$_hfr_try" -lt "$_hfr_max" ]; then
+      printf '[WARN] 拉取 %s 返回 HTTP %s，%s 秒后重试（第 %d/%d 次）...\n' \
+        "$_hfr_url" "$LAST_HTTP_CODE" "$CFSMX_RETRY_SLEEP_SEC" "$((_hfr_try + 1))" "$_hfr_max" >&2
+      if [ "$CFSMX_RETRY_SLEEP_SEC" -gt 0 ] 2>/dev/null; then
+        sleep "$CFSMX_RETRY_SLEEP_SEC"
+      fi
+    fi
+    _hfr_try=$((_hfr_try + 1))
+  done
+  return 1
+}
+
+apply_mirror_prefix() {
+  _amp_mirror=$(strip_trailing_slashes "$1")
+  _amp_url=$2
+  if [ -n "$_amp_mirror" ]; then
+    printf '%s/%s' "$_amp_mirror" "$_amp_url"
+  else
+    printf '%s' "$_amp_url"
+  fi
+}
+
+# 生成换行分隔的候选下载源列表：
+# 每行格式: "<attempts>|<label>|<url>"
+build_candidate_urls() {
+  _bcu_github_url=$1
+  _bcu_explicit=$(strip_trailing_slashes "$GH_PROXY")
+  if [ -n "$_bcu_explicit" ]; then
+    printf '2|显式镜像 %s|%s\n' "$_bcu_explicit" "$(apply_mirror_prefix "$_bcu_explicit" "$_bcu_github_url")"
+  fi
+  printf '%s|GitHub 直连|%s\n' "$CFSMX_RETRY_MAX" "$_bcu_github_url"
+  for _bcu_fb in $CFSMX_FALLBACK_MIRRORS; do
+    _bcu_clean=$(strip_trailing_slashes "$_bcu_fb")
+    [ -n "$_bcu_clean" ] || continue
+    [ "$_bcu_clean" = "$_bcu_explicit" ] && continue
+    printf '1|公共加速源 %s|%s\n' "$_bcu_clean" "$(apply_mirror_prefix "$_bcu_clean" "$_bcu_github_url")"
+  done
+}
+
+extract_first_non_draft_tag() {
+  # 从 GitHub Releases JSON（单对象或数组）中提取第一个非 draft 的 tag_name（100% 兼容 BSD/BusyBox/mawk/gawk）
+  _eft_file=$1
+  _eft_want_stable=$2
+  awk -v want_stable="$_eft_want_stable" '
+    { buf = buf " " $0 }
+    END {
+      while (match(buf, /"tag_name"[ \t]*:[ \t]*"[^"]+"/)) {
+        seg = substr(buf, RSTART, RLENGTH)
+        buf = substr(buf, RSTART + RLENGTH)
+        tag = seg
+        sub(/^"tag_name"[ \t]*:[ \t]*"/, "", tag)
+        sub(/"$/, "", tag)
+        next_pos = index(buf, "\"tag_name\"")
+        chunk = (next_pos > 0) ? substr(buf, 1, next_pos - 1) : buf
+        is_draft = (chunk ~ /"draft"[ \t]*:[ \t]*true/)
+        is_pre = (chunk ~ /"prerelease"[ \t]*:[ \t]*true/)
+        if (is_draft) continue
+        if (want_stable == "1" && is_pre) continue
+        if (tag != "") {
+          print tag
+          exit 0
+        }
+      }
+    }
+  ' "$_eft_file"
+}
+
+resolve_cfsmx_tag() {
+  _rct_tmp=$1
+  if [ -n "$TARGET_VERSION" ] && [ "$TARGET_VERSION" != "latest" ]; then
+    case "$TARGET_VERSION" in
+      v*) RESOLVED_TAG="$TARGET_VERSION" ;;
+      *) RESOLVED_TAG="v${TARGET_VERSION}" ;;
+    esac
+    return 0
+  fi
+
+  _rct_ch="${RELEASE_CHANNEL:-stable}"
+  _rct_api_base=$(strip_trailing_slashes "$CFSMX_GITHUB_API_BASE")
+
+  if [ "$_rct_ch" = "beta" ]; then
+    _rct_api_url="${_rct_api_base}/repos/${CFSMX_AGENT_REPO}/releases?per_page=20"
+    _rct_cands=$(build_candidate_urls "$_rct_api_url")
+    _rct_found=""
+    printf '%s\n' "$_rct_cands" | while IFS='|' read -r _rct_att _rct_lbl _rct_u; do
+      [ -n "$_rct_u" ] || continue
+      if http_fetch_with_retry "$_rct_u" "$_rct_tmp" "$_rct_att"; then
+        _rct_t=$(extract_first_non_draft_tag "$_rct_tmp" "0")
+        if [ -n "$_rct_t" ]; then
+          printf '%s' "$_rct_t"
+          exit 0
+        fi
+      fi
+    done > "${_rct_tmp}.tag" || true
+    RESOLVED_TAG=$(cat "${_rct_tmp}.tag" 2>/dev/null || true)
+    rm -f "${_rct_tmp}.tag"
+    if [ -n "$RESOLVED_TAG" ]; then
+      return 0
+    fi
+    printf '%s\n' "[ERROR] 无法解析 cfsmx-agent Beta 预发布版本，请检查网络或显式指定 --version=v0.1.0-beta.1" >&2
+    return 1
+  fi
+
+  # stable 通道：优先请求 /releases/latest
+  _rct_latest_url="${_rct_api_base}/repos/${CFSMX_AGENT_REPO}/releases/latest"
+  _rct_cands=$(build_candidate_urls "$_rct_latest_url")
+  _rct_saw_404=0
+  : > "${_rct_tmp}.tag"
+  : > "${_rct_tmp}.404"
+  printf '%s\n' "$_rct_cands" | while IFS='|' read -r _rct_att _rct_lbl _rct_u; do
+    [ -n "$_rct_u" ] || continue
+    if http_fetch_with_retry "$_rct_u" "$_rct_tmp" "$_rct_att"; then
+      _rct_t=$(extract_first_non_draft_tag "$_rct_tmp" "1")
+      if [ -n "$_rct_t" ]; then
+        printf '%s' "$_rct_t" > "${_rct_tmp}.tag"
+        exit 0
+      fi
+    elif [ "$LAST_HTTP_CODE" = "404" ]; then
+      printf '1' > "${_rct_tmp}.404"
+      exit 0
+    fi
+  done || true
+  RESOLVED_TAG=$(cat "${_rct_tmp}.tag" 2>/dev/null || true)
+  if [ -s "${_rct_tmp}.404" ]; then
+    _rct_saw_404=1
+  fi
+  rm -f "${_rct_tmp}.tag" "${_rct_tmp}.404"
+  if [ -n "$RESOLVED_TAG" ]; then
+    return 0
+  fi
+
+  if [ "$_rct_saw_404" -eq 1 ]; then
+    if [ "$CHANNEL_EXPLICIT" -eq 1 ]; then
+      printf '%s\n' "[ERROR] 仓库 ${CFSMX_AGENT_REPO} 尚未发布正式稳定版（/releases/latest 返回 404）。请传入 --channel=beta 或 --version=v0.1.0-beta.1 安装最新预发布版。" >&2
+      return 1
+    fi
+    printf '%s\n' "[WARN] 仓库 ${CFSMX_AGENT_REPO} 尚未发布正式稳定版，正在自动回退至最新 Beta 预发布版（可显式传入 --channel=beta 或 --version=...）"
+    RELEASE_CHANNEL="beta"
+    resolve_cfsmx_tag "$_rct_tmp"
+    return $?
+  fi
+
+  printf '%s\n' "[ERROR] 无法获取 ${CFSMX_AGENT_REPO} 最新版本信息，请检查网络或使用 --mirror=<加速源> / --version=<版本号>" >&2
+  return 1
+}
+
+file_looks_like_html() {
+  _flh_head=$(head -c 256 "$1" 2>/dev/null | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')
+  case "$_flh_head" in
+    *"<!doctype"*|*"<html"*|*"<head"*|*"<body"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+lookup_sha256_in_checksums() {
+  _lsc_file=$1
+  _lsc_asset=$2
+  [ -s "$_lsc_file" ] || return 1
+  if file_looks_like_html "$_lsc_file"; then
+    return 1
+  fi
+  awk -v target="$_lsc_asset" '
+    /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+    {
+      h = tolower($1);
+      n = $2;
+      sub(/^\*/, "", n);
+      if (n == target && length(h) == 64 && h ~ /^[0-9a-f]+$/) {
+        print h;
+        exit 0;
+      }
+    }
+  ' "$_lsc_file"
+}
+
+compute_file_sha256() {
+  _cfs_file=$1
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$_cfs_file" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$_cfs_file" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$_cfs_file" | awk '{print tolower($NF)}'
+  else
+    printf '%s\n' "[ERROR] 系统缺少 sha256sum / shasum / openssl，无法校验二进制完整性" >&2
+    return 1
+  fi
+}
+
+validate_binary_magic() {
+  _vbm_file=$1
+  _vbm_os=$2
+  _vbm_arch=$3
+
+  if [ ! -s "$_vbm_file" ]; then
+    return 1
+  fi
+
+  _vbm_hex=$(od -An -tx1 -N 20 "$_vbm_file" 2>/dev/null | tr -d ' \t\r\n' | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')
+  _vbm_magic4=$(printf '%s' "$_vbm_hex" | cut -c 1-8)
+
+  if [ "$_vbm_os" = "linux" ]; then
+    # 必须为 ELF 魔数 \x7fELF (7f454c46)
+    [ "$_vbm_magic4" = "7f454c46" ] || return 1
+    # 若长度足够（>=20 字节），进一步校验 ELF e_machine 架构字节（小端偏移 18..19 -> hex 位置 37..40）
+    if [ "${#_vbm_hex}" -ge 40 ]; then
+      _vbm_emach=$(printf '%s' "$_vbm_hex" | cut -c 37-40)
+      case "$_vbm_arch" in
+        amd64) [ "$_vbm_emach" = "3e00" ] || return 1 ;;
+        arm64) [ "$_vbm_emach" = "b700" ] || return 1 ;;
+        armv7) [ "$_vbm_emach" = "2800" ] || return 1 ;;
+      esac
+    fi
+    return 0
+  fi
+
+  if [ "$_vbm_os" = "darwin" ]; then
+    case "$_vbm_magic4" in
+      cffaedfe|feedfacf|cefaedfe|feedface|cafebabe|bebafeca) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+
+  return 1
+}
+
+resolve_install_bin_dir() {
+  if [ -n "${INSTALL_BIN_DIR:-}" ]; then
+    printf '%s' "$INSTALL_BIN_DIR"
+    return
+  fi
+  if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] || [ -w "/usr/local/bin" ]; then
+    printf '%s' "/usr/local/bin"
+  else
+    printf '%s' "${HOME:-/tmp}/.local/bin"
+  fi
+}
+
+install_cfsmx_agent_binary() {
+  detect_rust_platform || return 1
+
+  _ica_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/cfsmx-install-XXXXXX" 2>/dev/null || printf '%s/cfsmx-install-%s' "${TMPDIR:-/tmp}" "$$")
+  mkdir -p "$_ica_tmp_dir"
+  trap 'rm -rf "$_ica_tmp_dir"' EXIT INT TERM
+
+  resolve_cfsmx_tag "${_ica_tmp_dir}/release.json" || {
+    rm -rf "$_ica_tmp_dir"
+    trap - EXIT INT TERM
+    return 1
+  }
+
+  printf '[INFO] 目标平台: %s/%s -> %s（版本 %s）\n' "$TARGET_OS" "$TARGET_ARCH" "$ASSET_NAME" "$RESOLVED_TAG"
+
+  _ica_gh_base=$(strip_trailing_slashes "$CFSMX_GITHUB_BASE")
+  _ica_checksums_url="${_ica_gh_base}/${CFSMX_AGENT_REPO}/releases/download/${RESOLVED_TAG}/checksums.txt"
+  _ica_asset_url="${_ica_gh_base}/${CFSMX_AGENT_REPO}/releases/download/${RESOLVED_TAG}/${ASSET_NAME}"
+
+  # 第 1 步：多源拉取并解析 checksums.txt（防 HTML 伪造页）
+  _ica_expected_sha=""
+  _ica_cs_file="${_ica_tmp_dir}/checksums.txt"
+  _ica_cs_cands=$(build_candidate_urls "$_ica_checksums_url")
+  : > "${_ica_tmp_dir}/expected.sha"
+  printf '%s\n' "$_ica_cs_cands" | while IFS='|' read -r _ica_att _ica_lbl _ica_u; do
+    [ -n "$_ica_u" ] || continue
+    printf '[INFO] 正在获取校验清单 checksums.txt（%s）...\n' "$_ica_lbl"
+    if http_fetch_with_retry "$_ica_u" "$_ica_cs_file" "$_ica_att"; then
+      _ica_sha=$(lookup_sha256_in_checksums "$_ica_cs_file" "$ASSET_NAME" || true)
+      if [ -n "$_ica_sha" ]; then
+        printf '%s' "$_ica_sha" > "${_ica_tmp_dir}/expected.sha"
+        exit 0
+      fi
+      printf '[WARN] %s 返回的 checksums.txt 无效或不含 %s（可能为 HTML 错页），切换下一来源...\n' "$_ica_lbl" "$ASSET_NAME" >&2
+    else
+      printf '[WARN] %s 获取 checksums.txt 失败（HTTP %s），切换下一来源...\n' "$_ica_lbl" "$LAST_HTTP_CODE" >&2
+    fi
+  done || true
+  _ica_expected_sha=$(cat "${_ica_tmp_dir}/expected.sha" 2>/dev/null || true)
+
+  if [ -z "$_ica_expected_sha" ]; then
+    printf '%s\n' "[ERROR] 所有来源均无法获取有效的 checksums.txt（请检查网络或指定 --mirror=<加速源>）" >&2
+    rm -rf "$_ica_tmp_dir"
+    trap - EXIT INT TERM
+    return 1
+  fi
+  printf '[INFO] 已锁定 %s 期望 SHA-256: %s\n' "$ASSET_NAME" "$_ica_expected_sha"
+
+  # 第 2 步：多源下载二进制 + 魔数校验 + SHA-256 双重硬校验
+  _ica_bin_stage="${_ica_tmp_dir}/${ASSET_NAME}.staging"
+  _ica_bin_ok="${_ica_tmp_dir}/verified.ok"
+  rm -f "$_ica_bin_ok"
+  _ica_bin_cands=$(build_candidate_urls "$_ica_asset_url")
+
+  printf '%s\n' "$_ica_bin_cands" | while IFS='|' read -r _ica_att _ica_lbl _ica_u; do
+    [ -n "$_ica_u" ] || continue
+    printf '[INFO] 正在下载 %s（%s）...\n' "$ASSET_NAME" "$_ica_lbl"
+    if ! http_fetch_with_retry "$_ica_u" "$_ica_bin_stage" "$_ica_att"; then
+      printf '[WARN] %s 下载失败（HTTP %s），切换下一来源...\n' "$_ica_lbl" "$LAST_HTTP_CODE" >&2
+      continue
+    fi
+
+    if ! validate_binary_magic "$_ica_bin_stage" "$TARGET_OS" "$TARGET_ARCH"; then
+      printf '[WARN] %s 返回内容未通过 %s/%s 可执行文件魔数校验（可能为 HTML 错页或镜像劫持），丢弃并切换下一来源...\n' \
+        "$_ica_lbl" "$TARGET_OS" "$TARGET_ARCH" >&2
+      rm -f "$_ica_bin_stage"
+      continue
+    fi
+
+    _ica_actual_sha=$(compute_file_sha256 "$_ica_bin_stage")
+    if [ "$_ica_actual_sha" != "$_ica_expected_sha" ]; then
+      printf '[WARN] %s SHA-256 校验失败（期望 %s，实际 %s），丢弃并切换下一来源...\n' \
+        "$_ica_lbl" "$_ica_expected_sha" "$_ica_actual_sha" >&2
+      rm -f "$_ica_bin_stage"
+      continue
+    fi
+
+    printf '[OK] 魔数与 SHA-256 双重校验通过（来源: %s）\n' "$_ica_lbl"
+    printf '1' > "$_ica_bin_ok"
+    exit 0
+  done || true
+
+  if [ ! -s "$_ica_bin_ok" ] || [ ! -s "$_ica_bin_stage" ]; then
+    printf '%s\n' "[ERROR] 所有下载源均未能通过二进制魔数与 SHA-256 双重校验，安装已中止。" >&2
+    rm -rf "$_ica_tmp_dir"
+    trap - EXIT INT TERM
+    return 1
+  fi
+
+  # 第 3 步：同目录暂存 -> chmod 0755 -> 原子 rename 落盘
+  INSTALLED_BIN_DIR=$(resolve_install_bin_dir)
+  mkdir -p "$INSTALLED_BIN_DIR"
+  INSTALLED_BIN="${INSTALLED_BIN_DIR}/cfsmx-agent"
+  _ica_atomic_stage="${INSTALLED_BIN}.staging.$$"
+  cp "$_ica_bin_stage" "$_ica_atomic_stage"
+  chmod 0755 "$_ica_atomic_stage"
+  mv -f "$_ica_atomic_stage" "$INSTALLED_BIN"
+
+  rm -rf "$_ica_tmp_dir"
+  trap - EXIT INT TERM
+  printf '[OK] cfsmx-agent (%s) 已原子安装至 %s\n' "$RESOLVED_TAG" "$INSTALLED_BIN"
+  return 0
+}
+
+run_cfsmx_agent_action() {
+  # 在 CFSMX_SKIP_INSTALL_RUN=1 下仅执行下载、双重校验与原子落盘（供本地安全干跑测试）
+  if [ "$ACTION" = "install" ]; then
+    install_cfsmx_agent_binary || return 1
+    if [ "${CFSMX_SKIP_INSTALL_RUN:-0}" = "1" ]; then
+      printf '[OK] 已跳过服务注册（CFSMX_SKIP_INSTALL_RUN=1），可执行文件位于 %s\n' "$INSTALLED_BIN"
+      return 0
+    fi
+    _rca_bin="$INSTALLED_BIN"
+  else
+    _rca_dir=$(resolve_install_bin_dir)
+    if [ -x "${_rca_dir}/cfsmx-agent" ]; then
+      _rca_bin="${_rca_dir}/cfsmx-agent"
+    elif command -v cfsmx-agent >/dev/null 2>&1; then
+      _rca_bin=$(command -v cfsmx-agent)
+    else
+      printf '%s\n' "[INFO] 未检测到已安装的 cfsmx-agent，回退调用旧版脚本执行 ${ACTION}"
+      run_upstream_script "$@"
+      return $?
+    fi
+  fi
+
+  # 过滤仅由引导脚本消费的参数（--legacy-go / --version / --install-version），
+  # 并将 --install-ghproxy 映射为 cfsmx-agent CLI 原生支持的 --mirror
+  _rca_argc=$#
+  _rca_i=0
+  _rca_skip_next=0
+  _rca_mirror_next=0
+  while [ "$_rca_i" -lt "$_rca_argc" ]; do
+    _rca_a=$1
+    shift
+    _rca_i=$((_rca_i + 1))
+    if [ "$_rca_skip_next" -eq 1 ]; then
+      _rca_skip_next=0
+      continue
+    fi
+    if [ "$_rca_mirror_next" -eq 1 ]; then
+      _rca_mirror_next=0
+      set -- "$@" "--mirror=${_rca_a}"
+      continue
+    fi
+    case "$_rca_a" in
+      --legacy-go|--version=*|--install-version=*)
+        continue
+        ;;
+      --version|--install-version)
+        _rca_skip_next=1
+        continue
+        ;;
+      --install-ghproxy=*)
+        set -- "$@" "--mirror=${_rca_a#--install-ghproxy=}"
+        continue
+        ;;
+      --install-ghproxy)
+        _rca_mirror_next=1
+        continue
+        ;;
+    esac
+    set -- "$@" "$_rca_a"
+  done
+
+  if [ "$ACTION" = "install" ]; then
+    if [ -n "$ON_CONFLICT" ]; then
+      set -- "$@" "--on-conflict=${ON_CONFLICT}"
+    fi
+    if [ -n "$RELEASE_CHANNEL" ]; then
+      # 避免重复附加 --channel
+      _rca_has_ch=0
+      for _rca_chk in "$@"; do
+        case "$_rca_chk" in
+          --channel=*|--channel|-channel=*|-channel) _rca_has_ch=1 ;;
+        esac
+      done
+      if [ "$_rca_has_ch" -eq 0 ]; then
+        set -- "$@" "--channel=${RELEASE_CHANNEL}"
+      fi
+    fi
+  fi
+
+  set +e
+  "$_rca_bin" "$@"
+  _rca_rc=$?
+  set -e
+  if [ "$_rca_rc" -ne 0 ]; then
+    printf '[ERROR] cfsmx-agent %s 执行失败（退出码 %d），请运行 "%s doctor" 排查连通性与权限问题。\n' \
+      "$ACTION" "$_rca_rc" "$_rca_bin" >&2
+  fi
+  return "$_rca_rc"
+}
+
+# ---------------------------------------------------------------------------
+# 执行官方旧版 Go 探针脚本（仅 --legacy-go 或测试钩子 CFSMX_UPSTREAM_SCRIPT 时触发）
 # ---------------------------------------------------------------------------
 
 run_upstream_script() {
@@ -452,6 +1017,14 @@ run_upstream_script() {
   return "$_ru_rc"
 }
 
+dispatch_installer() {
+  if [ -n "${CFSMX_UPSTREAM_SCRIPT:-}" ] || [ "$LEGACY_GO" -eq 1 ]; then
+    run_upstream_script "$@"
+    return $?
+  fi
+  run_cfsmx_agent_action "$@"
+}
+
 print_coexist_summary() {
   _pcs_new_name=$1
   _pcs_new_url=$2
@@ -472,7 +1045,11 @@ ${_pcs_entry}"
 
   printf '\n'
   printf '%s\n' "=================================================================="
-  printf '[OK] 多面板共存实例 cf-probe-%s 安装完成！\n' "$_pcs_new_name"
+  if [ -n "${CFSMX_UPSTREAM_SCRIPT:-}" ] || [ "$LEGACY_GO" -eq 1 ]; then
+    printf '[OK] 多面板共存实例 cf-probe-%s 安装完成！\n' "$_pcs_new_name"
+  else
+    printf '[OK] 多面板共存实例 cfsmx-agent-%s 安装完成！\n' "$_pcs_new_name"
+  fi
   printf '当前本机全部已连接面板（共 %d 个实例）：\n' "$FOUND_COUNT"
   print_instance_list "$FOUND_INSTANCES"
 
@@ -493,8 +1070,13 @@ ${_pcs_entry}"
 
   printf '\n'
   printf '%s\n' "卸载参考命令："
-  printf '  仅卸载本实例: curl -fsSL %s | %ssh -s -- uninstall -instance=%s%s\n' "$_pcs_upstream_q" "$_pcs_sudo" "$_pcs_new_name" "$_pcs_proxy_flag"
-  printf '  卸载全部实例: curl -fsSL %s | %ssh -s -- uninstall --all%s\n' "$_pcs_upstream_q" "$_pcs_sudo" "$_pcs_proxy_flag"
+  if [ -n "${CFSMX_UPSTREAM_SCRIPT:-}" ] || [ "$LEGACY_GO" -eq 1 ]; then
+    printf '  仅卸载本实例: curl -fsSL %s | %ssh -s -- uninstall -instance=%s%s\n' "$_pcs_upstream_q" "$_pcs_sudo" "$_pcs_new_name" "$_pcs_proxy_flag"
+    printf '  卸载全部实例: curl -fsSL %s | %ssh -s -- uninstall --all%s\n' "$_pcs_upstream_q" "$_pcs_sudo" "$_pcs_proxy_flag"
+  else
+    printf '  仅卸载本实例: cfsmx-agent uninstall --instance=%s\n' "$_pcs_new_name"
+    printf '  状态与诊断  : cfsmx-agent doctor --instance=%s\n' "$_pcs_new_name"
+  fi
   printf '%s\n' "=================================================================="
 }
 
@@ -527,6 +1109,13 @@ while [ "$_idx" -lt "$_argc" ]; do
       ghproxy)
         GH_PROXY="$_arg"
         ;;
+      channel)
+        RELEASE_CHANNEL="$_arg"
+        CHANNEL_EXPLICIT=1
+        ;;
+      version)
+        TARGET_VERSION="$_arg"
+        ;;
     esac
     _expect_value=""
     set -- "$@" "$_arg"
@@ -534,6 +1123,10 @@ while [ "$_idx" -lt "$_argc" ]; do
   fi
 
   case "$_arg" in
+    --legacy-go)
+      LEGACY_GO=1
+      continue
+      ;;
     --on-conflict=*)
       ON_CONFLICT=${_arg#--on-conflict=}
       continue
@@ -570,6 +1163,31 @@ while [ "$_idx" -lt "$_argc" ]; do
     --install-ghproxy)
       _expect_value="ghproxy"
       ;;
+    --mirror=*)
+      GH_PROXY=${_arg#--mirror=}
+      ;;
+    --mirror)
+      _expect_value="ghproxy"
+      ;;
+    --channel=*)
+      RELEASE_CHANNEL=${_arg#--channel=}
+      CHANNEL_EXPLICIT=1
+      ;;
+    --channel)
+      _expect_value="channel"
+      ;;
+    --version=*)
+      TARGET_VERSION=${_arg#--version=}
+      ;;
+    --version)
+      _expect_value="version"
+      ;;
+    --install-version=*)
+      TARGET_VERSION=${_arg#--install-version=}
+      ;;
+    --install-version)
+      _expect_value="version"
+      ;;
     -*)
       ;;
     *)
@@ -604,9 +1222,19 @@ if [ -n "$ON_CONFLICT" ]; then
   esac
 fi
 
-# 非 install 或已显式指定 -instance= 时，零干预直接透传官方脚本
+if [ -n "$RELEASE_CHANNEL" ]; then
+  case "$RELEASE_CHANNEL" in
+    stable|beta) ;;
+    *)
+      printf '%s\n' "[ERROR] 无效的 --channel 参数值: $RELEASE_CHANNEL（仅支持 stable|beta）" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+# 非 install 或已显式指定 -instance= 时，零干预直接执行
 if [ "$ACTION" != "install" ] || [ -n "$EXPLICIT_INSTANCE" ]; then
-  run_upstream_script "$@"
+  dispatch_installer "$@"
   exit $?
 fi
 
@@ -620,7 +1248,7 @@ scan_instances
 
 # 分支 A：本机 0 个已装实例，静默直通安装默认实例
 if [ "$FOUND_COUNT" -eq 0 ]; then
-  run_upstream_script "$@"
+  dispatch_installer "$@"
   exit $?
 fi
 
@@ -631,12 +1259,12 @@ MATCHED_INST=$(find_matching_instance_by_url "$TARGET_URL_NORM")
 if [ -n "$MATCHED_INST" ]; then
   if [ "$MATCHED_INST" = "__DEFAULT__" ]; then
     printf '%s\n' "[INFO] 检测到目标面板已连接到实例 cf-probe，正在原地更新配置（其余面板不受影响）"
-    run_upstream_script "$@"
+    dispatch_installer "$@"
     exit $?
   else
     printf '%s\n' "[INFO] 检测到目标面板已连接到实例 cf-probe-${MATCHED_INST}，正在原地更新配置（其余面板不受影响）"
     set -- "$@" "-instance=${MATCHED_INST}"
-    run_upstream_script "$@"
+    dispatch_installer "$@"
     exit $?
   fi
 fi
@@ -751,7 +1379,7 @@ if [ -n "$COEXIST_NAME" ]; then
   set -- "$@" "-instance=${COEXIST_NAME}"
 fi
 
-if run_upstream_script "$@"; then
+if dispatch_installer "$@"; then
   if [ -n "$COEXIST_NAME" ]; then
     print_coexist_summary "$COEXIST_NAME" "$TARGET_URL"
   fi

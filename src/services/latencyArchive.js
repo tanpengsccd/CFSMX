@@ -5,6 +5,7 @@ import { boundPublisher, readStaticStatus } from './staticBinding.js';
 import { createStaticPublisher } from './staticPublisher.js';
 
 const ready = new WeakSet();
+const resourceRollupReady = new WeakSet();
 const caches = new WeakMap();
 export async function ensureLatencyArchiveTable(db) {
   if (ready.has(db)) return;
@@ -17,6 +18,19 @@ export async function ensureLatencyArchiveTable(db) {
     )
     .run();
   ready.add(db);
+}
+
+export async function ensureAgentDailyResourceRollupTable(db) {
+  if (resourceRollupReady.has(db)) return;
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS agent_daily_resource_rollup (
+    server_id TEXT NOT NULL, day TEXT NOT NULL, bucket_ts INTEGER NOT NULL,
+    samples INTEGER DEFAULT 0, summary_json TEXT NOT NULL, updated_at INTEGER DEFAULT 0,
+    PRIMARY KEY (server_id, day)) WITHOUT ROWID`,
+    )
+    .run();
+  resourceRollupReady.add(db);
 }
 
 export async function readState(db, key, fallback = {}) {
@@ -215,6 +229,62 @@ async function writeDailyRows(db, day, values) {
       .bind(day, now, rows),
   ]);
   caches.delete(db);
+}
+
+/**
+ * 幂等写入探针离线日级归档（tier = "daily_rollup"）：
+ * - 严格按 (server_id, day) 复合主键去重（ON CONFLICT DO NOTHING），绝不覆盖面板已生成的更精细归档；
+ * - 同步在单次 db.batch 事务内增量维护 latency_archive_state 摘要（零全表 SCAN）；
+ * - 完整落盘资源日摘要至 agent_daily_resource_rollup，不破坏 latency_daily_rollup 的 summary_json 契约。
+ */
+export async function upsertBackfillDailyRollups(db, serverId, entries) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return { accepted: 0, deduplicated: 0 };
+  }
+  await ensureLatencyArchiveTable(db);
+  await ensureAgentDailyResourceRollupTable(db);
+  await ensureArchiveStats(db);
+
+  const now = Date.now();
+  const latencyPayload = JSON.stringify(
+    entries.map((e) => [serverId, e.day, e.samples, e.latencySummaryJson])
+  );
+  const resourcePayload = JSON.stringify(
+    entries.map((e) => [serverId, e.day, e.bucketTs, e.samples, e.resourceSummaryJson])
+  );
+
+  const results = await db.batch([
+    db.prepare(`WITH incoming AS (
+        SELECT value->>0 AS id, value->>1 AS date, value->>3 AS summary FROM json_each(?)
+      ), delta AS (
+        SELECT COUNT(*) AS n,
+          COALESCE(SUM(LENGTH(id)+LENGTH(date)+LENGTH(summary)+40), 0) AS bytes,
+          MIN(date) AS min_day,
+          MAX(date) AS max_day
+        FROM incoming LEFT JOIN latency_daily_rollup ON server_id=id AND day=date
+        WHERE latency_daily_rollup.server_id IS NULL
+      )
+      UPDATE settings SET value=json_set(value,
+        '$.stats.archiveRows', json_extract(value,'$.stats.archiveRows')+(SELECT n FROM delta),
+        '$.stats.archiveBytes', json_extract(value,'$.stats.archiveBytes')+(SELECT bytes FROM delta),
+        '$.stats.earliestDay', CASE WHEN (SELECT n FROM delta)>0 THEN MIN(COALESCE(json_extract(value,'$.stats.earliestDay'),(SELECT min_day FROM delta)),(SELECT min_day FROM delta)) ELSE json_extract(value,'$.stats.earliestDay') END,
+        '$.stats.latestDay', CASE WHEN (SELECT n FROM delta)>0 THEN MAX(COALESCE(json_extract(value,'$.stats.latestDay'),(SELECT max_day FROM delta)),(SELECT max_day FROM delta)) ELSE json_extract(value,'$.stats.latestDay') END,
+        '$.stats.updatedAt', ?)
+      WHERE key=?`).bind(latencyPayload, now, archiveKey),
+    db.prepare(`INSERT INTO latency_daily_rollup(server_id,day,samples,summary_json,updated_at)
+      SELECT value->>0,value->>1,CAST(value->>2 AS INTEGER),value->>3,? FROM json_each(?) WHERE true
+      ON CONFLICT(server_id,day) DO NOTHING`).bind(now, latencyPayload),
+    db.prepare(`INSERT INTO agent_daily_resource_rollup(server_id,day,bucket_ts,samples,summary_json,updated_at)
+      SELECT value->>0,value->>1,CAST(value->>2 AS INTEGER),CAST(value->>3 AS INTEGER),value->>4,? FROM json_each(?) WHERE true
+      ON CONFLICT(server_id,day) DO NOTHING`).bind(now, resourcePayload)
+  ]);
+
+  const accepted = Math.max(0, Number(results?.[1]?.meta?.changes ?? 0));
+  const deduplicated = Math.max(0, entries.length - accepted);
+  if (accepted > 0) {
+    caches.delete(db);
+  }
+  return { accepted, deduplicated };
 }
 
 export async function pruneArchive(db, years, dryRun = false, now = new Date()) {

@@ -9,7 +9,7 @@
 <img alt="Workers R2 D1" src="https://img.shields.io/badge/Cloudflare-Workers_%C2%B7_R2_%C2%B7_D1-047857?style=flat-square">
 <img alt="DDNS and Zero Trust" src="https://img.shields.io/badge/DDNS-Zero_Trust-0F766E?style=flat-square">
 <img alt="OpenAPI 3.1 and MCP" src="https://img.shields.io/badge/OpenAPI_3.1-MCP_22_Tools-0369A1?style=flat-square">
-<img alt="MIT" src="https://img.shields.io/badge/License-MIT-475569?style=flat-square">
+<img alt="MIT-NC" src="https://img.shields.io/badge/License-MIT--NC-475569?style=flat-square">
 
 <p><a href="docs/DEPLOY.md">Deployment</a> · <a href="docs/ARCHITECTURE.md">Architecture</a> · <a href="docs/AI-MCP.md">AI &amp; MCP</a></p>
 </div>
@@ -58,7 +58,7 @@ flowchart LR
 
 - **Where it runs**: Directly inside your own Cloudflare account’s free tier (or self-hosted via Docker)—no separate control VPS required.
 - **Who sees traffic**: Requests go straight to your own Cloudflare account with no third-party relay.
-- **How agents report**: Outbound-only Go agent (~12 MB) needs zero inbound ports and drops into low-frequency polling when nobody is watching.
+- **How agents report**: Defaults to the cross-platform Rust probe [`cfsmx-agent`](https://github.com/tanpengsccd/cfsmx-agent) (outbound-only reporting, local offline spooling, tiered rate-limited backfill, and multi-mirror fallback, with legacy Go agent compatibility)—needing zero inbound ports and dropping into low-frequency polling when nobody is watching.
 - **How isolation works**: No remote shell, three-host traffic separation, and a dedicated private CMDB sidecar table. See [Architecture & security boundaries](docs/ARCHITECTURE.md).
 
 ### 3. 👁️ 14-metric guest visibility redaction (true server-side stripping)
@@ -136,4 +136,4 @@ Built-in **Streamable HTTP MCP (`/mcp`, 22 tools + OAuth 2.1)** and **OpenAPI 3.
 > [!WARNING]
 > Screenshots use the built-in Emerald Light theme. Third-party themes may not yet support R2 static visitor publishing or 14-metric guest redaction. Check the [theme contract](theme-develop.md) before upgrading.
 
-[MIT License](LICENSE) · Thanks to [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor), [cfsm-agent](https://github.com/huilang-me/cfsm-agent), and the upstream community.
+[MIT-NC License](LICENSE) (upstream MIT notice preserved) · Thanks to [huilang-me/CF-Server-Monitor](https://github.com/huilang-me/CF-Server-Monitor), [cfsm-agent](https://github.com/huilang-me/cfsm-agent), and the upstream community.

@@ -101,9 +101,9 @@ export const PING_NODE_FIELDS = [
 ]
 
 export const GH_PROXY_OPTIONS = [
-  { value: '', labelZh: '直连 GitHub', labelEn: 'Direct GitHub' },
-  { value: 'https://ghfast.top/', labelZh: 'https://ghfast.top/', labelEn: 'https://ghfast.top/' },
-  { value: 'https://gh-proxy.com/', labelZh: 'https://gh-proxy.com/', labelEn: 'https://gh-proxy.com/' }
+  { value: '', labelZh: '自动（直连 + 公共加速回退）', labelEn: 'Auto (Direct + Mirror Fallback)' },
+  { value: 'https://gh-proxy.org/', labelZh: 'https://gh-proxy.org/', labelEn: 'https://gh-proxy.org/' },
+  { value: 'https://hk.gh-proxy.org/', labelZh: 'https://hk.gh-proxy.org/', labelEn: 'https://hk.gh-proxy.org/' }
 ]
 
 export const DDNS_TTL_OPTIONS = [
