@@ -1,3 +1,4 @@
+import { encodeGuestHiddenMask } from '../shared/guestHiddenMetrics.js';
 import { SECURITY_DEFAULTS, SECURITY_FIELDS } from '../shared/securitySettings.js';
 
 export const SHIELD_PATHS = new Set(['/api/servers', '/api/server', '/api/history/all', '/api/history/archive', '/api/ws', '/api/config', '/theme']);
@@ -131,6 +132,22 @@ export async function syncShieldSettings(env, saved, patch, previous = null) {
   if (!env.METRICS_BROADCASTER) return;
   const status = await send(env, 'configure', shieldConfig(saved));
   local.observe(status);
+}
+
+export async function syncGuestHiddenPolicy(env, saved, previous = null, ctx = null) {
+  const nextMask = encodeGuestHiddenMask(saved?.guest_hidden_metrics);
+  const prevMask = previous ? encodeGuestHiddenMask(previous?.guest_hidden_metrics) : null;
+  if (prevMask !== null && prevMask === nextMask) return;
+  if (!env?.METRICS_BROADCASTER) return;
+  const binding = env.METRICS_BROADCASTER;
+  const stub = binding.get(binding.idFromName('global'));
+  const notice = stub.fetch('http://internal/guest-policy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ guestHiddenMask: nextMask })
+  }).catch(() => console.warn('[guest-policy] DO notify unavailable'));
+  if (ctx?.waitUntil) ctx.waitUntil(notice);
+  else await notice;
 }
 
 export async function shieldAction(env, sys, data) {

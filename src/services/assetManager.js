@@ -2,7 +2,11 @@ import { filterImportedAppearance } from '../shared/appearanceUrl.js';
 import { validateAppearanceUrls } from '../utils/settings.js';
 import { guardStaticBinding } from './staticBinding.js';
 import { validateStaticPatch } from '../shared/staticVisitor.js';
-import { syncShieldSettings } from '../services/surgeShield.js';
+import { syncGuestHiddenPolicy, syncShieldSettings } from '../services/surgeShield.js';
+import {
+  normalizeGuestHiddenMetrics,
+  validateGuestHiddenMetrics
+} from '../shared/guestHiddenMetrics.js';
 import { normalizeSecuritySettings, alignRoutingPatch } from '../shared/securitySettings.js';
 import { normalizeReportSettings, buildReportUrl } from '../shared/agentReport.js';
 import { ADMIN_SECRET_FIELDS, isSecretMaskSentinel, maskSecretPreview } from '../shared/secretMask.js';
@@ -1657,6 +1661,7 @@ export async function getSettingsForHarness(env, principal, { includeSecrets = f
 
   const settings = {
     ...rest,
+    guest_hidden_metrics: normalizeGuestHiddenMetrics(full?.guest_hidden_metrics),
     notification_channels: wantSecrets ? resolvedChannels : maskNotificationChannels(resolvedChannels),
     turnstile_managed_widget: managedWidget,
     cf_token_check_cache: await resolveValidCfTokenCheckCache(full),
@@ -1857,6 +1862,15 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
     normalizedUserAgent = uaRes.value;
   }
 
+  let normalizedGuestHiddenMetrics;
+  if (patch.guest_hidden_metrics !== undefined) {
+    const guestHiddenRes = validateGuestHiddenMetrics(patch.guest_hidden_metrics);
+    if (!guestHiddenRes.valid) {
+      throw new ServiceError('invalid_guest_hidden_metrics', 'guest_hidden_metrics must be an array of supported metric keys', 422);
+    }
+    normalizedGuestHiddenMetrics = guestHiddenRes.serialized;
+  }
+
   let normalizedAppPassword;
   if (patch.app_password !== undefined) {
     const appPwdRes = validateAppPassword(patch.app_password);
@@ -1974,6 +1988,8 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
       siteUpdates.theme_url = normalizedThemeUrl;
     } else if (field === 'ua') {
       siteUpdates.ua = normalizedUserAgent;
+    } else if (field === 'guest_hidden_metrics') {
+      siteUpdates.guest_hidden_metrics = normalizedGuestHiddenMetrics;
     } else if (field === 'app_password') {
       siteUpdates.app_password = normalizedAppPassword;
     } else {
@@ -2006,6 +2022,7 @@ export async function patchSettingsForHarness(env, ctx, principal, patchInput = 
   if (Object.keys(siteUpdates).length > 0) {
     const savedSite = await saveSiteOptions(env.DB, siteUpdates, { currentHost });
     await syncShieldSettings(env, savedSite, siteUpdates, sys);
+    await syncGuestHiddenPolicy(env, savedSite, sys, ctx);
     try {
       await addServerColumns(env.DB);
     } catch (_) {}
@@ -2320,6 +2337,9 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
         if (field === 'theme_url') {
           const norm = normalizeThemeUrl(importSettings.site.theme_url);
           if (norm !== null) siteUpdates.theme_url = norm;
+        } else if (field === 'guest_hidden_metrics') {
+          const validated = validateGuestHiddenMetrics(importSettings.site.guest_hidden_metrics);
+          if (validated.valid) siteUpdates.guest_hidden_metrics = validated.serialized;
         } else {
           siteUpdates[field] = importSettings.site[field];
         }
@@ -2339,6 +2359,7 @@ export async function importBackupForHarness(env, ctx, principal, payload = {}) 
     if (importedSiteCount > 0) {
       const savedSite = await saveSiteOptions(env.DB, siteUpdates);
       await syncShieldSettings(env, savedSite, siteUpdates, sys);
+      await syncGuestHiddenPolicy(env, savedSite, sys, ctx);
     }
     if (importedAppearanceCount > 0) await saveAppearanceOptions(env.DB, appearanceUpdates);
     if (importedSiteCount > 0 && ('wss_report_enabled' in siteUpdates || 'wss_report_hours' in siteUpdates)) {

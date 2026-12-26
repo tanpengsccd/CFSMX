@@ -1,4 +1,5 @@
 import { getHistoryIdRange } from '../database/indexOptimization.js';
+import { isGuestMetricHidden } from '../shared/guestHiddenMetrics.js';
 import { aggregateArchive, archiveStart, dayMs, utcDay } from '../shared/latencyArchiveRollup.js';
 import { boundPublisher, readStaticStatus } from './staticBinding.js';
 import { createStaticPublisher } from './staticPublisher.js';
@@ -129,25 +130,28 @@ export async function queryArchive(db, id, days, now = Date.now()) {
   return data;
 }
 
-export async function pushArchive(db, publisher, rows, now, limit = 20, offset = 0) {
+export async function pushArchive(db, publisher, rows, now, limit = 20, offset = 0, options = {}) {
+  const hideProbes = Boolean(options?.hideProbes);
   const shardCount = Math.ceil(rows.length / 10);
   for (let shard = offset; shard < Math.min(shardCount, offset + limit); shard++) {
     const servers = Object.create(null);
     const ids = rows.slice(shard * 10, shard * 10 + 10).map((s) => s.id);
     for (const id of ids) servers[id] = '[]';
-    try {
-      const { results } = await db
-        .prepare(
-          `SELECT server_id,json_group_array(json_array(day,samples,json(summary_json))) AS entries
+    if (!hideProbes) {
+      try {
+        const { results } = await db
+          .prepare(
+            `SELECT server_id,json_group_array(json_array(day,samples,json(summary_json))) AS entries
         FROM (SELECT server_id,day,samples,summary_json FROM latency_daily_rollup
         WHERE server_id IN (SELECT value FROM json_each(?)) AND day>=? ORDER BY server_id,day) GROUP BY server_id`,
-        )
-        .bind(JSON.stringify(ids), archiveStart(3650, now))
-        .all();
-      for (const row of results)
-        servers[row.server_id] = row.entries;
-    } catch (e) {
-      if (!/no such table: latency_daily_rollup/.test(e.message)) throw e;
+          )
+          .bind(JSON.stringify(ids), archiveStart(3650, now))
+          .all();
+        for (const row of results)
+          servers[row.server_id] = row.entries;
+      } catch (e) {
+        if (!/no such table: latency_daily_rollup/.test(e.message)) throw e;
+      }
     }
     // 每台一行，直接拼接 SQLite 生成的 JSON，避免逐日解析后再序列化。
     const header = JSON.stringify({ shard, shardCount, shardSize: 10, generatedAt: new Date(now).toISOString() });
@@ -307,7 +311,9 @@ export async function runDailyLatencyArchive(env, sys, date = new Date(), manual
       const visible = servers.filter((s) => String(s.is_hidden) === '0');
       try {
         const publisher = boundPublisher(db, sys, await readStaticStatus(db), createStaticPublisher(sys));
-        await pushArchive(db, publisher, visible, now, 20, state.pushOffset || 0);
+        await pushArchive(db, publisher, visible, now, 20, state.pushOffset || 0, {
+          hideProbes: isGuestMetricHidden(sys.guest_hidden_metrics, 'probes')
+        });
       } catch (e) {
         state.lastError = e.code || 'archive_push_failed';
         if (manual) throw e;

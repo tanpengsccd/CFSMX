@@ -8,7 +8,8 @@ defineProps({
   open: { type: Boolean, default: false },
   server: { type: Object, default: null },
   sysConfig: { type: Object, default: () => ({}) },
-  isLoggedIn: { type: Boolean, default: false }
+  isLoggedIn: { type: Boolean, default: false },
+  adminMode: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:open'])
@@ -30,6 +31,7 @@ const emit = defineEmits(['update:open'])
       :server="server"
       :sys-config="sysConfig"
       :is-logged-in="isLoggedIn"
+      :admin-mode="adminMode"
       ping-only
     />
   </ModalDialog>

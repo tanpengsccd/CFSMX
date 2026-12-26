@@ -1,4 +1,5 @@
 import { isolateShield, pausedResponse, shieldConfig } from '../services/surgeShield.js';
+import { encodeGuestHiddenMask } from '../shared/guestHiddenMetrics.js';
 import { isTurnstileVerified } from '../utils/turnstileTicket.js';
 import { readBoundedJson } from '../utils/requestBody.js';
 import { constantTimeSecretMatch } from '../services/harnessStorage.js';
@@ -420,6 +421,7 @@ async function forwardWebSocketUpgrade(request, env, internalPath, logPrefix, ad
     headers.set('X-CFSMX-View', admin ? 'admin' : 'public');
     headers.set('X-CFSMX-Authenticated', viewer?.authenticated ? '1' : '0');
     headers.set('X-CFSMX-Shield-Config', JSON.stringify(viewer?.cfg || null));
+    headers.set('X-CFSMX-Guest-Hidden-Mask', String(encodeGuestHiddenMask(viewer?.guestHiddenMetrics)));
     if (request.cf?.country && !headers.get('cf-ipcountry')) {
       headers.set('cf-ipcountry', request.cf.country);
     }
@@ -457,7 +459,7 @@ export async function handleWebSocketUpgrade(request, env, access = {}) {
 
   if (access.shield) return pausedResponse(access.shield);
   const response = await forwardWebSocketUpgrade(request, env, '/ws', '[ws]', admin, settings.frontend_ws_timeout_minutes,
-    { authenticated: admin || appAccess, visitorOnly: Boolean(access.visitorOnly), cfg: shieldConfig(settings) });
+    { authenticated: admin || appAccess, visitorOnly: Boolean(access.visitorOnly), cfg: shieldConfig(settings), guestHiddenMetrics: settings.guest_hidden_metrics });
   const local = isolateShield(env);
   const state = response.headers?.get('X-CFSMX-Shield-State');
   if (state) local.observe(JSON.parse(state));

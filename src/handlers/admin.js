@@ -5,7 +5,11 @@ import { inspectD1Storage } from '../services/d1StorageGuard.js';
 import { estimateQuota, detectQuotaAnomalies, parseR2Usage } from '../shared/quotaEstimator.js';
 import { hasAccessSession } from '../services/cfAccessService.js';
 import { validateStaticPatch } from '../shared/staticVisitor.js';
-import { syncShieldSettings } from '../services/surgeShield.js';
+import { syncGuestHiddenPolicy, syncShieldSettings } from '../services/surgeShield.js';
+import {
+  normalizeGuestHiddenMetrics,
+  validateGuestHiddenMetrics
+} from '../shared/guestHiddenMetrics.js';
 import { SECURITY_ACTIONS, handleSecurityAction, isSecurityWrite } from './security.js';
 import { normalizeSecuritySettings, alignRoutingPatch } from '../shared/securitySettings.js';
 import { readBoundedJson } from '../utils/requestBody.js';
@@ -622,6 +626,7 @@ export function sanitizeAdminSettings(fullSettings = {}) {
   const managedWidget = parseStoredJsonObject(fullSettings?.turnstile_managed_widget);
   return {
     ...safeSettings,
+    guest_hidden_metrics: normalizeGuestHiddenMetrics(fullSettings?.guest_hidden_metrics),
     notification_channels: maskNotificationChannels(resolveNotificationChannels(fullSettings)),
     turnstile_managed_widget: managedWidget,
     secret_configured: secretConfigured,
@@ -1487,6 +1492,15 @@ async function applyImportedSettings({ env, sys, settings, includeCustomCode }) 
       site.picked.theme_url = normalizedThemeUrl;
     }
   }
+  if ('guest_hidden_metrics' in site.picked) {
+    const validatedGuestHidden = validateGuestHiddenMetrics(site.picked.guest_hidden_metrics);
+    if (!validatedGuestHidden.valid) {
+      delete site.picked.guest_hidden_metrics;
+      site.ignoredFields.push('guest_hidden_metrics');
+    } else {
+      site.picked.guest_hidden_metrics = validatedGuestHidden.serialized;
+    }
+  }
 
   const siteFields = Object.keys(site.picked);
   const appearanceFields = Object.keys(appearance.picked);
@@ -1499,6 +1513,7 @@ async function applyImportedSettings({ env, sys, settings, includeCustomCode }) 
   if (siteFields.length > 0) {
     const savedSite = await saveSiteOptions(env.DB, site.picked);
     await syncShieldSettings(env, savedSite, site.picked, sys);
+    await syncGuestHiddenPolicy(env, savedSite, sys);
   }
   const savedAppearance = appearanceFields.length > 0
     ? await saveAppearanceOptions(env.DB, appearance.picked)
@@ -1734,6 +1749,15 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
         normalizedAppPassword = appPasswordResult.value;
       }
 
+      let normalizedGuestHiddenMetrics;
+      if (settings.guest_hidden_metrics !== undefined) {
+        const guestHiddenResult = validateGuestHiddenMetrics(settings.guest_hidden_metrics);
+        if (!guestHiddenResult.valid) {
+          throw new ServiceError('invalid_guest_hidden_metrics', 'invalidGuestHiddenMetrics', 422);
+        }
+        normalizedGuestHiddenMetrics = guestHiddenResult.serialized;
+      }
+
       if (settings.appearance_options !== undefined && (
         settings.appearance_options === null ||
         typeof settings.appearance_options !== 'object' ||
@@ -1807,6 +1831,8 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
           } else if (field === 'show_three_net_details') {
             siteOptions[field] = normalizeBooleanSetting(settings[field]);
+          } else if (field === 'guest_hidden_metrics') {
+            siteOptions[field] = normalizedGuestHiddenMetrics;
           } else if (field === 'notification_channels') {
             siteOptions[field] = preparedChannels.storageValue;
           } else if (field === 'notification_timezone') {
@@ -1855,6 +1881,7 @@ export async function handleAdminAPI(request, env, sys, loadFullSettings = null,
       const savedSite = await saveSiteOptions(env.DB, siteOptions, { currentHost });
       if (shouldSaveAppearanceOptions) savedAppearance = await saveAppearanceOptions(env.DB, appearanceOptions);
       await syncShieldSettings(env, savedSite, siteOptions, sys);
+      await syncGuestHiddenPolicy(env, savedSite, sys, ctx);
       // 保存设置后非致命补列：确保 servers 表的告警相关列存在，避免启用月流量阈值后
       // 告警状态因缺列无法持久化而重复发送通知。设置已保存成功，补列失败不回滚、不报错。
       try {

@@ -24,6 +24,7 @@ import {
 } from '../utils/csp.js';
 import { checkAuth } from '../middleware/auth.js';
 import { isLegacyBuiltinEmeraldThemeUrl } from '../shared/themeFallback.js';
+import { serializeGuestHiddenMetrics } from '../shared/guestHiddenMetrics.js';
 
 const IMMUTABLE_ASSET_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 const PREVIEW_COOKIE = 'cfsmx_theme_preview';
@@ -153,6 +154,16 @@ export function injectAppearanceSettings(html, settings, env = {}, { isAdmin = f
 
   const envApiBases = getEnvApiBases(env);
   modifiedHtml = injectApiBase(modifiedHtml, envApiBases);
+  if (settings.guest_hidden_metrics !== undefined) {
+    const serialized = serializeGuestHiddenMetrics(settings.guest_hidden_metrics);
+    modifiedHtml = modifiedHtml.replace(/<meta\b[^>]*name=["']cfsmx-guest-hidden-metrics["'][^>]*>\s*/gi, '');
+    if (serialized !== '[]') {
+      modifiedHtml = insertBeforeHeadClose(
+        modifiedHtml,
+        `<meta name="cfsmx-guest-hidden-metrics" content="${escapeHtml(serialized)}">`
+      );
+    }
+  }
 
   const cspStatic = settings.csp_static || '';
   const cspApi = settings.csp_api || '';

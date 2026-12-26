@@ -52,6 +52,7 @@ export class SessionRegistry {
         ws.close(1013, 'resubscribe');
       } else {
         this.replace(ws, a);
+        if (Number.isInteger(a.ghMask)) owner._observeGuestHiddenMask?.(a.ghMask, a.ghTs || 0);
         if (a.expiresAt) this.armDeadline(ws, a.expiresAt);
       }
     }
@@ -193,6 +194,7 @@ export function storeSubscription(ws, current, scope, ids, known, visible, now =
   if (current.lastSubscribe !== undefined && now - current.lastSubscribe < 1000) return null;
   const value = {
     v: 1, role: 'frontend', authenticated: current.authenticated ?? (current.view === 'admin'), view: current.view, ip: current.ip, expiresAt: current.expiresAt,
+    ...(Number.isInteger(current.ghMask) ? { ghMask: current.ghMask, ghTs: current.ghTs || 0 } : {}),
     lastSubscribe: now, scope: scope === 'all' || known(scope) ? scope : 'all',
     visible: false, serverIds: []
   };

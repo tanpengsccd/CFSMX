@@ -18,6 +18,12 @@ import {
   STATIC_HISTORY_SHARD_SIZE,
 } from '../shared/staticVisitor.js';
 import { createStaticPublisher } from './staticPublisher.js';
+import {
+  normalizeGuestHiddenMetrics,
+  pruneHistoryRowForGuest,
+  pruneServerForGuest,
+  serializeGuestHiddenMetrics
+} from '../shared/guestHiddenMetrics.js';
 
 const publicFields = new Set([
   ...NUMERIC_METRIC_FIELDS,
@@ -39,10 +45,17 @@ async function asset(env, path) {
 export async function visitorManifest(env) {
   return (await asset(env, 'static/visitor-manifest.json')).json();
 }
-export async function renderStaticIndex(env, appearance) {
+export async function renderStaticIndex(env, appearance, sys = {}) {
   const template = await (await asset(env, 'dashboard.html')).text();
   const { site_title, favicon, custom_bg, custom_bg_mobile } = appearance;
-  const { html } = injectAppearanceSettings(template, { site_title, favicon, custom_bg, custom_bg_mobile });
+  const guestHidden = normalizeGuestHiddenMetrics(sys?.guest_hidden_metrics);
+  const { html } = injectAppearanceSettings(template, {
+    site_title,
+    favicon,
+    custom_bg,
+    custom_bg_mobile,
+    ...(guestHidden.length ? { guest_hidden_metrics: serializeGuestHiddenMetrics(guestHidden) } : {})
+  });
   return html
     .replace(/<meta\b[^>]*name=["'](?:apiBase|cfsmx-admin-entry)["'][^>]*>/gi, '')
     .replace(
@@ -98,6 +111,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       rows.length &&
       (manual || slot % intervalMin === 0);
     if (!home && !history) return;
+    const guestHiddenMetrics = normalizeGuestHiddenMetrics(sys.guest_hidden_metrics);
     const put = (key, value) => publisher.putObject('snapshot/' + key + '.json', JSON.stringify(value));
     let { target, static_visitor_last_config_hash: configHash } = old;
     let changed = false;
@@ -108,6 +122,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       const { site_title, display_mode, preferred_theme, default_language } = appearance;
       const config = {
         ...data.sysConfig,
+        ...(guestHiddenMetrics.length ? { guest_hidden_metrics: guestHiddenMetrics } : {}),
         site_title,
         display_mode,
         preferred_theme,
@@ -140,7 +155,10 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
         .filter((s) => indices.has(s.id));
       await put('servers', {
         ...data,
-        servers: servers.map((s) => ({ ...pick(s, publicFields), historyShard: indices.get(s.id) })),
+        servers: servers.map((s) => ({
+          ...pruneServerForGuest(pick(s, publicFields), guestHiddenMetrics),
+          historyShard: indices.get(s.id)
+        })),
         latestReportUpdates: [],
         generatedAt,
         staticMode: true,
@@ -169,7 +187,7 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
         const histories = await getShardHistory(env.DB, slice, HISTORY_ALL_QUERY_COLUMNS.join(', '),
           sys.long_history_points, oldTableExists);
         slice.forEach((server, i) => {
-          servers[server.id] = histories[i].map(omitNullLossProbeFields);
+          servers[server.id] = histories[i].map(row => pruneHistoryRowForGuest(omitNullLossProbeFields(row), guestHiddenMetrics));
         });
         await put('history/s' + shard, {
           shard,
@@ -183,7 +201,11 @@ export async function pushStaticSnapshot(env, settings, options = {}) {
       }
     }
     const archive = manual && historyEnabled && options.includeArchive !== false;
-    if (archive) await pushArchive(env.DB, publisher, rows, now, batchSize, cursor);
+    if (archive) {
+      await pushArchive(env.DB, publisher, rows, now, batchSize, cursor, {
+        hideProbes: guestHiddenMetrics.includes('probes')
+      });
+    }
     const state = {
       ...old,
       ...options.sync,
@@ -254,7 +276,7 @@ export async function syncStaticVisitorAssets(
   const nextOffset = offset + batch.length,
     done = nextOffset === diff.length;
   if (done) {
-    const html = await renderStaticIndex(env, await loadAppearanceOptions(env.DB));
+    const html = await renderStaticIndex(env, await loadAppearanceOptions(env.DB), sys);
     await guarded.putObject('index.html', html, 'text/html; charset=utf-8');
     await guarded.putObject('snapshot/asset-manifest.json', JSON.stringify(manifest));
     await pushStaticSnapshot(env, sys, {

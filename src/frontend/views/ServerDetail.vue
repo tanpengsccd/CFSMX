@@ -10,7 +10,8 @@ import ServerDetailContent from '../components/ServerDetailContent.vue'
 import { useAdminSession } from '../composables/useAdminSession.js'
 import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
 import { useVisibilityLifecycle } from '../composables/useVisibilityLifecycle.js'
-import { getCachedSiteConfigs, createLiveSocket, fetchServerDetail, isServerOnline } from '../utils/api.js'
+import { getCachedSiteConfigs, createLiveSocket, fetchServerDetail, isServerOnline, updateCachedGuestHiddenMetrics } from '../utils/api.js'
+import { normalizeGuestHiddenMetrics, pruneServerForGuest, pruneSysConfigForGuest } from '../../shared/guestHiddenMetrics.js'
 import { buildAdminEntryUrl } from '../utils/config.js'
 import { TIME } from '../utils/constants.js'
 import { currentLang, t } from '../utils/i18n.js'
@@ -78,13 +79,25 @@ const apiIndex = computed(() => {
   return Number.isInteger(n) && n >= 0 ? n : 0
 })
 
-const mergedSysConfig = computed(() => server.value?.sysConfig || {})
+const mergedSysConfig = computed(() => {
+  const base = server.value?.sysConfig || {}
+  if (adminMode.value) return base
+  return { ...pruneSysConfigForGuest(base, base.guest_hidden_metrics), _guestView: true }
+})
 
 const observedAt = ref(Date.now())
-const observedServer = computed(() => server.value && ({
-  ...server.value,
-  _metrics: nodeMetrics(server.value, mergedSysConfig.value, observedAt.value, currentLang.value)
-}))
+const observedServer = computed(() => {
+  if (!server.value) return null
+  const cfg = mergedSysConfig.value
+  const source = !adminMode.value && visitorPreviewMode.value
+    ? pruneServerForGuest(server.value, cfg.guest_hidden_metrics)
+    : server.value
+  return {
+    ...source,
+    sysConfig: cfg,
+    _metrics: nodeMetrics(source, cfg, observedAt.value, currentLang.value)
+  }
+})
 let boundaryTimer
 const observeReport = () => {
   clearTimeout(boundaryTimer)
@@ -347,6 +360,15 @@ const connectDetailSocket = () => {
           const delay = Math.max(1000, Number(perf.renderThrottleMs) || 1000)
           flushTimer = setTimeout(flushSample, delay)
         }
+      },
+      onGuestPolicy: ({ guestHiddenMetrics }) => {
+        if (adminMode.value || !server.value) return
+        const nextHidden = normalizeGuestHiddenMetrics(guestHiddenMetrics)
+        updateCachedGuestHiddenMetrics(nextHidden, index)
+        server.value = pruneServerForGuest({
+          ...server.value,
+          sysConfig: { ...(server.value.sysConfig || {}), guest_hidden_metrics: nextHidden }
+        }, nextHidden)
       },
       onStatus: ({ connected, reason }) => {
         if (connected) observeReport()

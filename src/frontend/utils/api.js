@@ -1,4 +1,5 @@
 import { aggregateArchive } from '../../shared/latencyArchiveRollup.js'
+import { normalizeGuestHiddenMetrics, unionGuestHiddenMetrics } from '../../shared/guestHiddenMetrics.js'
 import { staticMode, snapshot, historyFile, snapshotGeneratedAt, snapshotRevision, recentServers } from './staticMode.js'
 import { subscriptionFrame } from '../../utils/liveSubscription.js'
 import { safeStorage } from './safeStorage.js'
@@ -40,9 +41,16 @@ import {
  */
 
 const listConfig = new Map()
+function readMetaGuestHiddenMetrics() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return []
+  const meta = document.querySelector('meta[name="cfsmx-guest-hidden-metrics"]')?.getAttribute('content')
+  return meta ? normalizeGuestHiddenMetrics(meta) : []
+}
+
 export function displayConfig(index, single = {}) {
   const base = cachedSiteConfigs?.[index]?.data || {}
-  const config = { ...(listConfig.get(index) || {}), ...single }
+  const list = listConfig.get(index) || {}
+  const config = { ...list, ...single }
   // Pick public keys explicitly. Never project the full account configuration.
   for (const key of ['show_tf', 'show_price', 'show_expire', 'show_three_net_details']) {
     config[key] = isTruthyConfig(config[key] ?? base[key] ?? false)
@@ -50,10 +58,32 @@ export function displayConfig(index, single = {}) {
   for (const key of ['custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4']) {
     config[key + '_name'] ||= base[key + '_name']
   }
+  const resolvedHidden = single.guest_hidden_metrics !== undefined
+    ? normalizeGuestHiddenMetrics(single.guest_hidden_metrics)
+    : list.guest_hidden_metrics !== undefined
+      ? normalizeGuestHiddenMetrics(list.guest_hidden_metrics)
+      : base.guest_hidden_metrics !== undefined
+        ? normalizeGuestHiddenMetrics(base.guest_hidden_metrics)
+        : readMetaGuestHiddenMetrics()
+  config.guest_hidden_metrics = resolvedHidden
   if (Number(base.theme_options?.three_net_panel_count ?? config.three_net_panel_count ?? 3) === 0) {
     config.show_three_net_details = false
   }
   return config
+}
+
+export function updateCachedGuestHiddenMetrics(nextHiddenMetrics, apiIndex = 0) {
+  const normalized = normalizeGuestHiddenMetrics(nextHiddenMetrics)
+  if (cachedSiteConfigs?.[apiIndex]?.data) {
+    cachedSiteConfigs[apiIndex].data = {
+      ...cachedSiteConfigs[apiIndex].data,
+      guest_hidden_metrics: normalized
+    }
+  }
+  const existing = listConfig.get(apiIndex)
+  if (existing) {
+    listConfig.set(apiIndex, { ...existing, guest_hidden_metrics: normalized })
+  }
 }
 
 let cachedSiteConfigs = null
@@ -259,6 +289,7 @@ export const fetchServersAll = async (index) => {
       show_expire: true,
       show_tf: true,
       show_three_net_details: true,
+      guest_hidden_metrics: [],
       custom_ct_name: '电信',
       custom_cu_name: '联通',
       custom_cm_name: '移动',
@@ -344,6 +375,10 @@ export const fetchServersAll = async (index) => {
         show_expire: data.sysConfig.show_expire ?? merged.sysConfig.show_expire,
         show_tf: data.sysConfig.show_tf ?? merged.sysConfig.show_tf,
         show_three_net_details: data.sysConfig.show_three_net_details ?? merged.sysConfig.show_three_net_details,
+        guest_hidden_metrics: unionGuestHiddenMetrics([
+          merged.sysConfig.guest_hidden_metrics,
+          data.sysConfig.guest_hidden_metrics
+        ]),
         custom_ct_name: data.sysConfig.custom_ct_name || merged.sysConfig.custom_ct_name,
         custom_cu_name: data.sysConfig.custom_cu_name || merged.sysConfig.custom_cu_name,
         custom_cm_name: data.sysConfig.custom_cm_name || merged.sysConfig.custom_cm_name,
@@ -683,6 +718,20 @@ export const createLiveSocket = (subscribe, handlers = {}, apiIndex = 0, serverI
       if (msg.type === 'ping') {
         socket.send(JSON.stringify({ type: 'pong' }))
         return
+      }
+
+      if (msg.type === 'guestPolicy' && Array.isArray(msg.guestHiddenMetrics)) {
+        handlers.onGuestPolicy?.({
+          apiIndex,
+          guestHiddenMetrics: normalizeGuestHiddenMetrics(msg.guestHiddenMetrics)
+        })
+        return
+      }
+      if (msg.type === 'hello' && Array.isArray(msg.guestHiddenMetrics)) {
+        handlers.onGuestPolicy?.({
+          apiIndex,
+          guestHiddenMetrics: normalizeGuestHiddenMetrics(msg.guestHiddenMetrics)
+        })
       }
 
       onMessage?.(msg)

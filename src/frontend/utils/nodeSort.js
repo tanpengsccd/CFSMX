@@ -2,12 +2,19 @@ import { parseLoadAvg } from './format.js'
 import { computeTrafficForecast } from './trafficForecast.js'
 import { normalizeTimestamp } from './time.js'
 import { PROBE_DEFS, computeCarrierWindowSummary, probeAt } from './latencyTriState.js'
+import { getSortGuestMetricKey, toHiddenSet } from '../../shared/guestHiddenMetrics.js'
 
 const allProbes = PROBE_DEFS.map(def => def.key)
 export const probeSortKey = key => ['ct', 'cu', 'cm'].includes(key) ? 'latency_' + key : 'probe_' + key
 const singleProbes = new Map(allProbes.map(key => [probeSortKey(key), key]))
 
-export function sortVisible(key, config) {
+export function sortVisible(key, config = {}, guestView = false) {
+  const applyGuestMask = guestView || config?._guestView === true
+  if (applyGuestMask) {
+    const hidden = toHiddenSet(config?.guest_hidden_metrics)
+    const metricKey = getSortGuestMetricKey(key)
+    if (metricKey && hidden.has(metricKey)) return false
+  }
   if (key.startsWith('traffic')) return !!config.show_tf
   if (singleProbes.has(key) || key === 'latency' || key === 'packetLoss') return !!config.show_three_net_details
   return true

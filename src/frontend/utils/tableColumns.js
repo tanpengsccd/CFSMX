@@ -2,6 +2,7 @@ import { probeSortKey } from './nodeSort.js'
 import { parseGpuInfo } from './format.js'
 import { normalizeProbeValue, PROBE_DEFS, resolveProbeLabel } from './latencyTriState.js'
 import { NARROW_VIEWPORT_BREAKPOINT_PX } from './viewport.js'
+import { getColumnGuestMetricKeys, toHiddenSet } from '../../shared/guestHiddenMetrics.js'
 
 export const BASE_ANCHOR_COLUMNS = Object.freeze(['name'])
 export const DEFAULT_HIDDEN_COLUMNS = Object.freeze(['connections', 'processes', 'joinTime', 'osKernel', 'tags'])
@@ -145,7 +146,8 @@ export const TABLE_COLUMNS = Object.freeze([
     key: 'gpu',
     group: 'extended',
     labelKey: 'colGpu',
-    widthPx: 132,
+    widthPx: 144,
+    minWidthPx: 120,
     hideable: true,
     optionalCheck: servers => servers.some(s => parseGpuInfo(s?.gpu_info).length > 0),
     purposeZh: '节点搭载的独立显卡型号及实时核心占用率；无 GPU 时留空占位。',
@@ -254,9 +256,19 @@ export function clampColumnWidth(col, rawWidth) {
   return Math.max(min, Math.min(max, n))
 }
 
-export function getColumnLabel(col, sysConfig = {}, translateFn = k => k) {
+export function getColumnLabel(col, sysConfig = {}, translateFn = k => k, options = {}) {
   if (col.probeDef) {
     return resolveProbeLabel(col.probeDef, sysConfig)
+  }
+  if (col.key === 'rate') {
+    const applyGuestMask = options.guestView === true || sysConfig?._guestView === true
+    if (applyGuestMask) {
+      const hidden = toHiddenSet(options.guestHiddenMetrics ?? sysConfig?.guest_hidden_metrics)
+      const hideRate = hidden.has('rate')
+      const hideTraffic = hidden.has('traffic')
+      if (hideTraffic && !hideRate) return translateFn('colRateLiveOnly')
+      if (hideRate && !hideTraffic) return translateFn('colRateCumOnly')
+    }
   }
   return translateFn(col.labelKey || col.key)
 }
@@ -275,19 +287,36 @@ export function resolveTableLayout({
   coarsePointer = false,
   hiddenKeys = DEFAULT_HIDDEN_COLUMNS,
   columnWidths = {},
-  containerWidth = 1440
+  containerWidth = 1440,
+  guestHiddenMetrics = null,
+  guestView = false
 } = {}) {
-  const showTraffic = sysConfig?.show_tf !== false
-  const showLatency = sysConfig?.show_three_net_details === true
+  const applyGuestMask = guestView || (!isLoggedIn && !adminMode)
+  const guestHiddenSet = applyGuestMask
+    ? toHiddenSet(guestHiddenMetrics ?? sysConfig?.guest_hidden_metrics)
+    : new Set()
+  const showTraffic = sysConfig?.show_tf !== false && !guestHiddenSet.has('traffic')
+  const showLatency = sysConfig?.show_three_net_details === true && !guestHiddenSet.has('probes')
   const hiddenSet = new Set(Array.isArray(hiddenKeys) ? hiddenKeys : [])
 
-  // Eligible columns (used both for rendering and for ColumnManager popover list)
+  // Eligible columns (used both for rendering and for ColumnManager popover list).
+  // Guest-hidden columns are stripped BEFORE availableColumns so local column preferences
+  // can never re-enable hidden metrics.
   const availableColumns = TABLE_COLUMNS.filter((col) => {
     if (col.requiresBatchMode && !(adminMode && batchMode)) return false
     if (col.requiresAdminMode && !adminMode) return false
     if (col.requiresLogin && !isLoggedIn && !adminMode) return false
     if (col.requiresTrafficConfig && !showTraffic) return false
     if ((col.requiresLatencyConfig || col.probeKey) && !showLatency) return false
+    if (applyGuestMask && guestHiddenSet.size > 0) {
+      if (col.key === 'rate') {
+        // Smart half-retention: remove rate column ONLY when both rate & traffic are hidden
+        if (guestHiddenSet.has('rate') && guestHiddenSet.has('traffic')) return false
+      } else {
+        const keys = getColumnGuestMetricKeys(col.key)
+        if (keys.length > 0 && keys.every(k => guestHiddenSet.has(k))) return false
+      }
+    }
     if (col.optionalCheck && !col.optionalCheck(allServers)) return false
     return true
   })

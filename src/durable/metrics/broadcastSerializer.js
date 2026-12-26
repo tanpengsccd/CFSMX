@@ -1,5 +1,6 @@
 import { AGENT_WSS_FRONTEND_BATCH_WINDOW_MS, LATEST_REPORT_CACHE_MAX_SERVERS,
   LATEST_REPORT_CACHE_TTL_MS, UPDATE_MAX_BATCH_SAMPLES } from '../../utils/config.js';
+import { decodeGuestHiddenMask, pruneBroadcastUpdateForGuest } from '../../shared/guestHiddenMetrics.js';
 
 export function normalizeMetricTimestamp(value, fallback = Date.now()) {
   const number = Number(value);
@@ -293,20 +294,37 @@ export const withBroadcast = Base => class extends Base {
 
   _broadcastBatch(updates, ts = Date.now(), targetScope = null) {
     const messages = new Map();
-    const masked = new Map();
+    const maskedByPolicy = new Map();
     for (const [ws, sub] of this.sessions.frontends) {
       if (!sub.active || !sub.ids.size) continue;
       if (targetScope && (targetScope === 'all') !== (sub.scope === 'all')) continue;
-      if (!messages.has(sub.key)) {
+      const isAdmin = sub.view === 'admin';
+      const activeMask = isAdmin ? 0 : (this.guestHiddenMaskKnown ? this.guestHiddenMask : (sub.ghMask || 0));
+      const cacheKey = isAdmin ? sub.key : `${sub.key}|m:${activeMask}`;
+      if (!messages.has(cacheKey)) {
         const selected = updates.filter(item => sub.ids.has(item.serverId));
-        const scoped = sub.view === 'admin' ? selected : selected.map(item => {
-          if (!masked.has(item)) masked.set(item, maskPublicIpUpdate(item));
-          return masked.get(item);
-        });
-        messages.set(sub.key, encodeBatch(scoped, ts));
+        let scoped;
+        if (isAdmin) {
+          scoped = selected;
+        } else {
+          let policyMap = maskedByPolicy.get(activeMask);
+          if (!policyMap) {
+            policyMap = new Map();
+            maskedByPolicy.set(activeMask, policyMap);
+          }
+          const hiddenKeys = decodeGuestHiddenMask(activeMask);
+          scoped = selected.map(item => {
+            if (!policyMap.has(item)) {
+              const ipMasked = maskPublicIpUpdate(item);
+              policyMap.set(item, hiddenKeys.length ? pruneBroadcastUpdateForGuest(ipMasked, hiddenKeys) : ipMasked);
+            }
+            return policyMap.get(item);
+          });
+        }
+        messages.set(cacheKey, encodeBatch(scoped, ts));
       }
       try {
-        for (const { message, bytes } of messages.get(sub.key)) {
+        for (const { message, bytes } of messages.get(cacheKey)) {
           if ((ws.bufferedAmount || 0) + bytes > MAX_BUFFER_BYTES) {
             ws.close(1013, 'slow consumer');
             break;

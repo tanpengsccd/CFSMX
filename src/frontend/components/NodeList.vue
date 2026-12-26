@@ -1,6 +1,7 @@
 <script setup>
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getColumnGuestMetricKeys, getGuestMetricLabel, toHiddenSet } from '../../shared/guestHiddenMetrics.js'
 import NodeExpansion from './NodeExpansion.vue'
 import { getFlagRegionCode } from '../utils/api.js'
 import { getBackendStaticAssetUrl } from '../utils/config.js'
@@ -51,7 +52,10 @@ const props = defineProps({
   columnWidths: { type: Object, default: () => ({}) },
   latencyWindow: { type: String, default: 'now' },
   sortKey: { type: String, default: 'default' },
-  sortDir: { type: Number, default: 1 }
+  sortDir: { type: Number, default: 1 },
+  guestEditMode: { type: Boolean, default: false },
+  guestHiddenMetrics: { type: Array, default: () => [] },
+  guestView: { type: Boolean, default: false }
 })
 
 const emit = defineEmits([
@@ -69,8 +73,34 @@ const emit = defineEmits([
   'delete-server',
   'toggle-select',
   'toggle-select-all',
-  'reorder'
+  'reorder',
+  'toggle-guest-hide'
 ])
+
+const guestHiddenSet = computed(() => toHiddenSet(props.guestHiddenMetrics?.length ? props.guestHiddenMetrics : props.sysConfig?.guest_hidden_metrics))
+const edit = computed(() => props.adminMode && props.guestEditMode && !props.guestView)
+const isKeyHidden = (key) => guestHiddenSet.value.has(key)
+const colSingleGuestKey = (colKey) => {
+  if (colKey === 'rate') return null
+  const keys = getColumnGuestMetricKeys(colKey)
+  return keys.length === 1 ? keys[0] : null
+}
+const isColGuestHiddenInEdit = (colKey) => {
+  if (!edit.value) return false
+  if (colKey === 'rate') return isKeyHidden('rate') && isKeyHidden('traffic')
+  const k = colSingleGuestKey(colKey)
+  return Boolean(k && isKeyHidden(k))
+}
+const eyeTitle = (key) => {
+  const label = getGuestMetricLabel(key, currentLang.value)
+  return isKeyHidden(key)
+    ? t('guestHideEyeShowTip', { label })
+    : t('guestHideEyeHideTip', { label })
+}
+const headerLabel = (col) => getColumnLabel(col, props.sysConfig, t, {
+  guestView: props.guestView,
+  guestHiddenMetrics: props.guestHiddenMetrics
+})
 
 const scrollContainerRef = ref(null)
 const headerTrack = ref(null)
@@ -248,7 +278,9 @@ const layout = computed(() => resolveTableLayout({
   coarsePointer: coarsePointer.value,
   hiddenKeys: props.hiddenColumns,
   columnWidths: props.columnWidths,
-  containerWidth: containerWidth.value
+  containerWidth: containerWidth.value,
+  guestHiddenMetrics: props.guestHiddenMetrics,
+  guestView: props.guestView
 }))
 
 watch(
@@ -375,15 +407,19 @@ const handleHeaderSort = (col) => {
             v-for="(col, colIdx) in layout.columns"
             :key="col.key"
             :data-col="col.key"
-            class="group/th relative flex h-9 items-center gap-1 whitespace-nowrap"
+            :data-guest-hidden="isColGuestHiddenInEdit(col.key) ? 'true' : undefined"
+            class="group/th cf-th relative flex items-center gap-1 whitespace-nowrap"
             :class="[
+              edit && col.key === 'rate' ? 'min-h-9 flex-col items-start justify-center py-1 px-1.5' : 'h-9',
               col.key === 'batchSelect'
                 ? 'justify-center px-1'
                 : col.key === 'actions'
                   ? (adminMode ? 'justify-center px-1.5' : 'justify-between px-1.5')
                   : col.carrierKey
                     ? 'justify-between px-1.5'
-                    : 'justify-between px-2',
+                    : col.key === 'rate' && edit
+                      ? ''
+                      : 'justify-between px-2',
               columnDividerClass(col, colIdx, layout.columns.length),
               stickyHeaderClass(col)
             ]"
@@ -400,29 +436,80 @@ const handleHeaderSort = (col) => {
             >
             </label>
 
-            <HoverTooltip v-else placement="top" max-width="260px" class="min-w-0">
-              <button
-                type="button"
-                class="flex min-w-0 max-w-full items-center gap-1 text-left"
-                :aria-pressed="col.sortable ? sortKey === col.sortKey : undefined"
-                :class="col.sortable ? 'cursor-pointer hover:text-foreground aria-pressed:text-emerald-700 dark:aria-pressed:text-emerald-400' : 'cursor-default'"
-                @click="handleHeaderSort(col)"
-              >
-                <span class="truncate">{{ getColumnLabel(col, sysConfig, t) }}</span>
-                <span
-                  v-if="col.sortable && sortKey === col.sortKey"
-                  class="shrink-0 text-emerald-600 dark:text-emerald-400"
+            <template v-else-if="col.key === 'rate' && edit">
+              <div class="flex w-full items-center justify-between gap-1">
+                <span class="truncate">{{ headerLabel(col) }}</span>
+              </div>
+              <div class="flex items-center gap-1">
+                <button
+                  type="button"
+                  class="cf-eye-chip"
+                  data-editable="true"
+                  :data-hidden="isKeyHidden('rate')"
+                  :aria-pressed="isKeyHidden('rate')"
+                  :title="eyeTitle('rate')"
+                  @click.stop="emit('toggle-guest-hide', 'rate')"
                 >
-                  {{ sortDir === 1 ? '↑' : '↓' }}
-                </span>
+                  <Icon :icon="isKeyHidden('rate') ? 'tabler:eye-off' : 'tabler:eye'" width="11" height="11" />
+                  <span>{{ t('guestHideRateLiveChip') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="cf-eye-chip"
+                  data-editable="true"
+                  :data-hidden="isKeyHidden('traffic')"
+                  :aria-pressed="isKeyHidden('traffic')"
+                  :title="eyeTitle('traffic')"
+                  @click.stop="emit('toggle-guest-hide', 'traffic')"
+                >
+                  <Icon :icon="isKeyHidden('traffic') ? 'tabler:eye-off' : 'tabler:eye'" width="11" height="11" />
+                  <span>{{ t('guestHideRateCumChip') }}</span>
+                </button>
+              </div>
+            </template>
+
+            <template v-else>
+              <HoverTooltip placement="top" max-width="260px" class="min-w-0">
+                <button
+                  type="button"
+                  class="flex min-w-0 max-w-full items-center gap-1 text-left"
+                  :aria-pressed="col.sortable ? sortKey === col.sortKey : undefined"
+                  :class="col.sortable ? 'cursor-pointer hover:text-foreground aria-pressed:text-emerald-700 dark:aria-pressed:text-emerald-400' : 'cursor-default'"
+                  @click="handleHeaderSort(col)"
+                >
+                  <span class="truncate">{{ headerLabel(col) }}</span>
+                  <span
+                    v-if="col.sortable && sortKey === col.sortKey"
+                    class="shrink-0 text-emerald-600 dark:text-emerald-400"
+                  >
+                    {{ sortDir === 1 ? '↑' : '↓' }}
+                  </span>
+                </button>
+                <template #content>
+                  <div class="w-56 space-y-1 text-[11.5px] leading-relaxed">
+                    <div class="font-semibold text-foreground">{{ headerLabel(col) }}</div>
+                    <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
+                  </div>
+                </template>
+              </HoverTooltip>
+
+              <span v-if="edit && col.key === 'name'" class="shrink-0 text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300">
+                {{ t('guestHideNameHint') }}
+              </span>
+              <button
+                v-else-if="edit && colSingleGuestKey(col.key)"
+                type="button"
+                class="cf-eye-btn"
+                :data-toggle-hide="colSingleGuestKey(col.key)"
+                :data-hidden="isKeyHidden(colSingleGuestKey(col.key))"
+                :aria-pressed="isKeyHidden(colSingleGuestKey(col.key))"
+                :title="eyeTitle(colSingleGuestKey(col.key))"
+                :aria-label="eyeTitle(colSingleGuestKey(col.key))"
+                @click.stop="emit('toggle-guest-hide', colSingleGuestKey(col.key))"
+              >
+                <Icon :icon="isKeyHidden(colSingleGuestKey(col.key)) ? 'tabler:eye-off' : 'tabler:eye'" width="13" height="13" />
               </button>
-              <template #content>
-                <div class="w-56 space-y-1 text-[11.5px] leading-relaxed">
-                  <div class="font-semibold text-foreground">{{ getColumnLabel(col, sysConfig, t) }}</div>
-                  <p class="text-muted-foreground">{{ getColumnPurpose(col, currentLang) }}</p>
-                </div>
-              </template>
-            </HoverTooltip>
+            </template>
 
             <!-- Column Resize Handle (drag to resize, double-click to reset width) -->
             <div
@@ -469,15 +556,18 @@ const handleHeaderSort = (col) => {
           <div
             v-for="(col, colIdx) in layout.columns"
             :key="col.key"
-            class="flex min-w-0 items-center"
+            class="cf-td relative flex min-w-0 items-center"
             :data-col="col.key"
+            :data-guest-hidden="isColGuestHiddenInEdit(col.key) ? 'true' : undefined"
             :class="[
               (colIdx === 0 || (col.key === 'name' && col.isSticky && col.stickyLeft === 0)) && 'cf-leading',
               ['batchSelect', 'actions'].includes(col.key)
                 ? 'justify-center px-1'
                 : col.carrierKey
                   ? 'justify-start px-1.5'
-                  : 'justify-start px-2',
+                  : col.key === 'gpu'
+                    ? 'justify-start pl-2 pr-3'
+                    : 'justify-start px-2',
               columnDividerClass(col, colIdx, layout.columns.length),
               stickyCellClass(col)
             ]"
@@ -496,14 +586,31 @@ const handleHeaderSort = (col) => {
                 <div class="flex min-w-0 w-full flex-col justify-center">
                   <div class="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
                     <span class="cf-node-dot" :title="t(vm.state)" role="img" :aria-label="t(vm.state)" />
-                    <img :src="vm.osUrl" :alt="vm.osName" class="size-[18px] shrink-0 dark:rounded-full dark:bg-white/12" loading="lazy">
-                    <img
-                      v-if="vm.flagUrl"
-                      :src="vm.flagUrl"
-                      :alt="vm.regionName"
-                      class="size-4 shrink-0 rounded-[2px] object-cover"
-                      loading="lazy"
-                    >
+                    <img v-if="!(guestView && isKeyHidden('system'))" :src="vm.osUrl" :alt="vm.osName" class="size-[18px] shrink-0 dark:rounded-full dark:bg-white/12" loading="lazy">
+                    <template v-if="!(guestView && isKeyHidden('location'))">
+                      <button
+                        v-if="edit && (vm.flagUrl || vm.server.region)"
+                        type="button"
+                        class="cf-eye-chip shrink-0"
+                        data-editable="true"
+                        data-toggle-hide="location"
+                        :data-hidden="isKeyHidden('location')"
+                        :aria-pressed="isKeyHidden('location')"
+                        :title="eyeTitle('location')"
+                        @click.stop="emit('toggle-guest-hide', 'location')"
+                      >
+                        <img v-if="vm.flagUrl" :src="vm.flagUrl" :alt="vm.regionName" class="size-3.5 shrink-0 rounded-[2px] object-cover" loading="lazy">
+                        <span v-if="vm.server.region">{{ vm.server.region }}</span>
+                        <Icon :icon="isKeyHidden('location') ? 'tabler:eye-off' : 'tabler:eye'" width="10" height="10" />
+                      </button>
+                      <img
+                        v-else-if="vm.flagUrl"
+                        :src="vm.flagUrl"
+                        :alt="vm.regionName"
+                        class="size-4 shrink-0 rounded-[2px] object-cover"
+                        loading="lazy"
+                      >
+                    </template>
                     <button type="button" data-host :disabled="batchMode" class="min-w-0 flex-1 truncate text-left text-[13.5px] font-semibold text-foreground"
                       @click="emit('select-node', vm.server)">{{ vm.server.name }}</button>
                     <Icon
@@ -516,12 +623,46 @@ const handleHeaderSort = (col) => {
                     />
                   </div>
                   <div class="cf-node-meta">
-                    <span class="truncate">{{ [vm.server.region, vm.server.server_group].filter(Boolean).join(' · ') }}</span>
-                    <span v-if="vm.online && vm.uptimeText" class="inline-flex items-center gap-1">
+                    <span class="truncate">{{ [!(guestView && isKeyHidden('location')) && !edit ? vm.server.region : '', vm.server.server_group].filter(Boolean).join(' · ') }}</span>
+                    <span
+                      v-if="vm.online && vm.uptimeText && !(guestView && isKeyHidden('system'))"
+                      class="inline-flex items-center gap-1"
+                      :class="edit && isKeyHidden('system') ? 'opacity-50 line-through' : ''"
+                    >
                       <Icon icon="tabler:clock" width="12" />{{ vm.uptimeText }}
                     </span>
                     <span v-if="!vm.online">{{ vm.report ? t('lastSeenMinutes', { n: vm.age }) : t(vm.state) }}</span>
-                    <span v-if="vm.priceText || vm.expireInfo.configured" class="cf-billing truncate" :data-tone="vm.tones.billing">
+                    <template v-if="edit">
+                      <button
+                        v-if="vm.priceText"
+                        type="button"
+                        class="cf-eye-chip"
+                        data-editable="true"
+                        data-toggle-hide="price"
+                        :data-hidden="isKeyHidden('price')"
+                        :aria-pressed="isKeyHidden('price')"
+                        :title="eyeTitle('price')"
+                        @click.stop="emit('toggle-guest-hide', 'price')"
+                      >
+                        <Icon :icon="isKeyHidden('price') ? 'tabler:eye-off' : 'tabler:eye'" width="10" height="10" />
+                        <span>{{ vm.priceText }}</span>
+                      </button>
+                      <button
+                        v-if="vm.expireInfo.configured"
+                        type="button"
+                        class="cf-eye-chip"
+                        data-editable="true"
+                        data-toggle-hide="expiry"
+                        :data-hidden="isKeyHidden('expiry')"
+                        :aria-pressed="isKeyHidden('expiry')"
+                        :title="eyeTitle('expiry')"
+                        @click.stop="emit('toggle-guest-hide', 'expiry')"
+                      >
+                        <Icon :icon="isKeyHidden('expiry') ? 'tabler:eye-off' : 'tabler:eye'" width="10" height="10" />
+                        <span>{{ vm.expireInfo.label }}</span>
+                      </button>
+                    </template>
+                    <span v-else-if="vm.priceText || vm.expireInfo.configured" class="cf-billing truncate" :data-tone="vm.tones.billing">
                       {{ [vm.priceText, vm.expireInfo.label].filter(Boolean).join(' · ') }}
                     </span>
                   </div>
@@ -529,15 +670,15 @@ const handleHeaderSort = (col) => {
                 <template #content>
                   <div class="w-64 space-y-1 text-[11.5px] tabular-nums">
                     <div class="break-all font-semibold text-foreground">{{ vm.server.name }}</div>
-                    <div v-if="vm.server.server_group || vm.regionName" class="text-muted-foreground">
-                      {{ [vm.server.server_group, vm.regionName, vm.osName].filter(Boolean).join(' · ') }}
+                    <div v-if="vm.server.server_group || (!(guestView && isKeyHidden('location')) && vm.regionName) || (!(guestView && isKeyHidden('system')) && vm.osName)" class="text-muted-foreground">
+                      {{ [vm.server.server_group, !(guestView && isKeyHidden('location')) ? vm.regionName : '', !(guestView && isKeyHidden('system')) ? vm.osName : ''].filter(Boolean).join(' · ') }}
                     </div>
-                    <div v-if="vm.expireInfo.configured">{{ t('expire') }} · {{ vm.expireInfo.date }}</div>
+                    <div v-if="vm.expireInfo.configured && !(guestView && isKeyHidden('expiry'))">{{ t('expire') }} · {{ vm.expireInfo.date }}</div>
                     <div v-if="vm.ipInfo.hasRealIp" class="space-y-0.5 border-t border-border/60 pt-1 font-mono text-[11.5px]">
                       <div v-if="vm.ipInfo.ipv4">IPv4: {{ vm.ipInfo.ipv4 }}</div>
                       <div v-if="vm.ipInfo.ipv6" class="break-all">IPv6: {{ vm.ipInfo.ipv6 }}</div>
                     </div>
-                    <div v-else-if="vm.ipInfo.stackLabel" class="border-t border-border/60 pt-1 text-muted-foreground">
+                    <div v-else-if="vm.ipInfo.stackLabel && !(guestView && isKeyHidden('location'))" class="border-t border-border/60 pt-1 text-muted-foreground">
                       IP: {{ vm.ipInfo.stackLabel }}
                     </div>
                   </div>
@@ -554,7 +695,22 @@ const handleHeaderSort = (col) => {
                 <div class="cf-metric">
                   <div class="cf-metric-head">
                     <strong>{{ vm.cpuPct.toFixed(1) }}%</strong>
-                    <span class="truncate rounded bg-muted px-1">{{ vm.cpuInfo }}</span>
+                    <button
+                      v-if="edit && vm.cpuInfo"
+                      type="button"
+                      class="cf-eye-chip"
+                      data-editable="true"
+                      data-toggle-hide="cpuSpec"
+                      data-inline-spec
+                      :data-hidden="isKeyHidden('cpuSpec')"
+                      :aria-pressed="isKeyHidden('cpuSpec')"
+                      :title="eyeTitle('cpuSpec')"
+                      @click.stop="emit('toggle-guest-hide', 'cpuSpec')"
+                    >
+                      <Icon :icon="isKeyHidden('cpuSpec') ? 'tabler:eye-off' : 'tabler:eye'" width="10" height="10" />
+                      <span class="truncate">{{ vm.cpuInfo }}</span>
+                    </button>
+                    <span v-else-if="vm.cpuInfo && !(guestView && isKeyHidden('cpuSpec'))" class="truncate rounded bg-muted px-1">{{ vm.cpuInfo }}</span>
                   </div>
                   <ProgressBar :percentage="vm.cpuPct" :tone="getUsageTone(vm.cpuPct)" :height="6" />
                   <div class="cf-metric-foot" :data-tone="vm.tones.load">
@@ -562,7 +718,9 @@ const handleHeaderSort = (col) => {
                   </div>
                 </div>
                 <template #content>
-                  {{ vm.server.cpu_info }} {{ vm.server.arch }}
+                  <template v-if="!(guestView && isKeyHidden('cpuSpec')) && (vm.server.cpu_info || vm.server.arch)">
+                    {{ vm.server.cpu_info }} {{ vm.server.arch }}
+                  </template>
                   <div>Load {{ vm.load.load1.toFixed(2) }} / {{ vm.load.load5.toFixed(2) }} / {{ vm.load.load15.toFixed(2) }}</div>
                 </template>
               </HoverTooltip>
@@ -638,9 +796,23 @@ const handleHeaderSort = (col) => {
 
             <template v-else-if="col.key === 'rate'">
               <div v-if="vm.online" data-rate-grid class="cf-rate">
-                <strong><span class="text-emerald-700 dark:text-emerald-400">↑</span> {{ vm.up }}</strong>
-                <strong><span class="text-blue-700 dark:text-blue-400">↓</span> {{ vm.down }}</strong>
-                <span class="truncate">Σ ↑{{ formatBytesCompact(vm.server.net_tx) }} ↓{{ formatBytesCompact(vm.server.net_rx) }}</span>
+                <div
+                  v-if="!guestView || !isKeyHidden('rate')"
+                  data-rate-part="live"
+                  :data-guest-hidden="edit && isKeyHidden('rate') ? 'true' : undefined"
+                  class="cf-rate-half flex flex-col"
+                >
+                  <strong><span class="text-emerald-700 dark:text-emerald-400">↑</span> {{ vm.up }}</strong>
+                  <strong><span class="text-blue-700 dark:text-blue-400">↓</span> {{ vm.down }}</strong>
+                </div>
+                <div
+                  v-if="(!guestView || !isKeyHidden('traffic')) && (vm.server.net_tx != null || vm.server.net_rx != null)"
+                  data-rate-part="cum"
+                  :data-guest-hidden="edit && isKeyHidden('traffic') ? 'true' : undefined"
+                  class="cf-rate-half truncate"
+                >
+                  <span class="truncate">Σ ↑{{ formatBytesCompact(vm.server.net_tx) }} ↓{{ formatBytesCompact(vm.server.net_rx) }}</span>
+                </div>
               </div>
               <span v-else>—</span>
             </template>
@@ -974,7 +1146,7 @@ const handleHeaderSort = (col) => {
               <button type="button" :disabled="index === servers.length - 1" @click="moveRow(index, 1)">↓ {{ t('moveLater') }}</button>
             </template>
           </div>
-          <NodeExpansion :server="vm.server" :latency-window="latencyWindow"
+          <NodeExpansion :server="vm.server" :latency-window="latencyWindow" :guest-view="guestView" :guest-edit-mode="edit" :guest-hidden-metrics="guestHiddenMetrics"
             @open-ping="emit('open-ping', vm.server)" />
           <AdminRowActions :compact="layout.compactActions" :global-ddns-enabled="globalDdnsEnabled" :ddns-lock="ddnsLock" v-if="adminMode && vm.server._adminHydrated" :server="vm.server" :busy="ddnsBusyMap[vm.server.id]"
             @action="name => emit(name, vm.server)" />

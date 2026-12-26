@@ -9,7 +9,8 @@ import { getColumnLabel, getColumnPurpose } from '../utils/tableColumns.js'
 const props = defineProps({
   availableColumns: { type: Array, default: () => [] },
   hiddenColumns: { type: Array, default: () => [] },
-  sysConfig: { type: Object, default: () => ({}) }
+  sysConfig: { type: Object, default: () => ({}) },
+  disabled: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['toggle-hide', 'reset'])
@@ -19,6 +20,7 @@ const dropUp = ref(false)
 const listMaxHeightPx = ref(280)
 
 const toggleOpen = () => {
+  if (props.disabled) return
   if (!open.value && rootRef.value && typeof window !== 'undefined') {
     const rect = rootRef.value.getBoundingClientRect()
     const spaceBelow = window.innerHeight - rect.bottom - 20
@@ -38,10 +40,12 @@ const hiddenSet = computed(() => new Set(props.hiddenColumns))
   <div ref="rootRef" class="relative">
     <button
       type="button"
-      class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-emerald-500/40 hover:text-foreground"
-      :class="open && 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'"
-      :title="t('colManagerTitle')"
-      :aria-expanded="open" @click.stop="toggleOpen"
+      :disabled="disabled"
+      :aria-disabled="disabled ? 'true' : undefined"
+      class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-emerald-500/40 hover:text-foreground disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-45 disabled:hover:border-border/70 disabled:hover:text-muted-foreground"
+      :class="!disabled && open && 'border-emerald-500/50 text-emerald-600 dark:text-emerald-400'"
+      :title="disabled ? t('colManagerListOnlyTip') : t('colManagerTitle')"
+      :aria-expanded="disabled ? undefined : open" @click.stop="toggleOpen"
     >
       <Icon icon="tabler:columns-3" width="15" height="15" />
       <span>{{ t('colManager') }}</span>
@@ -50,7 +54,7 @@ const hiddenSet = computed(() => new Set(props.hiddenColumns))
     <Teleport to="body" :disabled="!narrow">
     <div
       ref="panel"
-      v-if="open"
+      v-if="open && !disabled"
       class="cf-popover absolute left-0 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl shadow-black/20 dark:shadow-black/50"
       :class="dropUp ? 'bottom-10' : 'top-10'"
     >

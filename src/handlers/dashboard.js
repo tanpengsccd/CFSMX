@@ -4,6 +4,13 @@ import { getDashboardLatencyHistory, getLatestMetrics, getLatestMetricsForAllSer
 import { getAllServers, getServerRevision, getDashboardServer, getLatestMetricsCache } from '../utils/cache.js';
 import { mergeMetricsIntoServer, coerceNumericMetricFields } from '../utils/metrics.js';
 import { normalizeBooleanSetting, normalizeDisplayMode, normalizeLongHistoryPoints } from '../utils/settings.js';
+import {
+  encodeGuestHiddenMask,
+  normalizeGuestHiddenMetrics,
+  pruneDashboardForGuest,
+  pruneServerForGuest,
+  serializeGuestHiddenMetrics
+} from '../shared/guestHiddenMetrics.js';
 import { createSuccessResponse, createBadRequestResponse, createNotFoundResponse } from '../utils/errors.js';
 import {
   cacheLatestReportUpdate,
@@ -26,11 +33,13 @@ const PROBE_FIELDS = ['ct', 'cu', 'cm', 'bd', 'node_1', 'node_2', 'node_3', 'nod
 function buildPublicDisplayConfig(sys) {
   const rawCount = sys.theme_options?.three_net_panel_count;
   const count = typeof rawCount === 'string' && rawCount.trim() ? Number(rawCount) : rawCount;
+  const guestHidden = normalizeGuestHiddenMetrics(sys.guest_hidden_metrics);
   return {
     show_price: normalizeBooleanSetting(sys.show_price) === 'true',
     show_expire: normalizeBooleanSetting(sys.show_expire) === 'true',
     show_tf: normalizeBooleanSetting(sys.show_tf) === 'true',
     show_three_net_details: normalizeBooleanSetting(sys.show_three_net_details) === 'true',
+    ...(guestHidden.length ? { guest_hidden_metrics: guestHidden } : {}),
     custom_ct_name: sys.custom_ct_name || '电信',
     custom_cu_name: sys.custom_cu_name || '联通',
     custom_cm_name: sys.custom_cm_name || '移动',
@@ -168,7 +177,11 @@ async function getDurableRealtimeState(env, serverIds, sys) {
       const response = await stub.fetch('http://internal/latest-report-updates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ serverIds: chunk, cfg: shieldConfig(sys) })
+        body: JSON.stringify({
+          serverIds: chunk,
+          cfg: shieldConfig(sys),
+          guestHiddenMask: encodeGuestHiddenMask(sys?.guest_hidden_metrics)
+        })
       });
       if (!response.ok) {
         allOk = false;
@@ -363,8 +376,12 @@ export async function handleServerAPI(request, env, sys, access = {}) {
   mergeMetricsIntoServer(server, latestMetrics);
   server.latestReportUpdates = realtimeState.latestReportUpdates;
   server.sysConfig = buildPublicDisplayConfig(sys);
-  
-  return createSuccessResponse(withoutPrivateServerFields(server, { includeRealIp: isLoggedIn }));
+
+  const exemptGuestPrune = !access.visitorOnly && isLoggedIn;
+  const payload = withoutPrivateServerFields(server, { includeRealIp: exemptGuestPrune });
+  return createSuccessResponse(
+    exemptGuestPrune ? payload : pruneServerForGuest(payload, sys.guest_hidden_metrics)
+  );
 }
 
 export async function handleServersAPI(request, env, sys, access = {}) {
@@ -376,7 +393,8 @@ export async function handleServersAPI(request, env, sys, access = {}) {
   }
   if (!canViewPrivate && access.shield) return staticResponse(env, sys, access.shield);
   markFrontendRealtimeActive();
-  const data = await buildDashboard(env, sys, canViewPrivate, isLoggedIn, false);
+  const exemptGuestPrune = !access.visitorOnly && isLoggedIn;
+  const data = await buildDashboard(env, sys, canViewPrivate, exemptGuestPrune, false);
   const shield = !canViewPrivate && shieldMetadata(shieldConfig(sys), isolateShield(env).state);
   return shield ? staticResponse(env, sys, shield) : createSuccessResponse(data);
 }
@@ -386,9 +404,17 @@ export async function handleServersAPI(request, env, sys, access = {}) {
 async function staticResponse(env, sys, shield, id) {
   const local = isolateShield(env);
   const permanent = shield.reason === 'always_static';
+  const guestPolicyKey = serializeGuestHiddenMetrics(sys?.guest_hidden_metrics);
   let snapshot = local.snapshot;
   const startBuild = () => {
-    const next = { permanent, ttl: shield.snapshotTtlSec, revision: getServerRevision(), expires: Infinity, data: null };
+    const next = {
+      permanent,
+      ttl: shield.snapshotTtlSec,
+      revision: getServerRevision(),
+      guestPolicyKey,
+      expires: Infinity,
+      data: null
+    };
     local.snapshot = next;
     next.loading = buildDashboard(env, sys, false, false, true, false, { skipLatency: !permanent }).then(data => {
       next.data = data;
@@ -405,7 +431,7 @@ async function staticResponse(env, sys, shield, id) {
     return next;
   };
   if (!snapshot || snapshot.permanent !== permanent || snapshot.expires <= Date.now() || snapshot.revision !== getServerRevision() ||
-      snapshot.ttl !== shield.snapshotTtlSec) {
+      snapshot.ttl !== shield.snapshotTtlSec || snapshot.guestPolicyKey !== guestPolicyKey) {
     snapshot = startBuild();
   }
   let data;
@@ -435,12 +461,14 @@ export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, froze
     : await getAllServers(env.DB, canViewPrivate);
   const results = rows.map(s => withoutPrivateServerFields(s, { includeRealIp: isLoggedIn }));
   const sysConfig = buildPublicDisplayConfig(sys);
-  
+  const guestHidden = normalizeGuestHiddenMetrics(sys?.guest_hidden_metrics);
+  const hideProbesForGuest = !isLoggedIn && guestHidden.includes('probes');
+
   const serverIds = results.map(server => server.id).filter(Boolean);
   const [metricsSource, realtimeState, latencyHistory] = await Promise.all([
     getLatestMetricsForAllServers(env.DB, frozen || snapshot ? { servers: results } : {}),
     frozen ? { latestReportUpdates: [] } : getRealtimeStateForServers(env, serverIds, sys),
-    !skipLatency && (frozen || snapshot || sysConfig.show_three_net_details)
+    !skipLatency && !hideProbesForGuest && (frozen || snapshot || sysConfig.show_three_net_details)
       ? getDashboardLatencyHistory(env.DB, results)
       : Promise.resolve(new Map())
   ]);
@@ -507,5 +535,5 @@ export async function buildDashboard(env, sys, canViewPrivate, isLoggedIn, froze
     sysConfig
   };
 
-  return data;
+  return isLoggedIn ? data : pruneDashboardForGuest(data, guestHidden);
 }

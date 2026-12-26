@@ -1,5 +1,11 @@
 import { guardAccess } from './services/cfAccessService.js';
 import { archiveDays, utcDay } from './shared/latencyArchiveRollup.js';
+import {
+  isGuestMetricHidden,
+  normalizeGuestHiddenMetrics,
+  pruneHistoryRowForGuest,
+  pruneLatencyArchiveForGuest
+} from './shared/guestHiddenMetrics.js';
 import { queryArchive, runDailyLatencyArchive, readState } from './services/latencyArchive.js';
 import { checkDailyD1Storage } from './services/d1StorageGuard.js';
 import { runScheduledStaticSnapshotPush, staticSnapshotDue } from './services/staticSnapshot.js';
@@ -97,16 +103,21 @@ async function fetchHistoryData(env, request, id, hours, columns, sys = null, ac
     : null;
 
   const cached = getMetricsHistoryCache(id, clampedHours, columns, longHistoryPoints);
+  const exemptGuestPrune = !access.visitorOnly && isLoggedIn;
+  const projectHistory = (rows) => {
+    if (exemptGuestPrune || !Array.isArray(rows)) return rows;
+    return rows.map(row => pruneHistoryRowForGuest(row, sys.guest_hidden_metrics));
+  };
   if (!canViewPrivate && access.shield && access.shield.reason !== 'always_static') {
     // A cached admin history is usable only if current visibility is known without I/O.
     const hit = isCachedPublicServer(id) && Array.isArray(cached?.data);
-    return createSuccessResponse({ data: hit ? cached.data.map(omitNullLossProbeFields) : [],
+    return createSuccessResponse({ data: hit ? projectHistory(cached.data.map(omitNullLossProbeFields)) : [],
       shieldDegraded: !hit, shield: access.shield }, { 'Cache-Control': 'private, no-store', 'X-Cache': hit ? 'HIT' : 'MISS' });
   }
   const server = await getDashboardServer(env.DB, id, canViewPrivate);
   if (!server) return createNotFoundResponse();
   const historyResponse = (data, hit) => createSuccessResponse(
-    access.shield ? { data, shield: access.shield, shieldDegraded: false } : data,
+    access.shield ? { data: projectHistory(data), shield: access.shield, shieldDegraded: false } : projectHistory(data),
     { 'X-Cache': hit ? 'HIT' : 'MISS' });
   if (cached && Date.now() - cached.timestamp < cacheDuration) {
     const cachedData = Array.isArray(cached.data)
@@ -355,6 +366,7 @@ async function dispatch(request, env, ctx, url) {
           } : {}),
           is_public: sys.is_public === 'true',
           authorization: isLoggedIn,
+          guest_hidden_metrics: normalizeGuestHiddenMetrics(sys.guest_hidden_metrics),
           ...(access.visitorOnly ? { visitor_only: true } : {}),
           ...(access.shield ? { shield: access.shield } : {}),
           turnstile_enabled: turnstileEnabled,
@@ -444,11 +456,19 @@ async function dispatch(request, env, ctx, url) {
         const id = url.searchParams.get('id');
         const days = Number(url.searchParams.get('days'));
         if (!id || !archiveDays.includes(days)) return createBadRequestResponse('invalid_archive_query');
-        const privateAccess = !access.visitorOnly && access.authenticated;
+        const isLoggedIn = access.visitorOnly ? false : (access.admin ?? await checkAuth(request, env, sys));
+        const privateAccess = !access.visitorOnly && (access.authenticated || isLoggedIn || hasAppPasswordAccess(request, sys));
         if (!privateAccess && sys.is_public !== 'true') return simpleAuthResponse();
         if (!privateAccess && access.shield && access.shield.reason !== 'always_static')
           return createSuccessResponse({ points: [], shieldDegraded: true });
         if (!await getDashboardServer(env.DB, id, privateAccess)) return createNotFoundResponse();
+        const exemptGuestPrune = !access.visitorOnly && isLoggedIn;
+        if (!exemptGuestPrune && isGuestMetricHidden(sys.guest_hidden_metrics, 'probes')) {
+          return createSuccessResponse(
+            pruneLatencyArchiveForGuest({ serverId: id, days, granularity: days >= 365 ? 'week' : 'day', totalDays: 0, sinceDay: null, points: [] }, sys.guest_hidden_metrics),
+            { 'Cache-Control': 'private, no-store' }
+          );
+        }
         return createSuccessResponse(await queryArchive(env.DB, id, days), { 'Cache-Control': 'private, no-store' });
       }},
       { method: 'GET', path: '/api/history/all', handler: async () => {
@@ -551,7 +571,8 @@ async function dispatch(request, env, ctx, url) {
     const response = await route.handler();
     if (response.status === 101) return response;
     if (access.authenticated || access.shield || isConfig || path === '/admin/api' || (isApiRequest &&
-        (turnstileToken || request.headers.has('X-Turnstile-Verified') || sys?.turnstile_enabled === 'true'))) {
+        (turnstileToken || request.headers.has('X-Turnstile-Verified') || sys?.turnstile_enabled === 'true' ||
+          normalizeGuestHiddenMetrics(sys?.guest_hidden_metrics).length > 0))) {
       response.headers.set('Cache-Control', 'private, no-store');
     }
     return applyCors(response, request, corsAllowedOrigins);

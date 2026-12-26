@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import VChart from 'vue-echarts'
+import { toHiddenSet } from '../../shared/guestHiddenMetrics.js'
 import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
 import { useTheme } from '../composables/useTheme.js'
 import '../utils/echarts.js'
@@ -11,8 +12,14 @@ import { formatChartTime } from '../utils/time.js'
 const props = defineProps({
   server: { type: Object, required: true },
   rows: { type: Array, default: () => [] },
-  hours: { type: Number, default: 0.167 }
+  hours: { type: Number, default: 0.167 },
+  guestHiddenMetrics: { type: Array, default: () => [] }
 })
+
+const hiddenSet = computed(() => toHiddenSet(props.guestHiddenMetrics))
+const showCpuChart = computed(() => !hiddenSet.value.has('cpuLoad'))
+const showMemChart = computed(() => !hiddenSet.value.has('memory'))
+const showNetChart = computed(() => !hiddenSet.value.has('rate'))
 
 const { isDark } = useTheme()
 const { perf } = usePerformanceSettings()
@@ -80,7 +87,7 @@ const cpuOption = computed(() => makeBaseOption([
 ], {}, null))
 
 const cpuDualOption = computed(() => {
-  const coreFloor = Math.max(1, Number(props.server?.cpu_cores) || 1)
+  const coreFloor = hiddenSet.value.has('cpuSpec') ? 1 : Math.max(1, Number(props.server?.cpu_cores) || 1)
   return {
     ...cpuOption.value,
     grid: { top: 16, right: 44, bottom: 48, left: 44 },
@@ -188,9 +195,9 @@ const netOption = computed(() => {
   })
 })
 
-// Strictly render Disk IO chart ONLY when valid disk IO data exists (theme-ai-prompt.md Section 4)
+// Strictly render Disk IO chart ONLY when valid disk IO data exists and disk is not hidden
 const showDiskIoChart = computed(() =>
-  hasValidDiskIo(props.server?.disk) || props.rows.some(r => hasValidDiskIo(r.disk))
+  !hiddenSet.value.has('disk') && (hasValidDiskIo(props.server?.disk) || props.rows.some(r => hasValidDiskIo(r.disk)))
 )
 
 const diskIoOption = computed(() => {
@@ -248,7 +255,8 @@ const gpuNames = computed(() => {
   return Array.from(names.entries())
 })
 
-const showGpuChart = computed(() => gpuNames.value.length > 0)
+const showGpuChart = computed(() => !hiddenSet.value.has('gpu') && gpuNames.value.length > 0)
+const hasAnyChart = computed(() => showCpuChart.value || showMemChart.value || showNetChart.value || showDiskIoChart.value || showGpuChart.value)
 
 const gpuOption = computed(() => {
   const palette = ['#10b981', '#8b5cf6', '#f59e0b', '#ec4899']
@@ -271,22 +279,22 @@ const gpuOption = computed(() => {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-    <div class="emerald-surface rounded-xl border border-border/70 p-3">
+  <div v-if="hasAnyChart" class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+    <div v-if="showCpuChart" class="emerald-surface rounded-xl border border-border/70 p-3">
       <div class="mb-2 text-xs font-semibold text-foreground">{{ t('chartCpu') }}</div>
       <div class="h-52 w-full">
         <VChart :option="cpuDualOption" autoresize class="h-full w-full" />
       </div>
     </div>
 
-    <div class="emerald-surface rounded-xl border border-border/70 p-3">
+    <div v-if="showMemChart" class="emerald-surface rounded-xl border border-border/70 p-3">
       <div class="mb-2 text-xs font-semibold text-foreground">{{ t('chartMemory') }}</div>
       <div class="h-52 w-full">
         <VChart :option="memOption" autoresize class="h-full w-full" />
       </div>
     </div>
 
-    <div class="emerald-surface rounded-xl border border-border/70 p-3" :class="(!showDiskIoChart && !showGpuChart) && 'lg:col-span-2'">
+    <div v-if="showNetChart" class="emerald-surface rounded-xl border border-border/70 p-3" :class="(!showDiskIoChart && !showGpuChart) && 'lg:col-span-2'">
       <div class="mb-2 text-xs font-semibold text-foreground">{{ t('chartNetwork') }}</div>
       <div class="h-52 w-full">
         <VChart :option="netOption" autoresize class="h-full w-full" />

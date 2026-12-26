@@ -1,5 +1,15 @@
 import { normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS } from '../shared/historyPoints.js';
 export { normalizeLongHistoryPoints, DEFAULT_LONG_HISTORY_POINTS, LONG_HISTORY_POINT_OPTIONS } from '../shared/historyPoints.js';
+import {
+  normalizeGuestHiddenMetrics,
+  serializeGuestHiddenMetrics,
+  validateGuestHiddenMetrics
+} from '../shared/guestHiddenMetrics.js';
+export {
+  normalizeGuestHiddenMetrics,
+  serializeGuestHiddenMetrics,
+  validateGuestHiddenMetrics
+} from '../shared/guestHiddenMetrics.js';
 import { safeImageUrl, imageFields } from '../shared/appearanceUrl.js';
 import { ServiceError } from './serviceError.js';
 import { guardStaticBinding, bindingStatement } from '../services/staticBinding.js';
@@ -36,7 +46,7 @@ export const ADMIN_THEME_FOLLOW = 'follow';
 
 export const REPORT_FIELDS = Object.freeze(Object.keys(REPORT_DEFAULTS));
 
-export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'turnstile_managed_widget', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_token_check_cache', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', 'visitor_only_hosts', 'static_visitor_handoff_meta', ...STATIC_VISITOR_FIELDS, ...REPORT_FIELDS, ...SECURITY_FIELDS];
+export const SITE_FIELDS = ['auto_discovery', 'is_public', 'show_price', 'show_expire', 'show_tf', 'show_three_net_details', 'guest_hidden_metrics', 'wss_report_enabled', 'wss_report_hours', 'frontend_ws_timeout_minutes', 'long_history_points', 'tg_notify', 'tg_bot_token', 'tg_chat_id', 'notification_channels', 'notification_timezone', 'notification_language', 'expire_notification_time', 'notification_webhook_enabled', 'notification_webhook_url', 'notification_webhook_method', 'notification_webhook_format', 'notification_webhook_headers', 'notification_webhook_body', 'notification_template', 'turnstile_enabled', 'turnstile_login_enabled', 'turnstile_site_key', 'turnstile_secret_key', 'turnstile_managed_widget', 'jwt_secret', 'username', 'password', 'cloudflare_account_id', 'cloudflare_token', 'cf_token_check_cache', 'cf_dns_enabled', 'cf_dns_token', 'cf_dns_reuse_cf_token', 'cf_dns_zone_id', 'cf_dns_notify', 'custom_ct', 'custom_cu', 'custom_cm', 'custom_bd', 'node_1', 'node_2', 'node_3', 'node_4', 'custom_ct_name', 'custom_cu_name', 'custom_cm_name', 'custom_bd_name', 'node_1_name', 'node_2_name', 'node_3_name', 'node_4_name', 'expire_reminder', 'resource_alert_rules', 'traffic_alert_threshold', 'theme_url', 'servers_optimized', 'ua', 'app_password', 'visitor_only_hosts', 'static_visitor_handoff_meta', ...STATIC_VISITOR_FIELDS, ...REPORT_FIELDS, ...SECURITY_FIELDS];
 
 // 导出/导入服务器时一并迁移站点与外观设置。以下字段与当前部署的环境强绑定，
 // 直接覆盖会让目标站点无法登录、探针失联或告警错位，因此既不导出也不导入：
@@ -171,6 +181,7 @@ const defaults = {
   show_expire: 'true',
   show_tf: 'true',
   show_three_net_details: 'true',
+  guest_hidden_metrics: '[]',
   wss_report_enabled: 'true',
   wss_report_hours: [...ALL_WSS_REPORT_HOURS],
   frontend_ws_timeout_minutes: '0',
@@ -919,6 +930,7 @@ async function fetchSiteSettingsFromDb(db, { skipJwtPersist = false } = {}) {
     result.resource_alert_rules = normalizeResourceAlertRules(result.resource_alert_rules);
     result.auto_discovery = normalizeBooleanSetting(result.auto_discovery);
     result.show_three_net_details = normalizeBooleanSetting(result.show_three_net_details, defaults.show_three_net_details);
+    result.guest_hidden_metrics = serializeGuestHiddenMetrics(result.guest_hidden_metrics);
     result.wss_report_enabled = normalizeBooleanSetting(result.wss_report_enabled, defaults.wss_report_enabled);
     result.wss_report_hours = normalizeWssReportHours(result.wss_report_hours);
     result.frontend_ws_timeout_minutes = normalizeFrontendWsTimeoutMinutes(result.frontend_ws_timeout_minutes);
@@ -1206,6 +1218,7 @@ async function trySaveSiteOptions(db, updates, binding, currentHost) {
   siteOptions.resource_alert_rules = normalizeResourceAlertRules(siteOptions.resource_alert_rules);
   siteOptions.auto_discovery = normalizeBooleanSetting(siteOptions.auto_discovery);
   siteOptions.show_three_net_details = normalizeBooleanSetting(siteOptions.show_three_net_details, defaults.show_three_net_details);
+  siteOptions.guest_hidden_metrics = serializeGuestHiddenMetrics(siteOptions.guest_hidden_metrics);
   siteOptions.wss_report_enabled = normalizeBooleanSetting(siteOptions.wss_report_enabled, defaults.wss_report_enabled);
   siteOptions.wss_report_hours = normalizeWssReportHours(siteOptions.wss_report_hours);
   siteOptions.frontend_ws_timeout_minutes = normalizeFrontendWsTimeoutMinutes(siteOptions.frontend_ws_timeout_minutes);

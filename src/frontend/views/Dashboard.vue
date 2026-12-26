@@ -26,7 +26,16 @@ import { useAdaptiveView, useClientPreferences } from '../composables/useClientP
 import { usePerformanceSettings } from '../composables/usePerformanceSettings.js'
 import { useThemeOptions } from '../composables/useThemeOptions.js'
 import { useVisibilityLifecycle } from '../composables/useVisibilityLifecycle.js'
-import { buildServerKey, createLiveSocket, fetchServersAll, getFlagRegionCode, displayConfig, getCachedSiteConfigs } from '../utils/api.js'
+import { buildServerKey, createLiveSocket, fetchServersAll, getFlagRegionCode, displayConfig, getCachedSiteConfigs, updateCachedGuestHiddenMetrics } from '../utils/api.js'
+import {
+  getGuestMetricLabel,
+  normalizeGuestHiddenMetrics,
+  pruneDashboardStatsForGuest,
+  pruneRegionStatsForGuest,
+  pruneServerForGuest,
+  pruneSysConfigForGuest,
+  unionGuestHiddenMetrics
+} from '../../shared/guestHiddenMetrics.js'
 import { buildAdminEntryUrl, getBackendStaticAssetUrl, getApiBases } from '../utils/config.js'
 import { currentLang, t } from '../utils/i18n.js'
 import { TABLE_COLUMNS, getColumnLabel } from '../utils/tableColumns.js'
@@ -42,6 +51,8 @@ const EditServerModal = defineAsyncComponent(() => import('../components/admin/E
 const BatchEditModal = defineAsyncComponent(() => import('../components/admin/BatchEditModal.vue'))
 const CopyCommandModal = defineAsyncComponent(() => import('../components/admin/CopyCommandModal.vue'))
 const DeleteServerModal = defineAsyncComponent(() => import('../components/admin/DeleteServerModal.vue'))
+const GuestVisibilityPopover = defineAsyncComponent(() => import('../components/admin/GuestVisibilityPopover.vue'))
+const DangerConfirmModal = defineAsyncComponent(() => import('../components/admin/DangerConfirmModal.vue'))
 
 const appState = inject('appState')
 const route = useRoute()
@@ -52,6 +63,7 @@ const {
   adminGlobalDdnsEnabled,
   setFleetCounts,
   navigateAdmin,
+  toggleVisitorPreview,
   showAdminToast
 } = useAdminSession()
 const { themeOptions } = useThemeOptions()
@@ -73,8 +85,122 @@ const {
 } = useClientPreferences()
 
 const adminMode = computed(() => !staticMode && Boolean(appState.isLoggedIn.value && !visitorPreviewMode.value))
+const isGuestView = computed(() => !adminMode.value)
+const isPreviewingAsGuest = computed(() => !staticMode && Boolean(appState.isLoggedIn.value && visitorPreviewMode.value))
 // Strictly Row-Only ("行风格") when managing servers in Admin Mode
 const effectiveViewMode = computed(() => (adminMode.value ? 'list' : viewMode.value))
+
+// Item 133: In-place Guest Visibility Config state (default clean daily mode: guestEditMode === false)
+const guestEditMode = ref(false)
+const guestPopoverOpen = ref(false)
+const guestHideTriggerRef = ref(null)
+const guestConfirmRef = ref(null)
+const savedGuestHidden = ref([])
+const draftGuestHidden = ref([])
+const savingGuestHidden = ref(false)
+
+const inlineEditActive = computed(() => adminMode.value && guestEditMode.value)
+const draftHiddenCount = computed(() => draftGuestHidden.value.length)
+const guestHiddenDiff = computed(() => {
+  const saved = new Set(savedGuestHidden.value)
+  const draft = new Set(draftGuestHidden.value)
+  const added = [...draft].filter(k => !saved.has(k))
+  const removed = [...saved].filter(k => !draft.has(k))
+  return { added, removed, total: added.length + removed.length }
+})
+const guestDirtyCount = computed(() => guestHiddenDiff.value.total)
+const oneSideTrafficRate = computed(() =>
+  draftGuestHidden.value.includes('traffic') !== draftGuestHidden.value.includes('rate')
+)
+const guestHideBtnTitle = computed(() => {
+  if (guestEditMode.value) return t('guestHideBtnTipExit')
+  if (draftHiddenCount.value > 0) return t('guestHideBtnTipCount', { count: draftHiddenCount.value })
+  return t('guestHideBtnTipEnter')
+})
+
+const toggleGuestEditMode = () => {
+  if (!adminMode.value) return
+  if (guestEditMode.value) {
+    guestEditMode.value = false
+    guestPopoverOpen.value = false
+  } else {
+    guestEditMode.value = true
+    guestPopoverOpen.value = true
+  }
+}
+
+const exitGuestEditMode = () => {
+  guestEditMode.value = false
+  guestPopoverOpen.value = false
+}
+
+const toggleGuestHideKey = (key) => {
+  const current = new Set(draftGuestHidden.value)
+  if (current.has(key)) current.delete(key)
+  else current.add(key)
+  draftGuestHidden.value = normalizeGuestHiddenMetrics(current)
+}
+
+const resetGuestHideAllPublic = () => {
+  if (!draftGuestHidden.value.length) return
+  draftGuestHidden.value = []
+}
+
+const revertGuestHideDraft = () => {
+  draftGuestHidden.value = [...savedGuestHidden.value]
+}
+
+const requestSaveGuestHidden = async () => {
+  if (savingGuestHidden.value || guestDirtyCount.value === 0 || !adminMode.value) return
+  const removed = guestHiddenDiff.value.removed
+  if (removed.length > 0 && guestConfirmRef.value?.confirm) {
+    const names = removed.map(k => getGuestMetricLabel(k, currentLang.value)).join(' · ')
+    const confirmed = await guestConfirmRef.value.confirm(
+      t('guestHideConfirmTitle'),
+      names,
+      t('guestHideConfirmImpact')
+    )
+    if (!confirmed) return
+  }
+  savingGuestHidden.value = true
+  const siteIdx = selectedApiIndex.value || 0
+  const nextList = normalizeGuestHiddenMetrics(draftGuestHidden.value)
+  try {
+    const { saveChangedSettings } = await getAdminApi()
+    const res = await saveChangedSettings({ guest_hidden_metrics: nextList }, siteIdx)
+    if (destroyed) return
+    if (res.error) {
+      showAdminToast(res.error, 'error')
+      return
+    }
+    savedGuestHidden.value = [...nextList]
+    draftGuestHidden.value = [...nextList]
+    adminSettings.value = { ...adminSettings.value, guest_hidden_metrics: [...nextList] }
+    updateCachedGuestHiddenMetrics(nextList, siteIdx)
+    if (configs.value[siteIdx]) {
+      const updated = [...configs.value]
+      updated[siteIdx] = { ...updated[siteIdx], guest_hidden_metrics: [...nextList] }
+      configs.value = updated
+    }
+    showAdminToast(
+      nextList.length > 0
+        ? t('guestHideSavedToast', { count: nextList.length })
+        : t('guestHideSavedAllPublicToast'),
+      'success',
+      4500
+    )
+  } catch (err) {
+    if (!destroyed) showAdminToast(err?.message || t('loadError'), 'error')
+  } finally {
+    savingGuestHidden.value = false
+  }
+}
+
+const handlePreviewFromSheet = () => {
+  guestPopoverOpen.value = false
+  guestEditMode.value = false
+  toggleVisitorPreview()
+}
 
 const root = ref(null)
 const configs = ref([])
@@ -138,9 +264,22 @@ const servers = computed(() => {
     : fleet.value.filter(s => !Number(s.is_hidden))
   return list.map(server => {
     const index = server.apiIndex
-    const config = configs.value[index] || {}
+    const rawConfig = configs.value[index] || {}
     const now = sourceClock(sources.value[index], nowTick.value)
-    return { ...server, sysConfig: config, _metrics: nodeMetrics(server, config, now, currentLang.value) }
+    if (adminMode.value) {
+      return { ...server, sysConfig: rawConfig, _metrics: nodeMetrics(server, rawConfig, now, currentLang.value) }
+    }
+    const siteHidden = isPreviewingAsGuest.value
+      ? draftGuestHidden.value
+      : normalizeGuestHiddenMetrics(rawConfig.guest_hidden_metrics)
+    const guestConfig = { ...pruneSysConfigForGuest(rawConfig, siteHidden), _guestView: true }
+    // Visitor preview projects a clean pruned copy without ever mutating admin fleet data
+    const projected = isPreviewingAsGuest.value ? pruneServerForGuest(server, siteHidden) : server
+    return {
+      ...projected,
+      sysConfig: guestConfig,
+      _metrics: nodeMetrics(projected, guestConfig, now, currentLang.value)
+    }
   })
 })
 const stats = ref({
@@ -203,12 +342,36 @@ const mergedSysConfig = computed(() => {
   for (const k of ['show_price', 'show_tf', 'show_expire', 'show_three_net_details']) {
     union[k] = [...visible].some(config => config[k])
   }
-  return union
+  if (adminMode.value) {
+    return { ...union, guest_hidden_metrics: draftGuestHidden.value, _guestView: false }
+  }
+  const hiddenUnion = isPreviewingAsGuest.value
+    ? normalizeGuestHiddenMetrics(draftGuestHidden.value)
+    : unionGuestHiddenMetrics([...visible].map(c => c?.guest_hidden_metrics))
+  return { ...pruneSysConfigForGuest(union, hiddenUnion), _guestView: true }
 })
+
+const effectiveGuestHidden = computed(() =>
+  adminMode.value || isPreviewingAsGuest.value
+    ? draftGuestHidden.value
+    : normalizeGuestHiddenMetrics(mergedSysConfig.value.guest_hidden_metrics)
+)
+
+const displayStats = computed(() =>
+  isGuestView.value ? pruneDashboardStatsForGuest(stats.value, effectiveGuestHidden.value) : stats.value
+)
+
+const displayRegionStats = computed(() =>
+  isGuestView.value ? (pruneRegionStatsForGuest(regionStats.value, effectiveGuestHidden.value) || {}) : regionStats.value
+)
+
 watch(mergedSysConfig, config => {
   if (!servers.value.length) return
   if (!config.show_expire && faultFilter.value === 'expiry') faultFilter.value = 'all'
-  if (!sortVisible(sortKey.value, config)) {
+  if (isGuestView.value && effectiveGuestHidden.value.includes('location') && selectedRegion.value) {
+    selectedRegion.value = ''
+  }
+  if (!sortVisible(sortKey.value, config, isGuestView.value)) {
     sortKey.value = 'default'
     sortDir.value = 1
   }
@@ -403,6 +566,15 @@ const connectSockets = () => {
         ...handlers,
         timeoutMinutes,
         onBatchSample: enqueueSample,
+        onGuestPolicy: ({ apiIndex: idx, guestHiddenMetrics }) => {
+          if (adminMode.value) return
+          const nextHidden = normalizeGuestHiddenMetrics(guestHiddenMetrics)
+          updateCachedGuestHiddenMetrics(nextHidden, idx)
+          const nextConfigs = [...configs.value]
+          nextConfigs[idx] = { ...(nextConfigs[idx] || {}), guest_hidden_metrics: nextHidden }
+          configs.value = nextConfigs
+          fleet.value = fleet.value.map(s => s.apiIndex === idx ? pruneServerForGuest(s, nextHidden) : s)
+        },
         onStatus: ({ connected, reason }) => {
           nowTick.value = Date.now()
           const site = sources.value[apiIndex]
@@ -451,6 +623,10 @@ const loadAdminOverlay = async () => {
         adminSettings.value.cf_dns_enabled === true ||
         adminSettings.value.cf_dns_enabled === 'true'
       )
+      const persistedHidden = normalizeGuestHiddenMetrics(adminSettings.value.guest_hidden_metrics)
+      const wasDirty = guestDirtyCount.value > 0
+      savedGuestHidden.value = [...persistedHidden]
+      if (!wasDirty) draftGuestHidden.value = [...persistedHidden]
     } else {
       adminSettingsLoaded.value = false
       ddnsLock.value = 'globalDdnsOff'
@@ -544,6 +720,11 @@ const loadDashboard = async ({ initial = false } = {}) => {
     }
   })
   configs.value = sources.value.map(s => displayConfig(s.index))
+  if (adminMode.value && guestDirtyCount.value === 0) {
+    const initialHidden = normalizeGuestHiddenMetrics(configs.value[selectedApiIndex.value || 0]?.guest_hidden_metrics)
+    savedGuestHidden.value = [...initialHidden]
+    draftGuestHidden.value = [...initialHidden]
+  }
   fleet.value = [...data.servers, ...fleet.value.filter(s => failed.has(s.apiIndex))]
   regionStats.value = data.regionStats
   serverIdsByApiIndex = data.serverIdsByApiIndex
@@ -567,10 +748,17 @@ const handleManualRefresh = async () => {
 }
 
 // React to switching between Admin Mode & Visitor Preview (or login state / selected site change)
-watch([adminMode, selectedApiIndex], () => {
+watch([adminMode, selectedApiIndex], ([, nextSite], [, prevSite]) => {
   overlayRequest++
   selectedIds.value = []
   batchMode.value = false
+  guestEditMode.value = false
+  guestPopoverOpen.value = false
+  if (nextSite !== prevSite) {
+    const nextHidden = normalizeGuestHiddenMetrics(configs.value[nextSite || 0]?.guest_hidden_metrics)
+    savedGuestHidden.value = [...nextHidden]
+    draftGuestHidden.value = [...nextHidden]
+  }
   showBatchEditModal.value = showAddModal.value = false
   quickDdnsServer.value = copyCmdServer.value = deleteServerTarget.value = editServerTarget.value = null
   adminSettingsLoaded.value = false
@@ -606,8 +794,19 @@ useVisibilityLifecycle({
   }
 })
 
+const handleDashboardEscape = (e) => {
+  if (e.key !== 'Escape' || !guestEditMode.value) return
+  if (guestPopoverOpen.value || detailModalOpen.value || pingModalOpen.value || showAddModal.value ||
+      showBatchEditModal.value || editServerTarget.value || quickDdnsServer.value ||
+      copyCmdServer.value || deleteServerTarget.value) {
+    return
+  }
+  exitGuestEditMode()
+}
+
 onMounted(() => {
   window.addEventListener('resize', syncChips)
+  window.addEventListener('keydown', handleDashboardEscape)
   retryFleet.value = () => {
     if (showTimeoutModal.value) return
     userDeclinedTimeout.value = false
@@ -623,6 +822,7 @@ onBeforeUnmount(() => {
   clearTimeout(tickTimer)
   clearTimeout(orderTimer)
   window.removeEventListener('resize', syncChips)
+  window.removeEventListener('keydown', handleDashboardEscape)
   closeAllSockets()
   retryFleet.value = null
   sources.value = []
@@ -669,23 +869,27 @@ const matching = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const lang = currentLang.value
   const regionFilter = selectedRegion.value.trim().toUpperCase()
+  const hideLoc = isGuestView.value && effectiveGuestHidden.value.includes('location')
+  const hideSys = isGuestView.value && effectiveGuestHidden.value.includes('system')
+  const hideTags = isGuestView.value && effectiveGuestHidden.value.includes('tags')
+  const hideCpuSpec = isGuestView.value && effectiveGuestHidden.value.includes('cpuSpec')
 
   return servers.value.filter((srv) => {
     if (selectedGroup.value !== 'all' && String(srv.server_group || '').trim() !== selectedGroup.value) {
       return false
     }
-    if (regionFilter && String(srv.region || '').trim().toUpperCase() !== regionFilter) {
+    if (!hideLoc && regionFilter && String(srv.region || '').trim().toUpperCase() !== regionFilter) {
       return false
     }
     if (!q) return true
     const fields = [
       srv.name,
-      srv.region,
-      getRegionDisplayName(srv.region, lang),
-      srv.os,
+      !hideLoc ? srv.region : '',
+      !hideLoc ? getRegionDisplayName(srv.region, lang) : '',
+      !hideSys ? srv.os : '',
       srv.server_group,
-      srv.tags,
-      srv.arch,
+      !hideTags ? srv.tags : '',
+      !hideCpuSpec ? srv.arch : '',
       ...(adminMode.value ? [srv.ip_v4_address, srv.ip_v6_address, srv.ip_v4, srv.ip_v6] : []),
       adminMode.value && srv.ddns?.domain
     ]
@@ -702,6 +906,9 @@ const filters = {
 const counts = computed(() => Object.fromEntries(Object.entries(filters).map(([key, matches]) =>
   [key, new Set(matching.value.filter(matches).map(s => s._key)).size])))
 const chips = computed(() => Object.keys(filters).filter(key => key !== 'expiry' || mergedSysConfig.value.show_expire))
+watch(chips, (list) => {
+  if (!list.includes(faultFilter.value)) faultFilter.value = 'all'
+})
 const chooseFilter = key => { faultFilter.value = faultFilter.value === key ? 'all' : key }
 const frozenOrder = ref(null)
 let orderTimer
@@ -745,7 +952,7 @@ const sortOptions = computed(() => [
   { key: 'load', label: t('sortLoad') },
   ...TABLE_COLUMNS.filter(col => col.probeDef && col.sortKey === sortKey.value)
     .map(col => ({ key: col.sortKey, label: getColumnLabel(col, mergedSysConfig.value, t) }))
-].filter(o => sortVisible(o.key, mergedSysConfig.value)))
+].filter(o => sortVisible(o.key, mergedSysConfig.value, isGuestView.value)))
 
 const handleSelectNode = (server) => {
   activeDetailKey.value = server._key || buildServerKey(server.id, server.apiIndex || 0)
@@ -1063,14 +1270,41 @@ const handleOpenEditServer = async (server) => {
     </div>
 
     <template v-else>
+      <!-- Visitor Preview WYSIWYG Banner (shown only when logged-in admin toggles Visitor Preview) -->
+      <div
+        v-if="isPreviewingAsGuest"
+        data-guest-banner
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+      >
+        <div class="flex min-w-0 items-center gap-2">
+          <Icon icon="tabler:eye" width="16" height="16" class="shrink-0" />
+          <span class="min-w-0">
+            <strong>{{ t('guestPreviewBannerTitle') }}</strong> · {{ t('guestPreviewBannerSub', { count: effectiveGuestHidden.length }) }}
+          </span>
+        </div>
+        <button
+          type="button"
+          data-toggle-guest-preview
+          class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-card px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/10 dark:text-emerald-300"
+          @click="toggleVisitorPreview"
+        >
+          <Icon icon="tabler:layout-dashboard" width="14" height="14" />
+          <span>{{ t('guestPreviewReturnBtn') }}</span>
+        </button>
+      </div>
+
       <!-- Overview KPI Cards + Optional 2D World Map with Country Outlines -->
       <OverviewStats
         :small="band === 's'"
-        :stats="stats"
+        :stats="displayStats"
         :servers="servers"
-        :region-stats="regionStats"
+        :region-stats="displayRegionStats"
         :selected-region="selectedRegion"
+        :guest-view="isGuestView"
+        :guest-edit-mode="inlineEditActive"
+        :guest-hidden-metrics="effectiveGuestHidden"
         @select-region="handleSelectRegion"
+        @toggle-guest-hide="toggleGuestHideKey"
       />
 
       <div ref="filterBar" class="cf-filterbar"
@@ -1081,14 +1315,46 @@ const handleOpenEditServer = async (server) => {
         :style="{ top: appState.embedMode.value ? '0' : headerHeight + 'px' }">
         <FleetConnection v-if="appState.embedMode.value && sources.length" />
         <div ref="chipTrack" class="cf-chips" :data-edge="edge" @scroll.passive="syncChips">
-          <button v-for="key in chips" :key="key" type="button" :aria-pressed="faultFilter === key"
-            @click="chooseFilter(key)">
-            {{ t('chip_' + key) }} <strong>{{ counts[key] }}</strong>
-          </button>
+          <div class="flex items-center gap-1" role="group" :aria-label="t('filterStatusGroup')" data-filter-group="status">
+            <button v-for="key in chips" :key="key" type="button" :aria-pressed="faultFilter === key"
+              @click="chooseFilter(key)">
+              {{ t('chip_' + key) }} <strong>{{ counts[key] }}</strong>
+            </button>
+          </div>
+          <template v-if="!perf.showWorldMap && regionChips.length > 0 && !(isGuestView && effectiveGuestHidden.includes('location'))">
+            <span
+              class="cf-filter-divider self-center"
+              role="separator"
+              :aria-orientation="band === 's' ? 'horizontal' : 'vertical'"
+              data-filter-divider
+            />
+            <div class="flex items-center gap-1" role="group" :aria-label="t('filterRegionGroup')" data-filter-group="region">
+              <button
+                v-for="chip in regionChips"
+                :key="chip.code"
+                type="button"
+                :aria-pressed="selectedRegion === chip.code"
+                :data-filter-region="chip.code"
+                :class="inlineEditActive && draftGuestHidden.includes('location') ? '!border-dashed !border-amber-500/60 opacity-65' : ''"
+                class="inline-flex items-center gap-1"
+                @click="handleSelectRegion(chip.code)"
+              >
+                <img v-if="chip.flagUrl" :src="chip.flagUrl" :alt="chip.code" class="size-3.5 shrink-0 rounded-[2px] object-cover" loading="lazy">
+                <span>{{ chip.code }}</span>
+                <strong>{{ chip.count }}</strong>
+              </button>
+            </div>
+          </template>
         </div>
-        <button type="button" :aria-pressed="perf.showWorldMap" :aria-label="t('perfWorldMap')" :title="t('perfWorldMap')"
+        <button
+          v-if="!(isGuestView && effectiveGuestHidden.includes('location'))"
+          type="button"
+          :aria-pressed="perf.showWorldMap"
+          :aria-label="t('perfWorldMap')"
+          :title="t('perfWorldMap')"
           class="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2 text-xs hover:bg-muted aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-          @click="perf.showWorldMap = !perf.showWorldMap">
+          @click="perf.showWorldMap = !perf.showWorldMap"
+        >
           <Icon icon="tabler:world" width="18" /><span class="hidden sm:inline">{{ t('perfWorldMap') }}</span>
         </button>
         <button v-if="band === 's'" type="button" class="inline-flex items-center justify-center rounded-lg border border-border"
@@ -1117,41 +1383,12 @@ const handleOpenEditServer = async (server) => {
         </button>
       </div>
 
-      <!-- ==================== ADMIN ACTION & REGION FILTER BAR (Logged-in Admin Mode) ==================== -->
+      <!-- ==================== ADMIN ACTION BAR (Logged-in Admin Mode) ==================== -->
       <div v-if="adminMode" class="space-y-2">
-        <!-- Row 1: Region Filter Chips (shown when World Map is disabled to avoid duplicate rows; active filter badge shown when map is ON) + Admin Actions -->
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <!-- Region Flag Quick Chips (fallback when World Map is hidden) -->
-          <div v-if="!perf.showWorldMap" class="flex max-w-full flex-wrap items-center gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
             <button
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
-              :class="!selectedRegion
-                ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                : 'border-border/70 bg-card text-muted-foreground hover:text-foreground'"
-              @click="selectedRegion = ''"
-            >
-              <span>{{ t('allNodes') }}</span>
-              <span class="rounded-full bg-muted px-1.5 text-[10.5px] font-semibold tabular-nums">{{ servers.length }}</span>
-            </button>
-            <button
-              v-for="chip in regionChips"
-              :key="chip.code"
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
-              :class="selectedRegion === chip.code
-                ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                : 'border-border/70 bg-card text-muted-foreground hover:text-foreground'"
-              @click="handleSelectRegion(chip.code)"
-            >
-              <img v-if="chip.flagUrl" :src="chip.flagUrl" :alt="chip.code" class="size-3.5 rounded-[2px] object-cover" loading="lazy">
-              <span>{{ chip.code }}</span>
-              <span class="text-[10.5px] opacity-75 tabular-nums">{{ chip.count }}</span>
-            </button>
-          </div>
-          <div v-else class="flex flex-wrap items-center gap-1.5">
-            <button
-              v-if="selectedRegion"
+              v-if="selectedRegion && perf.showWorldMap"
               type="button"
               data-region-filter-chip="true"
               class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-2.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
@@ -1168,7 +1405,9 @@ const handleOpenEditServer = async (server) => {
           <div class="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+              :class="guestDirtyCount > 0
+                ? 'inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted'
+                : 'inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400'"
               @click="showAddModal = true"
             >
               <Icon icon="tabler:plus" width="14" height="14" />
@@ -1298,15 +1537,72 @@ const handleOpenEditServer = async (server) => {
               </button>
             </div>
 
-            <ColumnManagerPopover v-if="effectiveViewMode === 'list'"
+            <ColumnManagerPopover
+              v-if="band !== 's' || effectiveViewMode === 'list'"
               data-toolbar-colmanager="true"
+              :disabled="effectiveViewMode !== 'list'"
               :available-columns="tableLayoutMeta.availableColumns"
               :hidden-columns="hiddenColumns"
               :sys-config="mergedSysConfig"
               @toggle-hide="toggleColumnVisibility"
               @reset="resetColumnPreferences"
             />
-            <label v-if="mergedSysConfig.show_three_net_details" class="cf-latency-window inline-flex items-center gap-2 text-xs">
+
+            <!-- Item 133: Neutral Guest Visibility Config Trigger + Desktop Popover / Mobile Sheet (Admin Only) -->
+            <div v-if="adminMode" class="relative inline-flex items-center">
+              <button
+                ref="guestHideTriggerRef"
+                type="button"
+                data-open-guest-hide
+                :data-inline-mode="inlineEditActive ? 'true' : 'false'"
+                :aria-pressed="inlineEditActive"
+                :aria-expanded="guestPopoverOpen"
+                :title="guestHideBtnTitle"
+                class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+                :class="inlineEditActive
+                  ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                  : 'border-border/70 bg-card text-muted-foreground hover:border-emerald-500/40 hover:text-foreground'"
+                @click.stop="toggleGuestEditMode"
+              >
+                <Icon icon="tabler:eye-off" width="14" height="14" />
+                <span>{{ t('guestHideBtn') }}</span>
+                <span
+                  v-if="draftHiddenCount > 0"
+                  data-hidden-count
+                  class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border px-1.5 text-[11px] font-semibold leading-none tabular-nums"
+                  :class="inlineEditActive
+                    ? 'border-transparent bg-emerald-600/18 text-emerald-800 dark:bg-emerald-400/25 dark:text-emerald-200'
+                    : 'border-border bg-muted text-muted-foreground'"
+                >
+                  {{ draftHiddenCount }}
+                </span>
+              </button>
+
+              <GuestVisibilityPopover
+                :open="guestPopoverOpen"
+                :hidden-metrics="draftGuestHidden"
+                :anchor-el="guestHideTriggerRef"
+                @close="guestPopoverOpen = false"
+                @toggle="toggleGuestHideKey"
+                @reset-all="resetGuestHideAllPublic"
+                @preview-guest="handlePreviewFromSheet"
+              />
+            </div>
+
+            <!-- Quick WYSIWYG Guest Preview Toggle (Admin Only) -->
+            <button
+              v-if="adminMode"
+              type="button"
+              data-toggle-guest-preview
+              aria-pressed="false"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-emerald-500/40 hover:text-foreground"
+              @click="toggleVisitorPreview"
+            >
+              <Icon icon="tabler:eye" width="14" height="14" />
+              <span>{{ t('guestPreviewBtn') }}</span>
+            </button>
+
+            <label v-if="mergedSysConfig.show_three_net_details && !(isGuestView && effectiveGuestHidden.includes('probes'))" class="cf-latency-window inline-flex items-center gap-2 text-xs">
               {{ t('latencyWindowLabel') }}
               <select class="cf-select h-8 min-w-20 rounded-lg border border-input bg-card px-2" data-latency-window-select
                 :title="t('latencyWindowTip')" :value="latencyWindow" @change="setLatencyWindow($event.target.value)">
@@ -1381,7 +1677,7 @@ const handleOpenEditServer = async (server) => {
 
             <!-- Active Region Filter Chip (Visitor Mode: set by clicking a country/pin on the 2D World Map) -->
             <button
-              v-if="selectedRegion && !adminMode"
+              v-if="selectedRegion && !adminMode && !(isGuestView && effectiveGuestHidden.includes('location'))"
               type="button"
               data-region-filter-chip="true"
               class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/12 px-2.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
@@ -1392,6 +1688,88 @@ const handleOpenEditServer = async (server) => {
               <span>{{ t('regionFilterLabel') }}: {{ getRegionDisplayName(selectedRegion, currentLang) }}</span>
               <ControlIcon name="close" :size="13" />
             </button>
+          </div>
+        </div>
+
+        <!-- Inline Edit Mode Hint Strip (ONLY visible when inlineEditActive === true) -->
+        <div
+          v-if="inlineEditActive"
+          data-inline-hint
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+        >
+          <div class="flex min-w-0 items-center gap-2">
+            <Icon icon="tabler:eye-off" width="15" height="15" class="shrink-0" />
+            <span class="min-w-0">
+              <strong>{{ t('guestHideEditBarTitle') }}</strong>：{{ t('guestHideEditBarHint') }}
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button
+              v-if="!guestPopoverOpen"
+              type="button"
+              data-reopen-guest-popover
+              class="rounded-md px-2 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/15 dark:text-emerald-300"
+              @click="guestPopoverOpen = true"
+            >
+              {{ t('guestHideOpenList') }}
+            </button>
+            <button
+              type="button"
+              data-exit-inline
+              class="rounded-md px-2 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/15 dark:text-emerald-300"
+              @click="exitGuestEditMode"
+            >
+              {{ t('guestHideExitEdit') }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Compact Unsaved Dirty Save Bar (persists cleanly even after exiting Edit Mode!) -->
+        <div
+          class="cf-collapse-grid"
+          :data-open="adminMode && guestDirtyCount > 0"
+          :inert="!(adminMode && guestDirtyCount > 0)"
+        >
+          <div class="cf-collapse-inner">
+            <div
+              data-dirty-save-bar
+              class="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-500/45 bg-card px-3.5 py-2.5 text-xs shadow-md shadow-slate-900/10 dark:shadow-black/45"
+            >
+              <div class="flex flex-wrap items-center gap-2 text-foreground">
+                <Icon icon="tabler:shield-check" width="16" height="16" class="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <strong class="tabular-nums">{{ t('guestHideDirtyCount', { count: guestDirtyCount }) }}</strong>
+                <span class="text-muted-foreground">{{ t('guestHideDirtySub') }}</span>
+                <span
+                  v-if="oneSideTrafficRate"
+                  class="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300"
+                >
+                  <Icon icon="tabler:alert-triangle" width="13" height="13" class="shrink-0" />
+                  <span>{{ t('guestHideOneSideWarn') }}</span>
+                </span>
+              </div>
+              <div class="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  data-revert-draft
+                  :disabled="savingGuestHidden"
+                  class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  @click="revertGuestHideDraft"
+                >
+                  <Icon icon="tabler:rotate-2" width="14" height="14" />
+                  <span>{{ t('guestHideRevert') }}</span>
+                </button>
+                <button
+                  type="button"
+                  data-save-draft
+                  :disabled="savingGuestHidden"
+                  class="inline-flex h-8 min-w-[92px] items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:opacity-65 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                  @click="requestSaveGuestHidden"
+                >
+                  <Icon :icon="savingGuestHidden ? 'tabler:loader-2' : 'tabler:check'" width="14" height="14" :class="savingGuestHidden ? 'animate-spin' : ''" />
+                  <span>{{ savingGuestHidden ? t('guestHideSavingBtn') : t('guestHideSaveBtn') }}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1427,6 +1805,9 @@ const handleOpenEditServer = async (server) => {
         :latency-window="latencyWindow"
         :sort-key="sortKey"
         :sort-dir="sortDir"
+        :guest-edit-mode="inlineEditActive"
+        :guest-hidden-metrics="effectiveGuestHidden"
+        :guest-view="isGuestView"
         @select-node="handleSelectNode"
         @open-ping="handleOpenPing"
         @sort="selectSortKey"
@@ -1442,6 +1823,7 @@ const handleOpenEditServer = async (server) => {
         @toggle-select="handleToggleSelect"
         @toggle-select-all="handleToggleSelectAll"
         @reorder="handleReorder"
+        @toggle-guest-hide="toggleGuestHideKey"
       />
 
       <!-- Card Grid View (Visitor Mode only) -->
@@ -1456,6 +1838,8 @@ const handleOpenEditServer = async (server) => {
           v-model:expanded-key="expandedKey"
           :latency-window="latencyWindow"
           :is-logged-in="adminMode"
+          :guest-view="isGuestView"
+          :guest-hidden-metrics="effectiveGuestHidden"
           @select-node="handleSelectNode"
           @open-ping="handleOpenPing"
           @edit-server="handleOpenEditServer"
@@ -1488,6 +1872,7 @@ const handleOpenEditServer = async (server) => {
       :server="activePingServer"
       :sys-config="activePingServer?.sysConfig"
       :is-logged-in="adminMode"
+      :admin-mode="adminMode"
     />
 
     <!-- Live WS Timeout Continuation Modal -->
@@ -1549,6 +1934,11 @@ const handleOpenEditServer = async (server) => {
         :api-index="deleteServerTarget?.apiIndex ?? selectedApiIndex"
         @close="deleteServerTarget = null"
         @deleted="handleServerDeleted"
+      />
+      <DangerConfirmModal
+        ref="guestConfirmRef"
+        :confirm-label="t('guestHideConfirmBtn')"
+        :confirm-disabled="savingGuestHidden"
       />
     </template>
   </main>

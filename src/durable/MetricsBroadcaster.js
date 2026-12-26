@@ -1,4 +1,5 @@
 import { GlobalShield } from './metrics/surgeShield.js';
+import { decodeGuestHiddenMask } from '../shared/guestHiddenMetrics.js';
 import { constantTimeSecretMatch } from '../services/harnessStorage.js';
 import { pausedResponse } from '../services/surgeShield.js';
 // Durable Object: 服务器监控指标广播中心
@@ -108,7 +109,20 @@ export class MetricsBroadcaster extends MetricsState {
     this.batchStats = { requests: 0, hosts: 0, replayOnly: 0 };
     this.closed = new WeakSet();
     this.frames = new WeakMap();
+    this.guestHiddenMask = 0;
+    this.guestHiddenMaskTs = 0;
+    this.guestHiddenMaskKnown = false;
     this.state.setWebSocketAutoResponse?.();
+  }
+
+  _observeGuestHiddenMask(mask, ts = Date.now()) {
+    const n = Number(mask);
+    if (!Number.isInteger(n) || n < 0 || n > 0x3fff) return;
+    const stamp = Number(ts) || 0;
+    if (this.guestHiddenMaskKnown && stamp > 0 && stamp < this.guestHiddenMaskTs) return;
+    this.guestHiddenMask = n;
+    this.guestHiddenMaskKnown = true;
+    if (stamp > 0) this.guestHiddenMaskTs = Math.max(this.guestHiddenMaskTs, stamp);
   }
 
   get sessions() {
@@ -1047,6 +1061,37 @@ export class MetricsBroadcaster extends MetricsState {
       return Response.json(await this.shield.command(await request.json()));
     }
 
+    if (method === 'POST' && path === '/guest-policy') {
+      let body = null;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return new Response(JSON.stringify({ error: 'invalid JSON' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      const mask = Number(body?.guestHiddenMask);
+      if (!Number.isInteger(mask) || mask < 0 || mask > 0x3fff) {
+        return new Response(JSON.stringify({ error: 'invalid guestHiddenMask' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      const now = Date.now();
+      this._observeGuestHiddenMask(mask, now);
+      const policyMsg = JSON.stringify({
+        type: 'guestPolicy',
+        ts: now,
+        guestHiddenMetrics: decodeGuestHiddenMask(mask)
+      });
+      for (const [ws, sub] of this.sessions.frontends) {
+        if (sub.view === 'admin') continue;
+        try { ws.send(policyMsg); } catch {}
+      }
+      return Response.json({ ok: true, guestHiddenMask: this.guestHiddenMask });
+    }
+
     if (method === 'POST' && path === '/agent-config-changed') {
       return this._handleAgentConfigChanged(request);
     }
@@ -1076,6 +1121,11 @@ export class MetricsBroadcaster extends MetricsState {
       const ip = (request.headers.get('X-CFSMX-Client-IP') || request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
       const view = request.headers.get('X-CFSMX-View') === 'admin' ? 'admin' : 'public';
       const authenticated = view === 'admin' || request.headers.get('X-CFSMX-Authenticated') === '1';
+      const rawMaskHeader = request.headers.get('X-CFSMX-Guest-Hidden-Mask');
+      const policyNow = Date.now();
+      if (rawMaskHeader !== null && rawMaskHeader !== '') {
+        this._observeGuestHiddenMask(Number(rawMaskHeader), policyNow);
+      }
       await this.shield.ready(JSON.parse(request.headers.get('X-CFSMX-Shield-Config') || 'null'));
       const alreadyPaused = !authenticated && this.shield.checkGuest(true);
       if (alreadyPaused) return pausedResponse(alreadyPaused);
@@ -1100,6 +1150,8 @@ export class MetricsBroadcaster extends MetricsState {
       const initial = {
         role: 'frontend', v: 1, scope, serverIds: [],
         view, ip, expiresAt, authenticated,
+        ghMask: this.guestHiddenMask,
+        ghTs: policyNow,
         // An idle viewer must never raise realtime demand for the whole fleet.
         visible: scope !== 'all'
       };
@@ -1117,7 +1169,8 @@ export class MetricsBroadcaster extends MetricsState {
         server.send(JSON.stringify({
           type: 'hello',
           ts: Date.now(),
-          subscribed: scope
+          subscribed: scope,
+          ...(view !== 'admin' ? { guestHiddenMetrics: decodeGuestHiddenMask(this.guestHiddenMask) } : {})
         }));
       } catch (_) {
       }
@@ -1250,6 +1303,9 @@ export class MetricsBroadcaster extends MetricsState {
         });
       }
 
+      if (Number.isInteger(body?.guestHiddenMask)) {
+        this._observeGuestHiddenMask(body.guestHiddenMask);
+      }
       await this._restoreReplay(normalizedServerIds.ids);
       const updates = this._getLatestReportUpdates(normalizedServerIds.ids);
       await this.shield.ready(body.cfg);
