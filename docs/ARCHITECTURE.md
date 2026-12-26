@@ -84,7 +84,7 @@ CFSMX 按「最小暴露、最小权限、读写分权」设计了四层隔离�
 
 ### 三个独立域名如何隔离流量？
 
-![管理、游客与探针的独立路径](screenshots/feature-cloudflare-routing-split.png)
+![管理、游客与探针的独立路径](screenshots/cf-hosting-topology.png)
 
 动态模式的三条入口可以指向同一 Worker，隔离发生在域名、路由与访问策略层，无需三台服务器。
 

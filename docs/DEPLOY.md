@@ -179,7 +179,7 @@ npm run deploy
 
 以下以 Workers 部署为例。Docker 直连实例的外部路由由反向代理配置。
 
-![三侧路由拓扑与完整授权](screenshots/feature-cloudflare-routing-split.png)
+![三侧路由拓扑与完整授权](screenshots/cf-hosting-topology.png)
 
 1. **校验主令牌**。在管理域打开「系统设置 → Cloudflare 路由与防护」，点击「一键创建 CFSMX 最完整权限 Token」，预填用户级 Token 的 12 项权限（Zone 与 Account 各 6 项），也可用向导按功能缩减。只授权目标账户与区域，粘贴一次并校验。系统自动发现 Account ID 与 Zone，多账户时选定目标。D1 保存校验结果，无需每次进页重测。未校验时依赖项锁定。12/12 表示完整体检通过，拓扑中的计数仅针对当前路径，写权限仍需在实际同步时验证。
 2. **分域并建路**。保留 [管理域](https://panel.example.com)，开启公开访问，在「Cloudflare 路由与防护」添加 [游客域](https://status.example.org)，填写 [上报域](https://report.example.com) 并生成高熵路径。保存后用「边缘一键建路」配置代理 DNS 与 Workers Route，预览并合并 Edge WAF 和每 IP 10 秒限流规则。迁移期间保留旧上报入口，逐台更新命令并确认在线，再启用独占、关闭旧入口并重新同步规则。[查看三域与护盾状态图](ARCHITECTURE.md)
